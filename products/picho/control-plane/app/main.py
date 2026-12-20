@@ -259,6 +259,19 @@ def create_domain_record(customer_id: UUID, user_id: str, payload: DomainCreateR
     }
 
 
+def list_domain_records(customer_id: UUID) -> list[dict[str, Any]]:
+    with psycopg.connect() as connection:
+        rows = connection.execute(
+            """SELECT id,customer_id,hosting_service_id,fqdn,status,verified_at,created_at
+               FROM picho.domains WHERE customer_id=%s ORDER BY created_at DESC""",
+            (customer_id,),
+        ).fetchall()
+    return [{
+        "id": str(r[0]), "customer_id": str(r[1]), "hosting_service_id": str(r[2]),
+        "fqdn": r[3], "status": r[4], "verified_at": r[5], "created_at": r[6],
+    } for r in rows]
+
+
 def verify_domain_dns(customer_id: UUID, domain_id: UUID, user_id: str) -> dict[str, Any]:
     with psycopg.connect() as connection:
         domain = connection.execute(
@@ -493,6 +506,14 @@ def create_domain(
     return create_domain_record(customer_id, user["id"], payload)
 
 
+@app.get("/api/v1/customers/{customer_id}/domains", tags=["domains"])
+def list_domains(
+    customer_id: UUID, user: dict[str, Any] = Depends(current_user)
+) -> list[dict[str, Any]]:
+    customer_membership(customer_id, user)
+    return list_domain_records(customer_id)
+
+
 @app.post("/api/v1/customers/{customer_id}/domains/{domain_id}/verify", tags=["domains"])
 def verify_domain(
     customer_id: UUID, domain_id: UUID, user: dict[str, Any] = Depends(current_user)
@@ -510,6 +531,29 @@ def create_deployment(
 ) -> dict[str, Any]:
     require_writer(customer_id, user)
     return create_deployment_record(customer_id, user["id"], payload, idempotency_key)
+
+
+@app.get("/api/v1/customers/{customer_id}/deployments/{deployment_id}", tags=["deployments"])
+def get_deployment(
+    customer_id: UUID,
+    deployment_id: UUID,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    customer_membership(customer_id, user)
+    with psycopg.connect() as connection:
+        row = connection.execute(
+            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at
+               FROM picho.deployments WHERE customer_id=%s AND id=%s""",
+            (customer_id, deployment_id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    return {
+        "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
+        "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
+        "artifact_size_bytes": row[5], "status": row[6], "created_at": row[7],
+        "execution_enabled": False,
+    }
 
 
 @app.get("/api/v1/customers/{customer_id}/deployments", tags=["deployments"])
