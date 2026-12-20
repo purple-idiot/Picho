@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import tempfile
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -16,7 +18,7 @@ import dns.exception
 import dns.resolver
 import jwt
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -112,6 +114,12 @@ class DomainCreateRequest(BaseModel):
         if not _FQDN_RE.fullmatch(value):
             raise ValueError("fqdn_must_be_a_valid_ascii_domain_name")
         return value
+
+
+class ArtifactUploadResponse(BaseModel):
+    sha256: str
+    size_bytes: int
+    validation_status: str
 
 
 class DeploymentCreateRequest(BaseModel):
@@ -350,6 +358,13 @@ def create_deployment_record(
         ).fetchone()
         if site is None:
             raise HTTPException(status_code=404, detail="active_site_not_found")
+        artifact = connection.execute(
+            """SELECT size_bytes FROM picho.artifacts
+               WHERE customer_id=%s AND sha256=%s""",
+            (customer_id, payload.artifact_sha256),
+        ).fetchone()
+        if artifact is None or artifact[0] != payload.artifact_size_bytes:
+            raise HTTPException(status_code=409, detail="uploaded_artifact_and_size_required")
         if payload.domain_id is not None:
             domain = connection.execute(
                 """SELECT id FROM picho.domains
@@ -429,13 +444,13 @@ def readiness() -> dict[str, str]:
 def platform_info() -> dict[str, object]:
     return {
         "product": "Picho Hosting",
-        "phase": "PH-03",
+        "phase": "PH-04",
         "hosting_modes": ["shared", "dedicated"],
         "customer_provisioning_enabled": False,
         "authentication_routes_enabled": True,
         "site_project_api_enabled": True,
         "deployment_request_api_enabled": True,
-        "deployment_execution_enabled": False,
+        "artifact_ingestion_enabled": True,\n        "isolated_artifact_validation_enabled": True,\n        "deployment_execution_enabled": False,
         "domain_dns_verification_enabled": True,
         "cloudflare_integration": "planned",
         "mail_hosting": "planned",
@@ -520,6 +535,16 @@ def verify_domain(
 ) -> dict[str, Any]:
     require_writer(customer_id, user)
     return verify_domain_dns(customer_id, domain_id, user["id"])
+
+
+@app.post("/api/v1/customers/{customer_id}/artifacts", status_code=201, tags=["artifacts"])
+async def upload_artifact(
+    customer_id: UUID,
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return await persist_artifact(customer_id, user["id"], file)
 
 
 @app.post("/api/v1/customers/{customer_id}/deployments", status_code=202, tags=["deployments"])
