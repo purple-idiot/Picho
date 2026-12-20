@@ -124,7 +124,7 @@ The exact state model will be finalized with the deployment engine. Every deploy
 1. **PH-01 — VPS foundation:** complete.
 2. **PH-02 — Control-plane foundations:** schema, authentication, and database-backed authorization foundations implemented; verify CI and continue security hardening.
 3. **PH-03 — Deployment API and domain model:** define projects/sites, artifacts, deployment records, idempotent job submission, domain verification, and deployment status contracts. Keep execution disabled until worker isolation is implemented.
-4. **PH-04 — Isolated deployment engine:** implement artifact validation/build and isolated worker execution, then integration tests on disposable infrastructure.
+4. **PH-04 — Isolated deployment engine:** artifact upload and isolated static archive validation are implemented. Customer code execution, build commands, runtime provisioning and publishing remain gated for a later PH-04 increment.
 5. **PH-05 — CLI and Python SDK:** build both against the stable public API; add agent-scoped credentials.
 6. **PH-06 — Customer Panel and Website Builder:** website/project management, visual editing, previews, publish flow, domains and logs.
 7. **PH-07 — Picho Admin:** operator dashboard for customers, plans, nodes, deployments, health, audit and support operations.
@@ -149,6 +149,22 @@ Implemented on the feature branch:
 - PostgreSQL migration and HTTP/schema contract tests.
 
 Deployment requests are records in the `requested` state. They are **not** built, queued to a worker, or published. Artifact storage/upload, artifact scanning, isolated build workers, runtime provisioning, DNS routing, TLS issuance, and rollback execution remain future work.
+
+## PH-04 implementation status
+
+Implemented on the feature branch:
+
+- Authenticated, customer-scoped artifact upload endpoint.
+- Uploads are streamed with a 100 MiB limit and SHA-256 digest calculation.
+- Artifacts are stored under a tenant-specific storage key on a persistent Docker volume.
+- Deployment requests must reference an uploaded artifact with a matching digest and size.
+- A separate non-root artifact worker runs on the private data network, with a read-only artifact mount, no Docker socket, no external network route, and CPU/memory/process limits.
+- The worker checks archive integrity, digest, size, path traversal, symlinks, encrypted entries, file count, per-file size, total unpacked size and compression ratio.
+- Only static ZIP archives containing a root `index.html` pass validation.
+- The worker updates artifact and deployment validation states; rejected artifacts fail linked pending deployments.
+- CI includes worker security tests, API contract tests, schema tests and Python compilation.
+
+The worker does not extract or execute customer content. It does not run npm, pip, shell scripts or arbitrary build commands. It does not publish websites or create customer runtime containers.
 
 ## Current scope boundary
 
