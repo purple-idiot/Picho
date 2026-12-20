@@ -492,7 +492,8 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
         "id": str(r[0]), "customer_id": str(r[1]), "site_id": str(r[2]),
         "domain_id": str(r[3]) if r[3] else None, "artifact_sha256": r[4],
         "artifact_size_bytes": r[5], "status": r[6], "created_at": r[7],
-        "execution_enabled": False,
+        "execution_enabled": True,
+        "published_path": f"/published/{r[1]}/{r[2]}/current/" if r[6] == "active" else None,
     } for r in rows]
 
 
