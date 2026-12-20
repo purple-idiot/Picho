@@ -62,9 +62,9 @@ class StaticPublisherTests(unittest.TestCase):
             (artifact_root / "artifact.zip").write_bytes(raw)
             row = (deployment_id, customer_id, site_id, digest, len(raw),
                    "artifact.zip", "customer", "site")
-            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root), \\
-                 patch.object(publisher, "RELEASE_ROOT", release_root):
-                release = publisher.publish_release(row)
+            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
+                with patch.object(publisher, "RELEASE_ROOT", release_root):
+                    release = publisher.publish_release(row)
             self.assertEqual((release / "index.html").read_text(), "<h1>Release</h1>")
             current = release_root / customer_id / site_id / "current"
             self.assertTrue(current.is_symlink())
@@ -84,10 +84,10 @@ class StaticPublisherTests(unittest.TestCase):
             (artifact_root / "artifact.zip").write_bytes(raw[:-1] + bytes([raw[-1] ^ 0x01]))
             row = (deployment_id, customer_id, site_id, hashlib.sha256(raw).hexdigest(),
                    len(raw), "artifact.zip", "customer", "site")
-            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root), \\
-                 patch.object(publisher, "RELEASE_ROOT", release_root):
-                with self.assertRaisesRegex(ValueError, "artifact_sha256_mismatch"):
-                    publisher.publish_release(row)
+            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
+                with patch.object(publisher, "RELEASE_ROOT", release_root):
+                    with self.assertRaisesRegex(ValueError, "artifact_sha256_mismatch"):
+                        publisher.publish_release(row)
 
 
 if __name__ == "__main__":
