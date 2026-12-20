@@ -130,6 +130,33 @@ class StaticPublisherTests(unittest.TestCase):
             self.assertTrue(domain_link.is_symlink())
             self.assertEqual((domain_link / "index.html").read_text(), "domain route")
 
+    def test_domain_route_conflict_does_not_switch_active_release(self):
+        archive, _staging = self.make_zip([("index.html", "new release")])
+        raw = archive.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        customer_id = "11111111-1111-4111-8111-111111111111"
+        site_id = "22222222-2222-4222-8222-222222222222"
+        old_release_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        new_deployment_id = "33333333-3333-4333-8333-333333333333"
+        with tempfile.TemporaryDirectory() as root:
+            artifact_root = Path(root) / "artifacts"
+            release_root = Path(root) / "releases"
+            site_root = release_root / customer_id / site_id
+            old_release = site_root / old_release_id
+            old_release.mkdir(parents=True)
+            (old_release / "index.html").write_text("old release")
+            os.symlink(old_release_id, site_root / "current")
+            (release_root / "domains" / "site.example.com").mkdir(parents=True)
+            artifact_root.mkdir()
+            (artifact_root / "artifact.zip").write_bytes(raw)
+            row = (new_deployment_id, customer_id, site_id, digest, len(raw),
+                   "artifact.zip", "publish", None, "domain-uuid", "site.example.com")
+            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
+                with patch.object(publisher, "RELEASE_ROOT", release_root):
+                    with self.assertRaisesRegex(ValueError, "domain_route_path_conflict"):
+                        publisher.publish_release(row)
+            self.assertEqual(os.readlink(site_root / "current"), old_release_id)
+
 
 if __name__ == "__main__":
     unittest.main()
