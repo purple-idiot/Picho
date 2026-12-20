@@ -9,6 +9,7 @@ Establish the data and security foundations for Picho Admin (operator/WHM equiva
 - Tenant-scoped roles: owner, admin, billing, developer, viewer.
 - Composite foreign-key enforcement prevents a domain from being attached to another customer's hosting service.
 - Argon2id password hashing through pwdlib.
+- Interactive first-platform-admin bootstrap command; it reads the password without placing it in shell history.
 - Short-lived HS256 access-token primitives with issuer, audience, expiry, not-before, and required claims.
 - Fail-closed signing configuration; no built-in production secret.
 - CI integration tests for migration idempotency and schema structure.
