@@ -171,7 +171,7 @@ The validation worker does not extract or execute customer content. A separate n
 
 ## PH-04.3 implementation status
 
-Implemented on the feature branch; CI verification pending:
+Implemented on the feature branch; CI passed at commit `3437f11c9b38a1d0198f00838dc0b3784d2171e0` (run [50667419593](https://github.com/purple-idiot/Picho/actions/runs/50667419593)):
 
 - Added a tenant-scoped rollback endpoint: `POST /api/v1/customers/{customer_id}/deployments/{deployment_id}/rollback`.
 - Rollback requires an authenticated customer writer and an idempotency key. It can target only a previously published, non-active release belonging to the same customer and site.
