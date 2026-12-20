@@ -340,6 +340,59 @@ def verify_domain_dns(customer_id: UUID, domain_id: UUID, user_id: str) -> dict[
     return {"domain_id": str(domain[0]), "fqdn": domain[1], "status": "verified"}
 
 
+async def persist_artifact(customer_id: UUID, user_id: str, upload: UploadFile) -> dict[str, Any]:
+    max_bytes = 100 * 1024 * 1024
+    root = Path(os.getenv("PICHO_ARTIFACT_ROOT", "/var/lib/picho/artifacts"))
+    customer_dir = root / str(customer_id)
+    customer_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    size = 0
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=".upload-", dir=customer_dir, delete=False) as handle:
+            temporary_path = Path(handle.name)
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(status_code=413, detail="artifact_exceeds_100_mib_limit")
+                digest.update(chunk)
+                handle.write(chunk)
+        if size == 0:
+            raise HTTPException(status_code=400, detail="empty_artifact")
+        sha256 = digest.hexdigest()
+        storage_key = f"{customer_id}/{sha256}"
+        destination = root / storage_key
+        if destination.exists():
+            temporary_path.unlink(missing_ok=True)
+        else:
+            os.replace(temporary_path, destination)
+        with psycopg.connect() as connection:
+            row = connection.execute(
+                """INSERT INTO picho.artifacts(customer_id,sha256,size_bytes,storage_key,uploaded_by)
+                   VALUES (%s,%s,%s,%s,%s)
+                   ON CONFLICT (customer_id,sha256) DO UPDATE
+                   SET sha256=EXCLUDED.sha256
+                   WHERE picho.artifacts.size_bytes=EXCLUDED.size_bytes
+                   RETURNING sha256,size_bytes,validation_status""",
+                (customer_id, sha256, size, storage_key, user_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=409, detail="artifact_digest_size_conflict")
+            connection.execute(
+                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
+                   VALUES (%s,%s,'artifact.upload','artifact',%s)""",
+                (customer_id, user_id, sha256),
+            )
+        return {"sha256": row[0].strip(), "size_bytes": row[1], "validation_status": row[2]}
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        await upload.close()
+
+
 def create_deployment_record(
     customer_id: UUID, user_id: str, payload: DeploymentCreateRequest, idempotency_key: str
 ) -> dict[str, Any]:
