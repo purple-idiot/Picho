@@ -1,5 +1,6 @@
 """PH-03 HTTP contract tests for tenant-scoped site and deployment APIs."""
 import unittest
+from unittest.mock import AsyncMock
 from unittest.mock import patch
 from uuid import UUID
 
@@ -60,6 +61,19 @@ class PH03APITests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["slug"], "marketing")
         create_site.assert_called_once()
+
+    @patch("app.main.persist_artifact", new_callable=AsyncMock)
+    @patch("app.main.customer_membership", return_value=("developer", "Example Ltd"))
+    def test_developer_can_upload_artifact(self, _membership, persist):
+        persist.return_value = {"sha256": "a" * 64, "size_bytes": 42, "validation_status": "pending"}
+        response = self.client.post(
+            f"/api/v1/customers/{CUSTOMER_ID}/artifacts",
+            files={"file": ("site.zip", b"fake-zip-bytes", "application/zip")},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["sha256"], "a" * 64)
+        self.assertEqual(response.json()["validation_status"], "pending")
+        persist.assert_awaited_once()
 
     @patch("app.main.verify_domain_dns")
     @patch("app.main.customer_membership", return_value=("viewer", "Example Ltd"))
