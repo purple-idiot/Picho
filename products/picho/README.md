@@ -1,6 +1,16 @@
 # Picho
 
-Picho is the web-hosting and business-email brand being developed by Purple Idiot Technologies. The initial product is Picho Hosting; business email is a later milestone.
+Picho is the AI-native hosting platform by Purple Idiot Technologies. The initial product is Picho Hosting; business email is a later product.
+
+## Product direction
+
+Picho provides three first-class interfaces over one shared control plane:
+
+- **Picho Web Console** — Picho Admin for operators, Picho Panel for customers, and a visual Website Builder.
+- **Picho CLI** — project, build, preview, deployment, status, logs, domain, SSL and rollback workflows.
+- **Picho SDK/API** — programmatic access for Purple Idiot AI, independent developers and authorised agents.
+
+The interfaces share the same versioned API, identity, tenant authorization, policy checks and audit trail. See [PH-03 Product Interfaces and Deployment Architecture](PH-03-product-interfaces-and-deployment.md) for the target architecture and delivery sequence.
 
 ## Repository workflow
 
@@ -9,11 +19,13 @@ Picho is the web-hosting and business-email brand being developed by Purple Idio
 - Production deployment must be triggered only from approved Picho main releases.
 - This repository is independent of the Purple Idiot platform repository.
 
-## PH-01 and PH-02 status
+## Implementation status
 
-PH-01 establishes a repeatable single-VPS foundation with FastAPI, PostgreSQL, Nginx and Docker Compose.
+- **PH-01:** repeatable single-VPS foundation with FastAPI, PostgreSQL, Nginx and Docker Compose.
+- **PH-02:** multi-tenant schema, versioned migrations, Argon2id password hashing, JWT access tokens, login and identity endpoints, platform-admin authorization and tenant-membership checks. Customer provisioning remains disabled.
+- **PH-03:** product interfaces and deployment architecture documented. Deployment API and execution engine are not yet implemented.
 
-PH-02 adds the initial multi-tenant control-plane schema, versioned database migrations, password-hashing and access-token primitives, and PostgreSQL-backed CI tests. HTTP authentication routes, role enforcement, dashboards and provisioning are not yet enabled.
+Latest verified CI at commit `1105ae9091735833e4a2fe8e33119738a7619722`: Compose validation and control-plane/schema tests passed.
 
 ## Quick start
 
@@ -37,9 +49,9 @@ docker compose ps
 
 Compose starts PostgreSQL, runs pending schema migrations, then starts the API and Nginx. Create the first platform administrator interactively (the password is not passed on the command line):
 
-\`\`\`bash
+```bash
 docker compose exec api python -m app.bootstrap_admin
-\`\`\`
+```
 
 Verify:
 
@@ -48,7 +60,7 @@ curl --fail http://127.0.0.1:8080/health/live
 curl --fail http://127.0.0.1:8080/health/ready
 ```
 
-Persistent PostgreSQL data is kept in the named picho_pgdata volume. Do not use docker compose down -v where data must be retained.
+Persistent PostgreSQL data is kept in the named picho_pgdata volume. Do not use `docker compose down -v` where data must be retained.
 
 ## Security boundaries
 
@@ -57,11 +69,11 @@ Persistent PostgreSQL data is kept in the named picho_pgdata volume. Do not use 
 - Never mount the Docker socket into the API.
 - Customer resources must be scoped by authenticated membership, not by an untrusted customer ID supplied in a request.
 - Provisioning will be handled by a separately isolated and narrowly permissioned worker, not by the API process.
-- Do not expose the API publicly until Cloudflare Tunnel, origin policy and authentication routes have been reviewed.
+- Do not expose the API publicly until the origin policy, authentication, and deployment security have been reviewed.
 
 ## Hosting modes
 
-- Shared: customer workloads have distinct identities and resource limits; shared does not mean sharing writable filesystems or process namespaces.
-- Dedicated: isolation level (container, VM or dedicated VPS) must be explicit in the plan and enforced by the provisioner.
+- **Shared:** customer workloads have distinct identities and resource limits; shared does not mean sharing writable filesystems or process namespaces.
+- **Dedicated:** isolation level (container, VM or dedicated VPS) must be explicit in the plan and enforced by the provisioner.
 
 Neither customer workload mode is enabled yet.
