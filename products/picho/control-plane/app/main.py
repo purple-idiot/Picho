@@ -552,7 +552,8 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
             ).fetchall()
         else:
             rows = connection.execute(
-                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at
+                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
+                          publication_action,rollback_target_id
                    FROM picho.deployments WHERE customer_id=%s ORDER BY created_at DESC""",
                 (customer_id,),
             ).fetchall()
@@ -738,7 +739,8 @@ def get_deployment(
         "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
         "artifact_size_bytes": row[5], "status": row[6], "created_at": row[7],
         "execution_enabled": True,
-        "publication_action": row[8] if len(row) > 8 else "publish",
+        "publication_action": row[8],
+        "rollback_target_id": str(row[9]) if row[9] else None,
     }
 
 
