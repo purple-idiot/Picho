@@ -114,25 +114,31 @@ def finish_artifact(row, error: str | None):
     customer_id, sha256, _size, _storage_key = row
     with connect() as connection:
         if error is None:
-            connection.execute(
+            updated = connection.execute(
                 """UPDATE picho.artifacts
                    SET validation_status='validated',validated_at=now(),locked_at=NULL,worker_id=NULL
-                   WHERE customer_id=%s AND sha256=%s AND worker_id=%s""",
+                   WHERE customer_id=%s AND sha256=%s AND worker_id=%s
+                   RETURNING sha256""",
                 (customer_id, sha256, WORKER_ID),
-            )
+            ).fetchone()
+            if updated is None:
+                return
             connection.execute(
                 """UPDATE picho.deployments SET status='validated',updated_at=now()
                    WHERE customer_id=%s AND artifact_sha256=%s AND status='requested'""",
                 (customer_id, sha256),
             )
         else:
-            connection.execute(
+            updated = connection.execute(
                 """UPDATE picho.artifacts
                    SET validation_status='rejected',validation_error=%s,validated_at=now(),
                        locked_at=NULL,worker_id=NULL
-                   WHERE customer_id=%s AND sha256=%s AND worker_id=%s""",
+                   WHERE customer_id=%s AND sha256=%s AND worker_id=%s
+                   RETURNING sha256""",
                 (error[:240], customer_id, sha256, WORKER_ID),
-            )
+            ).fetchone()
+            if updated is None:
+                return
             connection.execute(
                 """UPDATE picho.deployments SET status='failed',updated_at=now()
                    WHERE customer_id=%s AND artifact_sha256=%s AND status='requested'""",
