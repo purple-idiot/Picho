@@ -65,6 +65,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Build isolated static publisher image
+        run: docker build -f products/picho/publisher/Dockerfile products/picho/publisher
       - name: Validate Docker Compose configuration
         env:
           POSTGRES_PASSWORD: picho-ci-validation-only
