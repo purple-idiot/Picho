@@ -95,6 +95,7 @@ def claim_deployment():
                       a.storage_key,d.publication_action,d.rollback_target_id,d.domain_id,dom.fqdn
                FROM picho.deployments d
                JOIN picho.artifacts a ON a.customer_id=d.customer_id AND a.sha256=d.artifact_sha256
+               JOIN picho.sites s ON s.id=d.site_id AND s.customer_id=d.customer_id
                LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
                     AND dom.status IN ('verified','active')
                WHERE a.validation_status='validated'
@@ -105,13 +106,10 @@ def claim_deployment():
                       WHERE target.id=d.rollback_target_id
                         AND target.customer_id=d.customer_id AND target.site_id=d.site_id
                         AND target.published_at IS NOT NULL))
-                 AND NOT EXISTS (
-                      SELECT 1 FROM picho.deployments busy
-                      WHERE busy.site_id=d.site_id AND busy.id<>d.id
-                        AND busy.status='publishing'
-                        AND busy.publish_locked_at > now()-interval '10 minutes')
+                 AND (s.publish_locked_at IS NULL OR
+                      s.publish_locked_at < now()-interval '10 minutes')
                ORDER BY d.created_at
-               LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
+               LIMIT 1 FOR UPDATE OF d,s SKIP LOCKED"""
         ).fetchone()
         if row is None:
             return None
@@ -119,6 +117,10 @@ def claim_deployment():
             """UPDATE picho.deployments SET status='publishing',publish_locked_at=now(),
                       publish_worker_id=%s,publication_error=NULL,updated_at=now()
                WHERE id=%s""", (WORKER_ID, row[0])
+        )
+        db.execute(
+            """UPDATE picho.sites SET publish_locked_at=now(),publish_worker_id=%s
+               WHERE id=%s""", (WORKER_ID, row[2])
         )
         return row
 
@@ -203,12 +205,22 @@ def finish_deployment(row, error: str | None):
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s""",
                 (deployment_id, WORKER_ID),
             )
+            db.execute(
+                """UPDATE picho.sites SET publish_locked_at=NULL,publish_worker_id=NULL
+                   WHERE id=%s AND publish_worker_id=%s""",
+                (owned[1], WORKER_ID),
+            )
         else:
             db.execute(
                 """UPDATE picho.deployments SET status='failed',publication_error=%s,
                           publish_locked_at=NULL,publish_worker_id=NULL,updated_at=now()
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s""",
                 (error[:240], deployment_id, WORKER_ID),
+            )
+            db.execute(
+                """UPDATE picho.sites SET publish_locked_at=NULL,publish_worker_id=NULL
+                   WHERE id=%s AND publish_worker_id=%s""",
+                (row[2], WORKER_ID),
             )
 
 
