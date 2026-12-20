@@ -118,6 +118,42 @@ services:
     cpus: 1.0
     pids_limit: 128
 
+  static-publisher:
+    build:
+      context: ../publisher
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+      PICHO_RELEASE_ROOT: /var/lib/picho/releases
+      PICHO_PUBLISHER_POLL_SECONDS: "3"
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts:ro
+      - picho_releases:/var/lib/picho/releases
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+
   nginx:
     image: nginx:1.28-alpine
     restart: unless-stopped
@@ -128,6 +164,7 @@ services:
       - "${PICHO_HTTP_BIND:-127.0.0.1}:${PICHO_HTTP_PORT:-8080}:80"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - picho_releases:/var/lib/picho/releases:ro
     networks:
       - picho_edge
     read_only: true
@@ -158,3 +195,4 @@ networks:
 volumes:
   picho_pgdata:
   picho_artifacts:
+  picho_releases:
