@@ -75,5 +75,16 @@ class SchemaMigrationTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual({row[0] for row in rows}, expected)
 
+    def test_site_publication_lease_fields_exist(self):
+        expected = {"publish_locked_at", "publish_worker_id"}
+        with psycopg.connect(**self.settings) as connection:
+            rows = connection.execute(
+                """SELECT column_name FROM information_schema.columns
+                   WHERE table_schema='picho' AND table_name='sites'
+                     AND column_name = ANY(%s)""",
+                (list(expected),),
+            ).fetchall()
+        self.assertEqual({row[0] for row in rows}, expected)
+
 if __name__=="__main__":
     unittest.main()
