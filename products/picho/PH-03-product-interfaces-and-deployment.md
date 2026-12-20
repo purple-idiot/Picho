@@ -124,7 +124,7 @@ The exact state model will be finalized with the deployment engine. Every deploy
 1. **PH-01 — VPS foundation:** complete.
 2. **PH-02 — Control-plane foundations:** schema, authentication, and database-backed authorization foundations implemented; verify CI and continue security hardening.
 3. **PH-03 — Deployment API and domain model:** define projects/sites, artifacts, deployment records, idempotent job submission, domain verification, and deployment status contracts. Keep execution disabled until worker isolation is implemented.
-4. **PH-04 — Isolated deployment engine:** artifact upload and isolated static archive validation are implemented. Customer code execution, build commands, runtime provisioning and publishing remain gated for a later PH-04 increment.
+4. **PH-04 — Isolated deployment engine:** artifact upload, isolated static archive validation, and static-file publication through immutable releases are implemented on the feature branch. Arbitrary customer code execution, build commands, runtime provisioning, custom-domain routing and TLS remain gated.
 5. **PH-05 — CLI and Python SDK:** build both against the stable public API; add agent-scoped credentials.
 6. **PH-06 — Customer Panel and Website Builder:** website/project management, visual editing, previews, publish flow, domains and logs.
 7. **PH-07 — Picho Admin:** operator dashboard for customers, plans, nodes, deployments, health, audit and support operations.
@@ -164,8 +164,8 @@ Implemented on the feature branch:
 - The worker updates artifact and deployment validation states; rejected artifacts fail linked pending deployments.
 - CI includes worker security tests, API contract tests, schema tests and Python compilation.
 
-The worker does not extract or execute customer content. It does not run npm, pip, shell scripts or arbitrary build commands. It does not publish websites or create customer runtime containers.
+The validation worker does not extract or execute customer content. A separate non-root publisher rechecks the artifact digest and size, safely extracts static files into an immutable deployment directory, then atomically switches the site's `current` symlink. It never runs npm, pip, shell scripts or arbitrary build commands. Nginx serves the published release volume read-only. Customer runtime containers are not created.
 
 ## Current scope boundary
 
-The current implementation does **not** provide website generation, customer workload execution, production provisioning, authoritative DNS hosting, automatic SSL issuance, billing, a customer UI, an operator UI, CLI, or Python SDK. The SDK example and command list above are product targets, not claims of existing functionality. No production VPS is deployed.
+The current implementation does **not** provide website generation, arbitrary customer workload execution, server-side builds, production provisioning, custom-domain routing, authoritative DNS hosting, automatic SSL issuance, automated rollback, billing, a customer UI, an operator UI, CLI, or Python SDK. Static release files can be served through the internal staging path `/published/{customer_uuid}/{site_uuid}/current/`; this is not a production custom-domain setup. The SDK example and command list above are product targets, not claims of existing functionality. No production VPS is deployed.
