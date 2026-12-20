@@ -1,7 +1,7 @@
 """Picho Hosting control-plane API.
 
 Authentication and tenant-scoped project/deployment records are enabled.
-Customer workload execution remains disabled until an isolated worker is deployed.
+Static-site publication is enabled through a separately isolated publisher; arbitrary customer code execution remains disabled.
 """
 import hashlib
 import json
@@ -27,7 +27,7 @@ from app.security import create_access_token, decode_access_token, verify_passwo
 app = FastAPI(
     title="Picho Hosting Control Plane",
     version="0.4.0",
-    description="Picho multi-tenant control plane. Deployment execution is not enabled.",
+    description="Picho multi-tenant control plane with isolated static-site publication.",
 )
 _bearer = HTTPBearer(auto_error=False)
 _FQDN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -469,7 +469,8 @@ def create_deployment_record(
         "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
         "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
         "artifact_size_bytes": row[5], "status": row[6], "idempotency_key": row[7],
-        "created_at": row[9], "execution_enabled": False,
+        "created_at": row[9], "execution_enabled": True,
+        "published_path": f"/published/{customer_id}/{payload.site_id}/current/" if row[6] == "active" else None,
     }
 
 
@@ -519,7 +520,8 @@ def platform_info() -> dict[str, object]:
         "deployment_request_api_enabled": True,
         "artifact_ingestion_enabled": True,
         "isolated_artifact_validation_enabled": True,
-        "deployment_execution_enabled": False,
+        "static_publication_enabled": True,
+        "deployment_execution_enabled": True,
         "domain_dns_verification_enabled": True,
         "cloudflare_integration": "planned",
         "mail_hosting": "planned",
