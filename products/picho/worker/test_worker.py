@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from worker import validate_archive
+from worker.worker import validate_archive
 
 
 class ArtifactValidationTests(unittest.TestCase):
