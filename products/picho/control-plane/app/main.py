@@ -1,25 +1,36 @@
 """Picho Hosting control-plane API.
 
-Authentication is enabled; customer provisioning and workload execution remain disabled.
+Authentication and tenant-scoped project/deployment records are enabled.
+Customer workload execution remains disabled until an isolated worker is deployed.
 """
+import hashlib
+import json
 import os
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-import psycopg
+import dns.exception
+import dns.resolver
 import jwt
-from fastapi import Depends, FastAPI, HTTPException, status
+import psycopg
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.security import create_access_token, decode_access_token, verify_password
 
 app = FastAPI(
     title="Picho Hosting Control Plane",
-    version="0.3.0",
-    description="Picho Admin and customer-panel API foundation. Provisioning is not enabled.",
+    version="0.4.0",
+    description="Picho multi-tenant control plane. Deployment execution is not enabled.",
 )
 _bearer = HTTPBearer(auto_error=False)
+_FQDN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+_WRITER_ROLES = {"owner", "admin", "developer"}
 
 
 def database_is_ready() -> bool:
@@ -77,6 +88,39 @@ class TokenResponse(BaseModel):
     expires_in: int = 900
 
 
+class SiteCreateRequest(BaseModel):
+    hosting_service_id: UUID
+    name: str = Field(min_length=2, max_length=160)
+    slug: str = Field(min_length=3, max_length=64)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str) -> str:
+        if not _SLUG_RE.fullmatch(value):
+            raise ValueError("slug_must_be_lowercase_dns_safe")
+        return value
+
+
+class DomainCreateRequest(BaseModel):
+    hosting_service_id: UUID
+    fqdn: str = Field(min_length=3, max_length=253)
+
+    @field_validator("fqdn")
+    @classmethod
+    def normalize_fqdn(cls, value: str) -> str:
+        value = value.strip().lower().rstrip(".")
+        if not _FQDN_RE.fullmatch(value):
+            raise ValueError("fqdn_must_be_a_valid_ascii_domain_name")
+        return value
+
+
+class DeploymentCreateRequest(BaseModel):
+    site_id: UUID
+    domain_id: UUID | None = None
+    artifact_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    artifact_size_bytes: int = Field(gt=0, le=10 * 1024 * 1024 * 1024)
+
+
 def unauthenticated() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -111,9 +155,7 @@ def require_platform_admin(user: dict[str, Any] = Depends(current_user)) -> dict
     return user
 
 
-def customer_membership(
-    customer_id: UUID, user: dict[str, Any]
-) -> tuple[str, str]:
+def customer_membership(customer_id: UUID, user: dict[str, Any]) -> tuple[str, str]:
     with psycopg.connect() as connection:
         row = connection.execute(
             """SELECT m.role::text, c.name
@@ -125,6 +167,215 @@ def customer_membership(
     if row is None:
         raise HTTPException(status_code=403, detail="customer_membership_required")
     return row[0], row[1]
+
+
+def require_writer(customer_id: UUID, user: dict[str, Any]) -> tuple[str, str]:
+    membership = customer_membership(customer_id, user)
+    if membership[0] not in _WRITER_ROLES:
+        raise HTTPException(status_code=403, detail="customer_developer_role_required")
+    return membership
+
+
+def create_site_record(customer_id: UUID, user_id: str, payload: SiteCreateRequest) -> dict[str, Any]:
+    with psycopg.connect() as connection:
+        service = connection.execute(
+            """SELECT id FROM picho.hosting_services
+               WHERE id=%s AND customer_id=%s AND status='active'""",
+            (payload.hosting_service_id, customer_id),
+        ).fetchone()
+        if service is None:
+            raise HTTPException(status_code=404, detail="active_hosting_service_not_found")
+        try:
+            row = connection.execute(
+                """INSERT INTO picho.sites(customer_id,hosting_service_id,name,slug,created_by)
+                   VALUES (%s,%s,%s,%s,%s)
+                   RETURNING id,customer_id,hosting_service_id,name,slug,status,created_at""",
+                (customer_id, payload.hosting_service_id, payload.name.strip(), payload.slug, user_id),
+            ).fetchone()
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(status_code=409, detail="site_slug_already_exists") from None
+    return {
+        "id": str(row[0]), "customer_id": str(row[1]), "hosting_service_id": str(row[2]),
+        "name": row[3], "slug": row[4], "status": row[5], "created_at": row[6],
+    }
+
+
+def list_site_records(customer_id: UUID) -> list[dict[str, Any]]:
+    with psycopg.connect() as connection:
+        rows = connection.execute(
+            """SELECT id,customer_id,hosting_service_id,name,slug,status,created_at
+               FROM picho.sites WHERE customer_id=%s ORDER BY created_at DESC""",
+            (customer_id,),
+        ).fetchall()
+    return [{
+        "id": str(r[0]), "customer_id": str(r[1]), "hosting_service_id": str(r[2]),
+        "name": r[3], "slug": r[4], "status": r[5], "created_at": r[6],
+    } for r in rows]
+
+
+def create_domain_record(customer_id: UUID, payload: DomainCreateRequest) -> dict[str, Any]:
+    with psycopg.connect() as connection:
+        service = connection.execute(
+            """SELECT id FROM picho.hosting_services
+               WHERE id=%s AND customer_id=%s AND status='active'""",
+            (payload.hosting_service_id, customer_id),
+        ).fetchone()
+        if service is None:
+            raise HTTPException(status_code=404, detail="active_hosting_service_not_found")
+        try:
+            row = connection.execute(
+                """INSERT INTO picho.domains(customer_id,hosting_service_id,fqdn)
+                   VALUES (%s,%s,%s) RETURNING id,customer_id,hosting_service_id,fqdn,status,created_at""",
+                (customer_id, payload.hosting_service_id, payload.fqdn),
+            ).fetchone()
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(status_code=409, detail="domain_already_registered") from None
+        token = secrets.token_urlsafe(32)
+        txt_name = f"_picho-verification.{payload.fqdn}"
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        connection.execute(
+            """INSERT INTO picho.domain_verification_challenges
+               (domain_id,customer_id,txt_name,token_sha256,expires_at)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (row[0], customer_id, txt_name, hashlib.sha256(token.encode()).hexdigest(), expires_at),
+        )
+    return {
+        "id": str(row[0]), "customer_id": str(row[1]), "hosting_service_id": str(row[2]),
+        "fqdn": row[3], "status": row[4], "created_at": row[5],
+        "verification": {
+            "record_type": "TXT", "name": txt_name, "value": f"picho-verification={token}",
+            "expires_at": expires_at,
+        },
+    }
+
+
+def verify_domain_dns(customer_id: UUID, domain_id: UUID) -> dict[str, Any]:
+    with psycopg.connect() as connection:
+        domain = connection.execute(
+            """SELECT id,fqdn,status FROM picho.domains
+               WHERE id=%s AND customer_id=%s""",
+            (domain_id, customer_id),
+        ).fetchone()
+        if domain is None:
+            raise HTTPException(status_code=404, detail="domain_not_found")
+        if domain[2] in ("verified", "active"):
+            return {"domain_id": str(domain[0]), "fqdn": domain[1], "status": domain[2]}
+        challenges = connection.execute(
+            """SELECT id,txt_name,token_sha256 FROM picho.domain_verification_challenges
+               WHERE domain_id=%s AND customer_id=%s AND verified_at IS NULL AND expires_at > now()
+               ORDER BY created_at DESC""",
+            (domain_id, customer_id),
+        ).fetchall()
+        if not challenges:
+            raise HTTPException(status_code=409, detail="domain_verification_challenge_expired")
+        try:
+            answers = dns.resolver.resolve(challenges[0][1], "TXT", lifetime=4)
+            values = []
+            for answer in answers:
+                chunks = getattr(answer, "strings", None)
+                values.append(b"".join(chunks).decode("utf-8") if chunks else answer.to_text().strip('"'))
+        except dns.resolver.NXDOMAIN:
+            values = []
+        except dns.resolver.NoAnswer:
+            values = []
+        except (dns.exception.DNSException, TimeoutError):
+            raise HTTPException(status_code=503, detail="dns_lookup_temporarily_unavailable") from None
+        verified_challenge = None
+        for challenge in challenges:
+            expected_hash = challenge[2].strip()
+            for value in values:
+                candidate = value.removeprefix("picho-verification=")
+                if hashlib.sha256(candidate.encode()).hexdigest() == expected_hash:
+                    verified_challenge = challenge[0]
+                    break
+            if verified_challenge:
+                break
+        if verified_challenge is None:
+            raise HTTPException(status_code=409, detail="domain_verification_record_not_found")
+        connection.execute(
+            """UPDATE picho.domain_verification_challenges SET verified_at=now() WHERE id=%s""",
+            (verified_challenge,),
+        )
+        connection.execute(
+            """UPDATE picho.domains SET status='verified',verified_at=now(),updated_at=now()
+               WHERE id=%s AND customer_id=%s""",
+            (domain_id, customer_id),
+        )
+    return {"domain_id": str(domain[0]), "fqdn": domain[1], "status": "verified"}
+
+
+def create_deployment_record(
+    customer_id: UUID, user_id: str, payload: DeploymentCreateRequest, idempotency_key: str
+) -> dict[str, Any]:
+    canonical = {
+        "site_id": str(payload.site_id),
+        "domain_id": str(payload.domain_id) if payload.domain_id else None,
+        "artifact_sha256": payload.artifact_sha256,
+        "artifact_size_bytes": payload.artifact_size_bytes,
+    }
+    fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+    with psycopg.connect() as connection:
+        site = connection.execute(
+            """SELECT id,hosting_service_id FROM picho.sites
+               WHERE id=%s AND customer_id=%s AND status='active'""",
+            (payload.site_id, customer_id),
+        ).fetchone()
+        if site is None:
+            raise HTTPException(status_code=404, detail="active_site_not_found")
+        if payload.domain_id is not None:
+            domain = connection.execute(
+                """SELECT id FROM picho.domains
+                   WHERE id=%s AND customer_id=%s AND hosting_service_id=%s
+                     AND status IN ('verified','active')""",
+                (payload.domain_id, customer_id, site[1]),
+            ).fetchone()
+            if domain is None:
+                raise HTTPException(status_code=409, detail="verified_domain_for_site_required")
+        connection.execute(
+            """INSERT INTO picho.deployments
+               (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
+                idempotency_key,request_fingerprint,requested_by)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (customer_id,idempotency_key) DO NOTHING""",
+            (customer_id, payload.site_id, payload.domain_id, payload.artifact_sha256,
+             payload.artifact_size_bytes, idempotency_key, fingerprint, user_id),
+        )
+        row = connection.execute(
+            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
+                      status,idempotency_key,request_fingerprint,created_at
+               FROM picho.deployments WHERE customer_id=%s AND idempotency_key=%s""",
+            (customer_id, idempotency_key),
+        ).fetchone()
+        if row[8] != fingerprint:
+            raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
+    return {
+        "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
+        "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
+        "artifact_size_bytes": row[5], "status": row[6], "idempotency_key": row[7],
+        "created_at": row[9], "execution_enabled": False,
+    }
+
+
+def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dict[str, Any]]:
+    with psycopg.connect() as connection:
+        if site_id:
+            rows = connection.execute(
+                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at
+                   FROM picho.deployments WHERE customer_id=%s AND site_id=%s ORDER BY created_at DESC""",
+                (customer_id, site_id),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at
+                   FROM picho.deployments WHERE customer_id=%s ORDER BY created_at DESC""",
+                (customer_id,),
+            ).fetchall()
+    return [{
+        "id": str(r[0]), "customer_id": str(r[1]), "site_id": str(r[2]),
+        "domain_id": str(r[3]) if r[3] else None, "artifact_sha256": r[4],
+        "artifact_size_bytes": r[5], "status": r[6], "created_at": r[7],
+        "execution_enabled": False,
+    } for r in rows]
 
 
 @app.get("/health/live", tags=["health"])
@@ -143,10 +394,14 @@ def readiness() -> dict[str, str]:
 def platform_info() -> dict[str, object]:
     return {
         "product": "Picho Hosting",
-        "phase": "PH-02",
+        "phase": "PH-03",
         "hosting_modes": ["shared", "dedicated"],
         "customer_provisioning_enabled": False,
         "authentication_routes_enabled": True,
+        "site_project_api_enabled": True,
+        "deployment_request_api_enabled": True,
+        "deployment_execution_enabled": False,
+        "domain_dns_verification_enabled": True,
         "cloudflare_integration": "planned",
         "mail_hosting": "planned",
     }
@@ -174,34 +429,72 @@ def who_am_i(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
 
 
 @app.get("/api/v1/admin/overview", tags=["platform-admin"])
-def admin_overview(
-    _user: dict[str, Any] = Depends(require_platform_admin),
-) -> dict[str, int]:
+def admin_overview(_user: dict[str, Any] = Depends(require_platform_admin)) -> dict[str, int]:
     with psycopg.connect() as connection:
-        customers = connection.execute(
-            "SELECT count(*) FROM picho.customers"
-        ).fetchone()[0]
-        services = connection.execute(
-            "SELECT count(*) FROM picho.hosting_services"
-        ).fetchone()[0]
-        nodes = connection.execute(
-            "SELECT count(*) FROM picho.server_nodes"
-        ).fetchone()[0]
-        users = connection.execute(
-            "SELECT count(*) FROM picho.users"
-        ).fetchone()[0]
-    return {
-        "customers": customers,
-        "hosting_services": services,
-        "server_nodes": nodes,
-        "users": users,
-        "provisioning_enabled": 0,
-    }
+        counts = {}
+        for table, key in (
+            ("customers", "customers"), ("hosting_services", "hosting_services"),
+            ("server_nodes", "server_nodes"), ("users", "users"),
+            ("sites", "sites"), ("deployments", "deployment_requests"),
+        ):
+            counts[key] = connection.execute(f"SELECT count(*) FROM picho.{table}").fetchone()[0]
+    counts["provisioning_enabled"] = 0
+    counts["deployment_execution_enabled"] = 0
+    return counts
 
 
 @app.get("/api/v1/customers/{customer_id}/context", tags=["customer"])
-def customer_context(
-    customer_id: UUID, user: dict[str, Any] = Depends(current_user)
-) -> dict[str, str]:
+def customer_context(customer_id: UUID, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
     role, customer_name = customer_membership(customer_id, user)
     return {"customer_id": str(customer_id), "customer_name": customer_name, "role": role}
+
+
+@app.post("/api/v1/customers/{customer_id}/sites", status_code=201, tags=["sites"])
+def create_site(
+    customer_id: UUID, payload: SiteCreateRequest, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return create_site_record(customer_id, user["id"], payload)
+
+
+@app.get("/api/v1/customers/{customer_id}/sites", tags=["sites"])
+def list_sites(customer_id: UUID, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    customer_membership(customer_id, user)
+    return list_site_records(customer_id)
+
+
+@app.post("/api/v1/customers/{customer_id}/domains", status_code=201, tags=["domains"])
+def create_domain(
+    customer_id: UUID, payload: DomainCreateRequest, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return create_domain_record(customer_id, payload)
+
+
+@app.post("/api/v1/customers/{customer_id}/domains/{domain_id}/verify", tags=["domains"])
+def verify_domain(
+    customer_id: UUID, domain_id: UUID, user: dict[str, Any] = Depends(current_user)
+) -> dict[str, Any]:
+    customer_membership(customer_id, user)
+    return verify_domain_dns(customer_id, domain_id)
+
+
+@app.post("/api/v1/customers/{customer_id}/deployments", status_code=202, tags=["deployments"])
+def create_deployment(
+    customer_id: UUID,
+    payload: DeploymentCreateRequest,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return create_deployment_record(customer_id, user["id"], payload, idempotency_key)
+
+
+@app.get("/api/v1/customers/{customer_id}/deployments", tags=["deployments"])
+def list_deployments(
+    customer_id: UUID,
+    site_id: UUID | None = None,
+    user: dict[str, Any] = Depends(current_user),
+) -> list[dict[str, Any]]:
+    customer_membership(customer_id, user)
+    return list_deployment_records(customer_id, site_id)
