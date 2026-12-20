@@ -484,9 +484,10 @@ def create_rollback_record(
         target = connection.execute(
             """SELECT id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,published_at,
                       COALESCE(rollback_target_id,id)
-               FROM picho.deployments
-               WHERE id=%s AND customer_id=%s AND published_at IS NOT NULL
-                 AND status IN ('active','rolled_back')""",
+               FROM picho.deployments d
+               JOIN picho.sites site ON site.id=d.site_id AND site.customer_id=d.customer_id
+               WHERE d.id=%s AND d.customer_id=%s AND d.published_at IS NOT NULL
+                 AND d.status IN ('active','rolled_back') AND site.status='active'""",
             (deployment_id, customer_id),
         ).fetchone()
         if target is None:
