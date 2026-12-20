@@ -482,8 +482,8 @@ def create_rollback_record(
     fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
     with psycopg.connect() as connection:
         target = connection.execute(
-            """SELECT id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,published_at,
-                      COALESCE(rollback_target_id,id)
+            """SELECT d.id,d.site_id,d.domain_id,d.artifact_sha256,d.artifact_size_bytes,d.status,d.published_at,
+                      COALESCE(d.rollback_target_id,d.id)
                FROM picho.deployments d
                JOIN picho.sites site ON site.id=d.site_id AND site.customer_id=d.customer_id
                WHERE d.id=%s AND d.customer_id=%s AND d.published_at IS NOT NULL
