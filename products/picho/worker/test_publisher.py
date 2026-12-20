@@ -61,7 +61,7 @@ class StaticPublisherTests(unittest.TestCase):
             artifact_root.mkdir()
             (artifact_root / "artifact.zip").write_bytes(raw)
             row = (deployment_id, customer_id, site_id, digest, len(raw),
-                   "artifact.zip", "customer", "site")
+                   "artifact.zip", "publish", None, None, None)
             with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
                 with patch.object(publisher, "RELEASE_ROOT", release_root):
                     release = publisher.publish_release(row)
@@ -83,11 +83,52 @@ class StaticPublisherTests(unittest.TestCase):
             artifact_root.mkdir()
             (artifact_root / "artifact.zip").write_bytes(raw[:-1] + bytes([raw[-1] ^ 0x01]))
             row = (deployment_id, customer_id, site_id, hashlib.sha256(raw).hexdigest(),
-                   len(raw), "artifact.zip", "customer", "site")
+                   len(raw), "artifact.zip", "publish", None, None, None)
             with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
                 with patch.object(publisher, "RELEASE_ROOT", release_root):
                     with self.assertRaisesRegex(ValueError, "artifact_sha256_mismatch"):
                         publisher.publish_release(row)
+
+    def test_rollback_switches_to_existing_immutable_release(self):
+        customer_id = "11111111-1111-4111-8111-111111111111"
+        site_id = "22222222-2222-4222-8222-222222222222"
+        rollback_job_id = "44444444-4444-4444-8444-444444444444"
+        target_release_id = "33333333-3333-4333-8333-333333333333"
+        with tempfile.TemporaryDirectory() as root:
+            release_root = Path(root) / "releases"
+            site_root = release_root / customer_id / site_id
+            target = site_root / target_release_id
+            target.mkdir(parents=True)
+            (target / "index.html").write_text("<h1>Previous release</h1>")
+            row = (rollback_job_id, customer_id, site_id, "a" * 64, 123,
+                   "unused.zip", "rollback", target_release_id, None, None)
+            with patch.object(publisher, "RELEASE_ROOT", release_root):
+                release = publisher.publish_release(row)
+            current = site_root / "current"
+            self.assertEqual(os.readlink(current), target_release_id)
+            self.assertEqual((current / "index.html").read_text(), "<h1>Previous release</h1>")
+            self.assertEqual(release, target)
+
+    def test_verified_domain_maps_to_site_current_pointer(self):
+        archive, _staging = self.make_zip([("index.html", "domain route")])
+        raw = archive.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        customer_id = "11111111-1111-4111-8111-111111111111"
+        site_id = "22222222-2222-4222-8222-222222222222"
+        deployment_id = "33333333-3333-4333-8333-333333333333"
+        with tempfile.TemporaryDirectory() as root:
+            artifact_root = Path(root) / "artifacts"
+            release_root = Path(root) / "releases"
+            artifact_root.mkdir()
+            (artifact_root / "artifact.zip").write_bytes(raw)
+            row = (deployment_id, customer_id, site_id, digest, len(raw),
+                   "artifact.zip", "publish", None, "site.example.com", None)
+            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
+                with patch.object(publisher, "RELEASE_ROOT", release_root):
+                    publisher.publish_release(row)
+            domain_link = release_root / "domains" / "site.example.com"
+            self.assertTrue(domain_link.is_symlink())
+            self.assertEqual((domain_link / "index.html").read_text(), "domain route")
 
 
 if __name__ == "__main__":
