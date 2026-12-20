@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import tempfile
 import time
 import uuid
@@ -88,6 +89,52 @@ def extract_static_archive(archive_path: Path, staging: Path) -> None:
             raise ValueError("archive_crc_check_failed")
 
 
+def verify_release_tree(release: Path) -> None:
+    """Check a release tree before exposing it through the active pointer."""
+    if release.is_symlink() or not release.is_dir():
+        raise ValueError("release_root_invalid")
+    count = 0
+    total = 0
+    index_found = False
+    pending = [release]
+    while pending:
+        directory = pending.pop()
+        try:
+            entries = list(os.scandir(directory))
+        except OSError as exc:
+            raise ValueError("release_tree_unreadable") from exc
+        for entry in entries:
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise ValueError("release_tree_unreadable") from exc
+            if stat.S_ISLNK(info.st_mode):
+                raise ValueError("release_symlink_rejected")
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(Path(entry.path))
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("release_file_type_invalid")
+            count += 1
+            total += info.st_size
+            if count > MAX_FILES:
+                raise ValueError("release_file_count_limit_exceeded")
+            if total > MAX_UNPACKED_BYTES:
+                raise ValueError("release_size_limit_exceeded")
+            if Path(entry.path) == release / "index.html":
+                if info.st_size == 0:
+                    raise ValueError("release_index_empty")
+                try:
+                    with open(entry.path, "rb") as stream:
+                        if not stream.read(1):
+                            raise ValueError("release_index_unreadable")
+                except OSError as exc:
+                    raise ValueError("release_index_unreadable") from exc
+                index_found = True
+    if not index_found:
+        raise ValueError("release_index_missing")
+
+
 def claim_deployment():
     with connect() as db:
         row = db.execute(
@@ -160,8 +207,7 @@ def publish_release(row) -> Path:
             except Exception:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise
-        if not (release / "index.html").is_file():
-            raise ValueError("existing_release_invalid")
+        verify_release_tree(release)
         active_release_id = str(deployment_id)
 
     # Prepare the host mapping first. The final current-pointer swap is the
