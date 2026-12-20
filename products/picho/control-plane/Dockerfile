@@ -9,6 +9,7 @@ COPY requirements.txt .
 RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
 
 COPY app ./app
+COPY migrations ./migrations
 
 RUN useradd --system --uid 10001 --no-create-home picho
 USER 10001:10001
