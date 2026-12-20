@@ -194,6 +194,11 @@ def create_site_record(customer_id: UUID, user_id: str, payload: SiteCreateReque
             ).fetchone()
         except psycopg.errors.UniqueViolation:
             raise HTTPException(status_code=409, detail="site_slug_already_exists") from None
+        connection.execute(
+            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
+               VALUES (%s,%s,'site.create','site',%s)""",
+            (customer_id, user_id, str(row[0])),
+        )
     return {
         "id": str(row[0]), "customer_id": str(row[1]), "hosting_service_id": str(row[2]),
         "name": row[3], "slug": row[4], "status": row[5], "created_at": row[6],
@@ -213,7 +218,7 @@ def list_site_records(customer_id: UUID) -> list[dict[str, Any]]:
     } for r in rows]
 
 
-def create_domain_record(customer_id: UUID, payload: DomainCreateRequest) -> dict[str, Any]:
+def create_domain_record(customer_id: UUID, user_id: str, payload: DomainCreateRequest) -> dict[str, Any]:
     with psycopg.connect() as connection:
         service = connection.execute(
             """SELECT id FROM picho.hosting_services
@@ -239,6 +244,11 @@ def create_domain_record(customer_id: UUID, payload: DomainCreateRequest) -> dic
                VALUES (%s,%s,%s,%s,%s)""",
             (row[0], customer_id, txt_name, hashlib.sha256(token.encode()).hexdigest(), expires_at),
         )
+        connection.execute(
+            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
+               VALUES (%s,%s,'domain.create','domain',%s)""",
+            (customer_id, user_id, str(row[0])),
+        )
     return {
         "id": str(row[0]), "customer_id": str(row[1]), "hosting_service_id": str(row[2]),
         "fqdn": row[3], "status": row[4], "created_at": row[5],
@@ -249,7 +259,7 @@ def create_domain_record(customer_id: UUID, payload: DomainCreateRequest) -> dic
     }
 
 
-def verify_domain_dns(customer_id: UUID, domain_id: UUID) -> dict[str, Any]:
+def verify_domain_dns(customer_id: UUID, domain_id: UUID, user_id: str) -> dict[str, Any]:
     with psycopg.connect() as connection:
         domain = connection.execute(
             """SELECT id,fqdn,status FROM picho.domains
@@ -301,6 +311,11 @@ def verify_domain_dns(customer_id: UUID, domain_id: UUID) -> dict[str, Any]:
                WHERE id=%s AND customer_id=%s""",
             (domain_id, customer_id),
         )
+        connection.execute(
+            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
+               VALUES (%s,%s,'domain.verify','domain',%s)""",
+            (customer_id, user_id, str(domain_id)),
+        )
     return {"domain_id": str(domain[0]), "fqdn": domain[1], "status": "verified"}
 
 
@@ -331,15 +346,16 @@ def create_deployment_record(
             ).fetchone()
             if domain is None:
                 raise HTTPException(status_code=409, detail="verified_domain_for_site_required")
-        connection.execute(
+        inserted = connection.execute(
             """INSERT INTO picho.deployments
                (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
                 idempotency_key,request_fingerprint,requested_by)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (customer_id,idempotency_key) DO NOTHING""",
+               ON CONFLICT (customer_id,idempotency_key) DO NOTHING
+               RETURNING id""",
             (customer_id, payload.site_id, payload.domain_id, payload.artifact_sha256,
              payload.artifact_size_bytes, idempotency_key, fingerprint, user_id),
-        )
+        ).fetchone()
         row = connection.execute(
             """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
                       status,idempotency_key,request_fingerprint,created_at
@@ -348,6 +364,12 @@ def create_deployment_record(
         ).fetchone()
         if row[8] != fingerprint:
             raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
+        if inserted is not None:
+            connection.execute(
+                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
+                   VALUES (%s,%s,'deployment.request','deployment',%s)""",
+                (customer_id, user_id, str(row[0])),
+            )
     return {
         "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
         "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
@@ -468,7 +490,7 @@ def create_domain(
     customer_id: UUID, payload: DomainCreateRequest, user: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     require_writer(customer_id, user)
-    return create_domain_record(customer_id, payload)
+    return create_domain_record(customer_id, user["id"], payload)
 
 
 @app.post("/api/v1/customers/{customer_id}/domains/{domain_id}/verify", tags=["domains"])
@@ -476,7 +498,7 @@ def verify_domain(
     customer_id: UUID, domain_id: UUID, user: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
     customer_membership(customer_id, user)
-    return verify_domain_dns(customer_id, domain_id)
+    return verify_domain_dns(customer_id, domain_id, user["id"])
 
 
 @app.post("/api/v1/customers/{customer_id}/deployments", status_code=202, tags=["deployments"])
