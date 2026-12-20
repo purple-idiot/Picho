@@ -124,7 +124,7 @@ The exact state model will be finalized with the deployment engine. Every deploy
 1. **PH-01 — VPS foundation:** complete.
 2. **PH-02 — Control-plane foundations:** schema, authentication, and database-backed authorization foundations implemented; verify CI and continue security hardening.
 3. **PH-03 — Deployment API and domain model:** define projects/sites, artifacts, deployment records, idempotent job submission, domain verification, and deployment status contracts. Keep execution disabled until worker isolation is implemented.
-4. **PH-04 — Isolated deployment engine:** artifact upload, isolated static archive validation, and static-file publication through immutable releases are implemented on the feature branch. Arbitrary customer code execution, build commands, runtime provisioning, custom-domain routing and TLS remain gated.
+4. **PH-04 — Isolated deployment engine:** artifact upload, isolated static archive validation, immutable static publication, verified-domain HTTP routing and rollback requests are implemented on the feature branch. Arbitrary customer code execution, server-side build commands, dynamic runtime provisioning and TLS automation remain gated.
 5. **PH-05 — CLI and Python SDK:** build both against the stable public API; add agent-scoped credentials.
 6. **PH-06 — Customer Panel and Website Builder:** website/project management, visual editing, previews, publish flow, domains and logs.
 7. **PH-07 — Picho Admin:** operator dashboard for customers, plans, nodes, deployments, health, audit and support operations.
@@ -145,10 +145,12 @@ Implemented on the feature branch:
 - Customer-scoped idempotency keys and request fingerprints; reuse with a different payload is rejected.
 - Deployment listing by customer and optional site.
 - Site, domain, verification and deployment-request mutations write audit events in the same database transaction.
-- API responses explicitly report that execution is disabled.
-- PostgreSQL migration and HTTP/schema contract tests.
-
-Deployment requests are records in the `requested` state. They are **not** built, queued to a worker, or published. Artifact storage/upload, artifact scanning, isolated build workers, runtime provisioning, DNS routing, TLS issuance, and rollback execution remain future work.
+- Validated static deployment requests are queued for the isolated publisher; arbitrary customer code is never executed.
+- Deployment history includes publication action and rollback target metadata.
+- A writer-role-only rollback endpoint creates a new idempotent rollback operation for a previously published release.
+- Verified domains attached to successful deployments receive host-specific routes through publisher-managed symlinks; Nginx serves the active release over HTTP.
+- Per-site durable publication leases prevent concurrent releases from racing on the same site.
+- PostgreSQL migration and HTTP/schema contract tests cover rollback and publisher lease fields.
 
 ## PH-04 implementation status
 
@@ -164,8 +166,22 @@ Implemented on the feature branch:
 - The worker updates artifact and deployment validation states; rejected artifacts fail linked pending deployments.
 - CI includes worker security tests, API contract tests, schema tests and Python compilation.
 
-The validation worker does not extract or execute customer content. A separate non-root publisher rechecks the artifact digest and size, safely extracts static files into an immutable deployment directory, then atomically switches the site's `current` symlink. It never runs npm, pip, shell scripts or arbitrary build commands. Nginx serves the published release volume read-only. Customer runtime containers are not created.
+The validation worker does not extract or execute customer content. A separate non-root publisher rechecks the artifact digest and size, safely extracts static files into an immutable deployment directory, then atomically switches the site's `current` symlink. Rollback switches that pointer to a previously published immutable release and records a new deployment event. Verified domain names are mapped to the same active pointer, and Nginx reads the release volume read-only. Per-site database leases serialize publisher jobs. The publisher never runs npm, pip, shell scripts or arbitrary build commands. Customer runtime containers are not created.
+
+
+## PH-04.3 implementation status
+
+Implemented on the feature branch; CI verification pending:
+
+- Added a tenant-scoped rollback endpoint: `POST /api/v1/customers/{customer_id}/deployments/{deployment_id}/rollback`.
+- Rollback requires an authenticated customer writer and an idempotency key. It can target only a previously published, non-active release belonging to the same customer and site.
+- A rollback creates a new deployment record with `publication_action='rollback'` and an immutable reference to the original release. Repeated rollback operations resolve to the original physical release directory.
+- The publisher atomically switches the site's `current` pointer to the selected existing release; no release files are modified or deleted.
+- The previous active deployment is marked `rolled_back`; the new rollback operation becomes the active deployment event.
+- Verified domains attached to the deployment are mapped to the site's `current` pointer under the release volume. Nginx routes matching HTTP Host headers to those verified-domain roots; unknown hosts fall back to the control-plane API.
+- Per-site durable publisher leases serialize deployment jobs and recover after a stale lease timeout.
+- TLS issuance, renewal, HTTPS redirect policy, DNS provider integration, and production domain cutover are not implemented.
 
 ## Current scope boundary
 
-The current implementation does **not** provide website generation, arbitrary customer workload execution, server-side builds, production provisioning, custom-domain routing, authoritative DNS hosting, automatic SSL issuance, automated rollback, billing, a customer UI, an operator UI, CLI, or Python SDK. Static release files can be served through the internal staging path `/published/{customer_uuid}/{site_uuid}/current/`; this is not a production custom-domain setup. The SDK example and command list above are product targets, not claims of existing functionality. No production VPS is deployed.
+The current implementation does **not** provide website generation, arbitrary customer workload execution, server-side builds, production provisioning, authoritative DNS hosting, automatic SSL issuance or renewal, HTTPS domain hosting, billing, a customer UI, an operator UI, CLI, or Python SDK. Static release files are available through the staging path `/published/{customer_uuid}/{site_uuid}/current/` and verified domains can route over HTTP to the active release. Domain routing is not TLS-ready production hosting. The SDK example and command list above are product targets, not claims of existing functionality. No production VPS is deployed.
