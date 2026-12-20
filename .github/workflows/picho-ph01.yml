@@ -67,6 +67,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Build isolated static publisher image
         run: docker build -f products/picho/publisher/Dockerfile products/picho/publisher
+      - name: Validate Nginx configuration
+        run: docker run --rm -v "$PWD/products/picho/deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.28-alpine nginx -t
       - name: Validate Docker Compose configuration
         env:
           POSTGRES_PASSWORD: picho-ci-validation-only
