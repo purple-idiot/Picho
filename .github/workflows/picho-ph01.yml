@@ -57,7 +57,7 @@ jobs:
         working-directory: products/picho/control-plane
         run: python -m unittest discover -s ../worker -t .. -v
       - name: Compile Picho Python modules
-        run: python -m compileall -q products/picho/control-plane/app products/picho/worker
+        run: python -m compileall -q products/picho/control-plane/app products/picho/worker products/picho/publisher
 
   compose-validation:
     runs-on: ubuntu-24.04
