@@ -137,12 +137,14 @@ The interfaces may be developed in parallel once the API contract stabilizes. Th
 Implemented on the feature branch:
 
 - Customer-scoped site/project creation and listing, with writer-role enforcement.
+- Customer-scoped domain inventory and deployment detail/status lookup endpoints.
 - Domain registration against an active hosting service.
 - DNS TXT ownership challenge generation; only a SHA-256 token hash is stored.
 - DNS TXT verification with challenge expiry.
 - Deployment request records tied to customer, site, optional verified domain, immutable SHA-256 artifact digest, and artifact size.
 - Customer-scoped idempotency keys and request fingerprints; reuse with a different payload is rejected.
 - Deployment listing by customer and optional site.
+- Site, domain, verification and deployment-request mutations write audit events in the same database transaction.
 - API responses explicitly report that execution is disabled.
 - PostgreSQL migration and HTTP/schema contract tests.
 
