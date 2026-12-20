@@ -482,7 +482,8 @@ def create_rollback_record(
     fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
     with psycopg.connect() as connection:
         target = connection.execute(
-            """SELECT id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,published_at
+            """SELECT id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,published_at,
+                      COALESCE(rollback_target_id,id)
                FROM picho.deployments
                WHERE id=%s AND customer_id=%s AND published_at IS NOT NULL
                  AND status IN ('active','rolled_back')""",
@@ -515,7 +516,7 @@ def create_rollback_record(
                ON CONFLICT (customer_id,idempotency_key) DO NOTHING
                RETURNING id""",
             (customer_id, target[1], target[2], target[3], target[4],
-             idempotency_key, fingerprint, user_id, deployment_id),
+             idempotency_key, fingerprint, user_id, target[7]),
         ).fetchone()
         row = connection.execute(
             """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
@@ -544,7 +545,8 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
     with psycopg.connect() as connection:
         if site_id:
             rows = connection.execute(
-                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at
+                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
+                          publication_action,rollback_target_id
                    FROM picho.deployments WHERE customer_id=%s AND site_id=%s ORDER BY created_at DESC""",
                 (customer_id, site_id),
             ).fetchall()
@@ -560,6 +562,7 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
         "artifact_size_bytes": r[5], "status": r[6], "created_at": r[7],
         "execution_enabled": True,
         "published_path": f"/published/{r[1]}/{r[2]}/current/" if r[6] == "active" else None,
+        "publication_action": r[8], "rollback_target_id": str(r[9]) if r[9] else None,
     } for r in rows]
 
 
@@ -723,7 +726,8 @@ def get_deployment(
     customer_membership(customer_id, user)
     with psycopg.connect() as connection:
         row = connection.execute(
-            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at
+            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
+                      publication_action,rollback_target_id
                FROM picho.deployments WHERE customer_id=%s AND id=%s""",
             (customer_id, deployment_id),
         ).fetchone()
