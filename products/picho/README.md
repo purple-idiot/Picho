@@ -23,7 +23,7 @@ The interfaces share the same versioned API, identity, tenant authorization, pol
 
 - **PH-01:** repeatable single-VPS foundation with FastAPI, PostgreSQL, Nginx and Docker Compose.
 - **PH-02:** multi-tenant schema, versioned migrations, Argon2id password hashing, JWT access tokens, login and identity endpoints, platform-admin authorization and tenant-membership checks. Customer provisioning remains disabled.
-- **PH-03:** product interfaces and deployment architecture documented. Deployment API and execution engine are not yet implemented.
+- **PH-03:** tenant-scoped site/project APIs, domain registration and DNS TXT verification, immutable deployment request records, idempotency, and deployment listing implemented. Deployment execution remains disabled; no build worker or customer workload is started.
 
 Latest verified CI at commit `1105ae9091735833e4a2fe8e33119738a7619722`: Compose validation and control-plane/schema tests passed.
 
