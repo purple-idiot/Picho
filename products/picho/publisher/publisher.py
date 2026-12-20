@@ -166,7 +166,7 @@ def publish_release(row) -> Path:
     os.replace(pointer_tmp, site_root / "current")
 
     if fqdn:
-        if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", fqdn):
+        if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", fqdn):
             raise ValueError("domain_name_invalid")
         domain_root = RELEASE_ROOT / "domains"
         domain_root.mkdir(parents=True, exist_ok=True)
