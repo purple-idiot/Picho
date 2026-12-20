@@ -41,7 +41,7 @@ def claim_artifact():
                WHERE validation_status='pending'
                   OR (validation_status='validating' AND locked_at < now() - interval '10 minutes')
                ORDER BY created_at
-               FOR UPDATE SKIP LOCKED LIMIT 1"""
+               LIMIT 1 FOR UPDATE SKIP LOCKED"""
         ).fetchone()
         if row is None:
             return None
