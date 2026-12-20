@@ -96,6 +96,7 @@ def claim_deployment():
                FROM picho.deployments d
                JOIN picho.artifacts a ON a.customer_id=d.customer_id AND a.sha256=d.artifact_sha256
                LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
+                    AND dom.status IN ('verified','active')
                WHERE a.validation_status='validated'
                  AND (d.status='validated' OR
                       (d.status='publishing' AND d.publish_locked_at < now()-interval '10 minutes'))
