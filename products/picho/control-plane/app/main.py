@@ -1,20 +1,15 @@
-"""Minimal Picho Hosting control-plane service for PH-01."""
-
+"""Picho Hosting control-plane API foundation."""
 import os
-
 import psycopg
 from fastapi import FastAPI, HTTPException
 
-
 app = FastAPI(
     title="Picho Hosting Control Plane",
-    version="0.1.0",
-    description="Infrastructure foundation API. Customer provisioning is not enabled.",
+    version="0.2.0",
+    description="Picho Admin and customer-panel backend foundation. Provisioning is not enabled.",
 )
 
-
 def database_is_ready() -> bool:
-    """Return whether PostgreSQL accepts a simple query."""
     try:
         with psycopg.connect(
             host=os.getenv("PGHOST", "127.0.0.1"),
@@ -29,29 +24,24 @@ def database_is_ready() -> bool:
         return False
     return True
 
-
 @app.get("/health/live", tags=["health"])
 def liveness() -> dict[str, str]:
-    """Process liveness; intentionally independent of external dependencies."""
     return {"status": "ok", "service": "picho-control-plane"}
-
 
 @app.get("/health/ready", tags=["health"])
 def readiness() -> dict[str, str]:
-    """Readiness requires a successful PostgreSQL connectivity check."""
     if not database_is_ready():
         raise HTTPException(status_code=503, detail="database_unavailable")
     return {"status": "ready", "service": "picho-control-plane"}
 
-
 @app.get("/api/v1/platform", tags=["platform"])
 def platform_info() -> dict[str, object]:
-    """Describe the current product boundary without exposing infrastructure secrets."""
     return {
         "product": "Picho Hosting",
-        "phase": "PH-01",
+        "phase": "PH-02",
         "hosting_modes": ["shared", "dedicated"],
         "customer_provisioning_enabled": False,
+        "authentication_routes_enabled": False,
         "cloudflare_integration": "planned",
         "mail_hosting": "planned",
     }
