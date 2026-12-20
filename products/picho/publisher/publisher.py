@@ -4,6 +4,7 @@ Publishes validated static ZIP files only. It never executes customer code.
 """
 import hashlib
 import os
+import re
 import shutil
 import socket
 import tempfile
@@ -91,14 +92,23 @@ def claim_deployment():
     with connect() as db:
         row = db.execute(
             """SELECT d.id,d.customer_id,d.site_id,d.artifact_sha256,d.artifact_size_bytes,
-                      a.storage_key,c.slug,s.slug
+                      a.storage_key,d.publication_action,d.rollback_target_id,d.domain_id,dom.fqdn
                FROM picho.deployments d
                JOIN picho.artifacts a ON a.customer_id=d.customer_id AND a.sha256=d.artifact_sha256
-               JOIN picho.customers c ON c.id=d.customer_id
-               JOIN picho.sites s ON s.id=d.site_id AND s.customer_id=d.customer_id
+               LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
                WHERE a.validation_status='validated'
                  AND (d.status='validated' OR
                       (d.status='publishing' AND d.publish_locked_at < now()-interval '10 minutes'))
+                 AND (d.publication_action='publish' OR EXISTS (
+                      SELECT 1 FROM picho.deployments target
+                      WHERE target.id=d.rollback_target_id
+                        AND target.customer_id=d.customer_id AND target.site_id=d.site_id
+                        AND target.published_at IS NOT NULL))
+                 AND NOT EXISTS (
+                      SELECT 1 FROM picho.deployments busy
+                      WHERE busy.site_id=d.site_id AND busy.id<>d.id
+                        AND busy.status='publishing'
+                        AND busy.publish_locked_at > now()-interval '10 minutes')
                ORDER BY d.created_at
                LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
         ).fetchone()
@@ -113,36 +123,59 @@ def claim_deployment():
 
 
 def publish_release(row) -> Path:
-    deployment_id, customer_id, site_id, _digest, _size, storage_key, customer_slug, site_slug = row
-    artifact_root = ARTIFACT_ROOT.resolve()
-    archive_path = (artifact_root / storage_key).resolve()
-    if artifact_root not in archive_path.parents:
-        raise ValueError("artifact_storage_path_invalid")
-    if archive_path.stat().st_size != _size:
-        raise ValueError("artifact_size_mismatch")
-    digest = hashlib.sha256()
-    with archive_path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != _digest.strip():
-        raise ValueError("artifact_sha256_mismatch")
+    deployment_id, customer_id, site_id, _digest, _size, storage_key, action, rollback_target_id, _domain_id, fqdn = row
     site_root = RELEASE_ROOT / str(customer_id) / str(site_id)
     site_root.mkdir(parents=True, exist_ok=True)
     site_root = site_root.resolve()
-    release = site_root / str(deployment_id)
-    if not release.exists():
-        staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=site_root))
-        try:
-            extract_static_archive(archive_path, staging)
-            os.rename(staging, release)
-        except Exception:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-    if not (release / "index.html").is_file():
-        raise ValueError("existing_release_invalid")
+
+    if action == "rollback":
+        if rollback_target_id is None:
+            raise ValueError("rollback_target_missing")
+        release = site_root / str(rollback_target_id)
+        if not release.is_dir() or not (release / "index.html").is_file():
+            raise ValueError("rollback_release_not_found")
+        active_release_id = str(rollback_target_id)
+    else:
+        artifact_root = ARTIFACT_ROOT.resolve()
+        archive_path = (artifact_root / storage_key).resolve()
+        if artifact_root not in archive_path.parents:
+            raise ValueError("artifact_storage_path_invalid")
+        if archive_path.stat().st_size != _size:
+            raise ValueError("artifact_size_mismatch")
+        digest = hashlib.sha256()
+        with archive_path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != _digest.strip():
+            raise ValueError("artifact_sha256_mismatch")
+        release = site_root / str(deployment_id)
+        if not release.exists():
+            staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=site_root))
+            try:
+                extract_static_archive(archive_path, staging)
+                os.rename(staging, release)
+            except Exception:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+        if not (release / "index.html").is_file():
+            raise ValueError("existing_release_invalid")
+        active_release_id = str(deployment_id)
+
     pointer_tmp = site_root / (".current-" + uuid.uuid4().hex)
-    os.symlink(str(deployment_id), pointer_tmp)
+    os.symlink(active_release_id, pointer_tmp)
     os.replace(pointer_tmp, site_root / "current")
+
+    if fqdn:
+        if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", fqdn):
+            raise ValueError("domain_name_invalid")
+        domain_root = RELEASE_ROOT / "domains"
+        domain_root.mkdir(parents=True, exist_ok=True)
+        domain_link = domain_root / fqdn
+        if domain_link.exists() and not domain_link.is_symlink():
+            raise ValueError("domain_route_path_conflict")
+        domain_tmp = domain_root / (".domain-" + uuid.uuid4().hex)
+        os.symlink(f"../{customer_id}/{site_id}/current", domain_tmp)
+        os.replace(domain_tmp, domain_link)
     return release
 
 
@@ -150,8 +183,20 @@ def finish_deployment(row, error: str | None):
     deployment_id = row[0]
     with connect() as db:
         if error is None:
+            owned = db.execute(
+                """SELECT id,site_id FROM picho.deployments
+                   WHERE id=%s AND status='publishing' AND publish_worker_id=%s FOR UPDATE""",
+                (deployment_id, WORKER_ID),
+            ).fetchone()
+            if owned is None:
+                return
             db.execute(
-                """UPDATE picho.deployments SET status='active',published_at=now(),
+                """UPDATE picho.deployments SET status='rolled_back',updated_at=now()
+                   WHERE site_id=%s AND status='active' AND id<>%s""",
+                (owned[1], deployment_id),
+            )
+            db.execute(
+                """UPDATE picho.deployments SET status='active',published_at=COALESCE(published_at,now()),
                           publish_locked_at=NULL,publish_worker_id=NULL,publication_error=NULL,
                           updated_at=now()
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s""",
