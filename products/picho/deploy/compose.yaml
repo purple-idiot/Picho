@@ -162,6 +162,7 @@ services:
         condition: service_healthy
     environment:
       ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for certificate notifications}
+      PICHO_PUBLIC_HTTPS_PORT: ${PICHO_HTTPS_PORT:-8443}
     ports:
       - "${PICHO_HTTP_BIND:-127.0.0.1}:${PICHO_HTTP_PORT:-8080}:80"
       - "${PICHO_HTTPS_BIND:-127.0.0.1}:${PICHO_HTTPS_PORT:-8443}:443"
