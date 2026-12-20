@@ -35,7 +35,13 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Compose starts PostgreSQL, runs pending schema migrations, then starts the API and Nginx. Verify:
+Compose starts PostgreSQL, runs pending schema migrations, then starts the API and Nginx. Create the first platform administrator interactively (the password is not passed on the command line):
+
+\`\`\`bash
+docker compose exec api python -m app.bootstrap_admin
+\`\`\`
+
+Verify:
 
 ```bash
 curl --fail http://127.0.0.1:8080/health/live
