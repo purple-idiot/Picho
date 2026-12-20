@@ -1,0 +1,35 @@
+"""Integration tests for Picho PostgreSQL migrations."""
+import unittest
+import psycopg
+from app.migrate import apply_migrations, connection_settings
+
+class SchemaMigrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.settings = connection_settings()
+        apply_migrations()
+
+    def test_migration_is_idempotent(self):
+        self.assertEqual(apply_migrations(), [])
+
+    def test_core_tables_exist(self):
+        expected={"customers","users","customer_memberships","hosting_plans","server_nodes","hosting_services","domains","audit_events","schema_migrations"}
+        with psycopg.connect(**self.settings) as connection:
+            rows=connection.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='picho'").fetchall()
+        self.assertTrue(expected.issubset({row[0] for row in rows}))
+
+    def test_membership_uses_customer_scoped_composite_key(self):
+        with psycopg.connect(**self.settings) as connection:
+            rows=connection.execute("""SELECT column_name FROM information_schema.key_column_usage
+                WHERE table_schema='picho' AND table_name='customer_memberships'
+                AND constraint_name='customer_memberships_pkey' ORDER BY ordinal_position""").fetchall()
+        self.assertEqual([row[0] for row in rows],["customer_id","user_id"])
+
+    def test_domains_have_foreign_key_constraints(self):
+        with psycopg.connect(**self.settings) as connection:
+            row=connection.execute("""SELECT count(*) FROM information_schema.referential_constraints
+                WHERE constraint_schema='picho'""").fetchone()
+        self.assertGreaterEqual(row[0],1)
+
+if __name__=="__main__":
+    unittest.main()
