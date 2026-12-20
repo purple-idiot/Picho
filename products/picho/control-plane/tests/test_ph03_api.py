@@ -145,6 +145,35 @@ class PH03APITests(unittest.TestCase):
         self.assertTrue(response.json()["deployment_execution_enabled"])
         self.assertTrue(response.json()["static_publication_enabled"])
 
+    @patch("app.main.create_rollback_record")
+    @patch("app.main.customer_membership", return_value=("developer", "Example Ltd"))
+    def test_developer_can_request_rollback(self, _membership, create_rollback):
+        create_rollback.return_value = {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            "customer_id": CUSTOMER_ID,
+            "site_id": SITE_ID,
+            "status": "validated",
+            "publication_action": "rollback",
+            "rollback_target_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        }
+        response = self.client.post(
+            f"/api/v1/customers/{CUSTOMER_ID}/deployments/ffffffff-ffff-4fff-8fff-ffffffffffff/rollback",
+            headers={"Idempotency-Key": "rollback-release-01"},
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["publication_action"], "rollback")
+        create_rollback.assert_called_once()
+
+    @patch("app.main.create_rollback_record")
+    @patch("app.main.customer_membership", return_value=("viewer", "Example Ltd"))
+    def test_viewer_cannot_request_rollback(self, _membership, create_rollback):
+        response = self.client.post(
+            f"/api/v1/customers/{CUSTOMER_ID}/deployments/ffffffff-ffff-4fff-8fff-ffffffffffff/rollback",
+            headers={"Idempotency-Key": "rollback-release-01"},
+        )
+        self.assertEqual(response.status_code, 403)
+        create_rollback.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
