@@ -1,9 +1,12 @@
 import hashlib
+import os
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
+from worker import publisher
 from worker.publisher import extract_static_archive, safe_relative
 
 
@@ -44,6 +47,47 @@ class StaticPublisherTests(unittest.TestCase):
         archive, staging = self.make_zip([("about.html", "about")])
         with self.assertRaisesRegex(ValueError, "root_index_html_required"):
             extract_static_archive(archive, staging)
+
+    def test_publish_release_atomically_switches_current_pointer(self):
+        archive, _staging = self.make_zip([("index.html", "<h1>Release</h1>")])
+        raw = archive.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        customer_id = "11111111-1111-4111-8111-111111111111"
+        site_id = "22222222-2222-4222-8222-222222222222"
+        deployment_id = "33333333-3333-4333-8333-333333333333"
+        with tempfile.TemporaryDirectory() as root:
+            artifact_root = Path(root) / "artifacts"
+            release_root = Path(root) / "releases"
+            artifact_root.mkdir()
+            (artifact_root / "artifact.zip").write_bytes(raw)
+            row = (deployment_id, customer_id, site_id, digest, len(raw),
+                   "artifact.zip", "customer", "site")
+            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root), \\
+                 patch.object(publisher, "RELEASE_ROOT", release_root):
+                release = publisher.publish_release(row)
+            self.assertEqual((release / "index.html").read_text(), "<h1>Release</h1>")
+            current = release_root / customer_id / site_id / "current"
+            self.assertTrue(current.is_symlink())
+            self.assertEqual(os.readlink(current), deployment_id)
+            self.assertEqual((current / "index.html").read_text(), "<h1>Release</h1>")
+
+    def test_publish_rejects_artifact_digest_changed_after_validation(self):
+        archive, _staging = self.make_zip([("index.html", "original")])
+        raw = archive.read_bytes()
+        customer_id = "11111111-1111-4111-8111-111111111111"
+        site_id = "22222222-2222-4222-8222-222222222222"
+        deployment_id = "33333333-3333-4333-8333-333333333333"
+        with tempfile.TemporaryDirectory() as root:
+            artifact_root = Path(root) / "artifacts"
+            release_root = Path(root) / "releases"
+            artifact_root.mkdir()
+            (artifact_root / "artifact.zip").write_bytes(raw + b"tampered")
+            row = (deployment_id, customer_id, site_id, hashlib.sha256(raw).hexdigest(),
+                   len(raw), "artifact.zip", "customer", "site")
+            with patch.object(publisher, "ARTIFACT_ROOT", artifact_root), \\
+                 patch.object(publisher, "RELEASE_ROOT", release_root):
+                with self.assertRaisesRegex(ValueError, "artifact_size_mismatch"):
+                    publisher.publish_release(row)
 
 
 if __name__ == "__main__":
