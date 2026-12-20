@@ -359,12 +359,14 @@ def create_deployment_record(
         if site is None:
             raise HTTPException(status_code=404, detail="active_site_not_found")
         artifact = connection.execute(
-            """SELECT size_bytes FROM picho.artifacts
+            """SELECT size_bytes,validation_status FROM picho.artifacts
                WHERE customer_id=%s AND sha256=%s""",
             (customer_id, payload.artifact_sha256),
         ).fetchone()
         if artifact is None or artifact[0] != payload.artifact_size_bytes:
             raise HTTPException(status_code=409, detail="uploaded_artifact_and_size_required")
+        if artifact[1] == "rejected":
+            raise HTTPException(status_code=409, detail="artifact_validation_rejected")
         if payload.domain_id is not None:
             domain = connection.execute(
                 """SELECT id FROM picho.domains
@@ -392,6 +394,18 @@ def create_deployment_record(
         ).fetchone()
         if row[8] != fingerprint:
             raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
+        if artifact[1] == "validated" and row[6] == "requested":
+            connection.execute(
+                """UPDATE picho.deployments SET status='validated',updated_at=now()
+                   WHERE id=%s AND customer_id=%s AND status='requested'""",
+                (row[0], customer_id),
+            )
+            row = connection.execute(
+                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
+                          status,idempotency_key,request_fingerprint,created_at
+                   FROM picho.deployments WHERE id=%s AND customer_id=%s""",
+                (row[0], customer_id),
+            ).fetchone()
         if inserted is not None:
             connection.execute(
                 """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
