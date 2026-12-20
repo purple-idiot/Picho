@@ -64,5 +64,16 @@ class SchemaMigrationTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual({row[0] for row in rows}, expected)
 
+    def test_rollback_and_publication_action_schema_exists(self):
+        expected = {"publication_action", "rollback_target_id"}
+        with psycopg.connect(**self.settings) as connection:
+            rows = connection.execute(
+                """SELECT column_name FROM information_schema.columns
+                   WHERE table_schema='picho' AND table_name='deployments'
+                     AND column_name = ANY(%s)""",
+                (list(expected),),
+            ).fetchall()
+        self.assertEqual({row[0] for row in rows}, expected)
+
 if __name__=="__main__":
     unittest.main()
