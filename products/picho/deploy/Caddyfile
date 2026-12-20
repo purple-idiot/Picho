@@ -2,8 +2,6 @@
     email {$ACME_EMAIL}
     on_demand_tls {
         ask http://api:8000/internal/tls/authorize
-        interval 2m
-        burst 5
     }
 }
 
