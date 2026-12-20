@@ -11,7 +11,8 @@ RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirem
 COPY app ./app
 COPY migrations ./migrations
 
-RUN useradd --system --uid 10001 --no-create-home picho
+RUN mkdir -p /var/lib/picho/artifacts && chown -R 10001:10001 /var/lib/picho/artifacts \
+    && useradd --system --uid 10001 --no-create-home picho
 USER 10001:10001
 
 EXPOSE 8000
