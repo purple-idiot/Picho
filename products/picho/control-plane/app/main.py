@@ -568,6 +568,36 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
     } for r in rows]
 
 
+@app.get("/internal/tls/authorize", include_in_schema=False)
+def authorize_tls_domain(domain: str) -> dict[str, bool]:
+    """Caddy on-demand TLS authorization; only live, DNS-verified domains qualify."""
+    fqdn = domain.strip().lower().rstrip(".")
+    if not _FQDN_RE.fullmatch(fqdn):
+        raise HTTPException(status_code=404, detail="tls_domain_not_authorized")
+    with psycopg.connect() as connection:
+        eligible = connection.execute(
+            """SELECT 1
+               FROM picho.domains d
+               JOIN picho.customers c ON c.id=d.customer_id
+               JOIN picho.hosting_services hs
+                 ON hs.id=d.hosting_service_id AND hs.customer_id=d.customer_id
+               WHERE d.fqdn=%s AND d.status IN ('verified','active')
+                 AND c.status='active' AND hs.status='active'
+                 AND EXISTS (
+                     SELECT 1 FROM picho.deployments dep
+                     JOIN picho.sites s ON s.id=dep.site_id AND s.customer_id=dep.customer_id
+                     WHERE dep.domain_id=d.id AND dep.customer_id=d.customer_id
+                       AND dep.status='active' AND dep.published_at IS NOT NULL
+                       AND s.status='active'
+                 )
+               LIMIT 1""",
+            (fqdn,),
+        ).fetchone()
+    if eligible is None:
+        raise HTTPException(status_code=404, detail="tls_domain_not_authorized")
+    return {"authorized": True}
+
+
 @app.get("/health/live", tags=["health"])
 def liveness() -> dict[str, str]:
     return {"status": "ok", "service": "picho-control-plane"}
@@ -595,7 +625,7 @@ def platform_info() -> dict[str, object]:
         "static_publication_enabled": True,
         "deployment_rollback_enabled": True,
         "verified_domain_http_routing_enabled": True,
-        "tls_automation_enabled": False,
+        "tls_automation_enabled": True,
         "deployment_execution_enabled": True,
         "domain_dns_verification_enabled": True,
         "cloudflare_integration": "planned",
