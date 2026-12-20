@@ -154,23 +154,27 @@ services:
     cpus: 1.0
     pids_limit: 128
 
-  nginx:
-    image: nginx:1.28-alpine
+  caddy:
+    image: caddy:2.10-alpine
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for certificate notifications}
     ports:
       - "${PICHO_HTTP_BIND:-127.0.0.1}:${PICHO_HTTP_PORT:-8080}:80"
+      - "${PICHO_HTTPS_BIND:-127.0.0.1}:${PICHO_HTTPS_PORT:-8443}:443"
+      - "${PICHO_HTTPS_BIND:-127.0.0.1}:${PICHO_HTTPS_PORT:-8443}:443/udp"
     volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - picho_releases:/var/lib/picho/releases:ro
+      - picho_caddy_data:/data
+      - picho_caddy_config:/config
     networks:
       - picho_edge
     read_only: true
     tmpfs:
-      - /var/cache/nginx
-      - /var/run
       - /tmp
     cap_drop:
       - ALL
@@ -179,11 +183,11 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health/live || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
       interval: 30s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      start_period: 10s
 
 networks:
   picho_edge:
@@ -196,3 +200,5 @@ volumes:
   picho_pgdata:
   picho_artifacts:
   picho_releases:
+  picho_caddy_data:
+  picho_caddy_config:
