@@ -9,7 +9,7 @@
     forward_auth api:8000 {
         uri /internal/tls/authorize?domain={http.request.host}
     }
-    redir https://{http.request.host}:${PICHO_PUBLIC_HTTPS_PORT}{http.request.uri} 308
+    redir https://{http.request.host}:{$PICHO_PUBLIC_HTTPS_PORT}{http.request.uri} 308
 }
 
 :443 {
