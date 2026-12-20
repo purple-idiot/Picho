@@ -51,11 +51,6 @@ class AuthenticationRouteTests(unittest.TestCase):
     @patch("app.main.get_user_by_id")
     def test_me_reloads_active_user_from_database(self, lookup):
         lookup.return_value = ("user-1", "admin@example.com", "Admin", True, True)
-        token = self.client.post(
-            "/api/v1/auth/login",
-            json={"email": "admin@example.com", "password": "correct-horse-battery-123"},
-        )
-        # Login lookup is patched separately below; this test exercises the auth dependency directly.
         from app.security import create_access_token
         access = create_access_token(subject="user-1", roles=["platform_admin"])
         response = self.client.get(
