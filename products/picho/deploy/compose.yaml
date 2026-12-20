@@ -17,6 +17,31 @@ services:
       retries: 5
       start_period: 10s
 
+  migrate:
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    command: ["python", "-m", "app.migrate"]
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
   api:
     build:
       context: ../control-plane
@@ -29,9 +54,12 @@ services:
       PGDATABASE: picho
       PGUSER: picho
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_JWT_SECRET: ${PICHO_JWT_SECRET:?Set PICHO_JWT_SECRET in deploy/.env}
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - picho_edge
       - picho_data
