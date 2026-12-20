@@ -56,6 +56,9 @@ jobs:
       - name: Run isolated artifact worker tests
         working-directory: products/picho/control-plane
         run: python -m unittest discover -s ../worker -t .. -v
+      - name: Run publisher release-integrity tests
+        working-directory: products/picho/publisher
+        run: python -m unittest discover -s . -p 'test_*.py' -v
       - name: Compile Picho Python modules
         run: python -m compileall -q products/picho/control-plane/app products/picho/worker products/picho/publisher
 
