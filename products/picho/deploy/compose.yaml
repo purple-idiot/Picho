@@ -55,6 +55,9 @@ services:
       PGUSER: picho
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
       PICHO_JWT_SECRET: ${PICHO_JWT_SECRET:?Set PICHO_JWT_SECRET in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts
     depends_on:
       db:
         condition: service_healthy
