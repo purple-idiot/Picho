@@ -61,6 +61,15 @@ class PH03APITests(unittest.TestCase):
         self.assertEqual(response.json()["slug"], "marketing")
         create_site.assert_called_once()
 
+    @patch("app.main.verify_domain_dns")
+    @patch("app.main.customer_membership", return_value=("viewer", "Example Ltd"))
+    def test_viewer_cannot_verify_domain(self, _membership, verify_domain):
+        response = self.client.post(
+            f"/api/v1/customers/{CUSTOMER_ID}/domains/{SITE_ID}/verify"
+        )
+        self.assertEqual(response.status_code, 403)
+        verify_domain.assert_not_called()
+
     @patch("app.main.create_deployment_record")
     @patch("app.main.customer_membership", return_value=("developer", "Example Ltd"))
     def test_deployment_request_is_accepted_but_not_executed(self, _membership, create_deployment):
