@@ -73,7 +73,3 @@ CREATE INDEX IF NOT EXISTS deployments_customer_created_idx
     ON picho.deployments(customer_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS deployments_site_created_idx
     ON picho.deployments(site_id, created_at DESC);
-
-INSERT INTO picho.schema_migrations(version)
-VALUES ('003_sites_domains_deployments')
-ON CONFLICT (version) DO NOTHING;
