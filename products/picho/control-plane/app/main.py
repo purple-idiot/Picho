@@ -474,6 +474,72 @@ def create_deployment_record(
     }
 
 
+
+def create_rollback_record(
+    customer_id: UUID, user_id: str, deployment_id: UUID, idempotency_key: str
+) -> dict[str, Any]:
+    canonical = {"action": "rollback", "target_deployment_id": str(deployment_id)}
+    fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+    with psycopg.connect() as connection:
+        target = connection.execute(
+            """SELECT id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,published_at
+               FROM picho.deployments
+               WHERE id=%s AND customer_id=%s AND published_at IS NOT NULL
+                 AND status IN ('active','rolled_back')""",
+            (deployment_id, customer_id),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="published_rollback_target_not_found")
+        if target[5] == "active":
+            raise HTTPException(status_code=409, detail="deployment_is_already_active")
+        if target[2] is not None:
+            domain = connection.execute(
+                """SELECT status FROM picho.domains
+                   WHERE id=%s AND customer_id=%s""",
+                (target[2], customer_id),
+            ).fetchone()
+            if domain is None or domain[0] not in ("verified", "active"):
+                raise HTTPException(status_code=409, detail="rollback_domain_not_verified")
+        artifact = connection.execute(
+            """SELECT validation_status FROM picho.artifacts
+               WHERE customer_id=%s AND sha256=%s""",
+            (customer_id, target[3]),
+        ).fetchone()
+        if artifact is None or artifact[0] != "validated":
+            raise HTTPException(status_code=409, detail="rollback_artifact_not_validated")
+        inserted = connection.execute(
+            """INSERT INTO picho.deployments
+               (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,
+                idempotency_key,request_fingerprint,requested_by,publication_action,rollback_target_id)
+               VALUES (%s,%s,%s,%s,%s,'validated',%s,%s,%s,'rollback',%s)
+               ON CONFLICT (customer_id,idempotency_key) DO NOTHING
+               RETURNING id""",
+            (customer_id, target[1], target[2], target[3], target[4],
+             idempotency_key, fingerprint, user_id, deployment_id),
+        ).fetchone()
+        row = connection.execute(
+            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
+                      status,idempotency_key,request_fingerprint,created_at,rollback_target_id
+               FROM picho.deployments WHERE customer_id=%s AND idempotency_key=%s""",
+            (customer_id, idempotency_key),
+        ).fetchone()
+        if row is None or row[8] != fingerprint:
+            raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
+        if inserted is not None:
+            connection.execute(
+                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id,details)
+                   VALUES (%s,%s,'deployment.rollback.request','deployment',%s,%s::jsonb)""",
+                (customer_id, user_id, str(row[0]), json.dumps({"rollback_target_id": str(deployment_id)})),
+            )
+    return {
+        "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
+        "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
+        "artifact_size_bytes": row[5], "status": row[6], "idempotency_key": row[7],
+        "created_at": row[9], "publication_action": "rollback",
+        "rollback_target_id": str(row[10]), "execution_enabled": True,
+    }
+
+
 def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dict[str, Any]]:
     with psycopg.connect() as connection:
         if site_id:
@@ -522,6 +588,9 @@ def platform_info() -> dict[str, object]:
         "artifact_ingestion_enabled": True,
         "isolated_artifact_validation_enabled": True,
         "static_publication_enabled": True,
+        "deployment_rollback_enabled": True,
+        "verified_domain_http_routing_enabled": True,
+        "tls_automation_enabled": False,
         "deployment_execution_enabled": True,
         "domain_dns_verification_enabled": True,
         "cloudflare_integration": "planned",
@@ -630,6 +699,21 @@ def create_deployment(
     return create_deployment_record(customer_id, user["id"], payload, idempotency_key)
 
 
+
+@app.post(
+    "/api/v1/customers/{customer_id}/deployments/{deployment_id}/rollback",
+    status_code=202, tags=["deployments"],
+)
+def rollback_deployment(
+    customer_id: UUID,
+    deployment_id: UUID,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return create_rollback_record(customer_id, user["id"], deployment_id, idempotency_key)
+
+
 @app.get("/api/v1/customers/{customer_id}/deployments/{deployment_id}", tags=["deployments"])
 def get_deployment(
     customer_id: UUID,
@@ -649,7 +733,8 @@ def get_deployment(
         "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
         "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
         "artifact_size_bytes": row[5], "status": row[6], "created_at": row[7],
-        "execution_enabled": False,
+        "execution_enabled": True,
+        "publication_action": row[8] if len(row) > 8 else "publish",
     }
 
 
