@@ -24,9 +24,9 @@ The interfaces share the same versioned API, identity, tenant authorization, pol
 - **PH-01:** repeatable single-VPS foundation with FastAPI, PostgreSQL, Nginx and Docker Compose.
 - **PH-02:** multi-tenant schema, versioned migrations, Argon2id password hashing, JWT access tokens, login and identity endpoints, platform-admin authorization and tenant-membership checks. Customer provisioning remains disabled.
 - **PH-03:** tenant-scoped site/project APIs, domain registration and DNS TXT verification, immutable deployment request records, idempotency, and deployment listing implemented.
-- **PH-04:** tenant-scoped artifact uploads, SHA-256 integrity checks, and a separate isolated static ZIP validation worker implemented. The worker does not execute customer code or publish websites; runtime deployment remains disabled.
+- **PH-04:** tenant-scoped artifact uploads, SHA-256 integrity checks, isolated static ZIP validation, and a separate non-root static publisher implemented. Validated archives are extracted into immutable per-deployment release directories and activated through an atomic per-site `current` symlink. Nginx serves the published static files from a read-only release volume. Arbitrary customer code execution, server-side builds, custom-domain routing, TLS automation, and rollback controls remain disabled.
 
-Latest PH-04 verified CI at commit `8626a6e5fc31214d94e8a06b5cc9545400d64891`: Compose validation, control-plane/schema tests, artifact worker security tests and Python compilation passed.
+PH-04.2 adds a static publication queue, isolated publisher container, immutable release directories, and an atomic active-release pointer. Static previews are exposed at `/published/{customer_uuid}/{site_uuid}/current/` on the configured Nginx origin. This path is a staging interface, not a custom-domain or TLS-ready public hosting endpoint. CI verification for PH-04.2 is pending.
 
 ## Quick start
 
