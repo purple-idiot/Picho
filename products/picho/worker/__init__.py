@@ -1,0 +1,1 @@
+"""Picho artifact worker package."""
