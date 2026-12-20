@@ -13,7 +13,7 @@ class SchemaMigrationTests(unittest.TestCase):
         self.assertEqual(apply_migrations(), [])
 
     def test_core_tables_exist(self):
-        expected={"customers","users","customer_memberships","hosting_plans","server_nodes","hosting_services","domains","audit_events","schema_migrations","sites","deployments","domain_verification_challenges"}
+        expected={"customers","users","customer_memberships","hosting_plans","server_nodes","hosting_services","domains","audit_events","schema_migrations","sites","deployments","domain_verification_challenges","artifacts"}
         with psycopg.connect(**self.settings) as connection:
             rows=connection.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='picho'").fetchall()
         self.assertTrue(expected.issubset({row[0] for row in rows}))
@@ -38,6 +38,12 @@ class SchemaMigrationTests(unittest.TestCase):
                   AND constraint_name='deployments_customer_id_idempotency_key_key'
                 ORDER BY ordinal_position""").fetchall()
         self.assertEqual([row[0] for row in rows],["customer_id","idempotency_key"])
+
+    def test_artifacts_are_tenant_scoped_and_deployments_reference_them(self):
+        with psycopg.connect(**self.settings) as connection:
+            row=connection.execute("""SELECT count(*) FROM information_schema.referential_constraints
+                WHERE constraint_schema='picho' AND constraint_name='deployments_customer_artifact_fk'""").fetchone()
+        self.assertEqual(row[0],1)
 
     def test_domains_have_foreign_key_constraints(self):
         with psycopg.connect(**self.settings) as connection:
