@@ -63,4 +63,3 @@ CREATE TABLE IF NOT EXISTS picho.audit_events (
 );
 CREATE INDEX IF NOT EXISTS audit_customer_time_idx ON picho.audit_events(customer_id,occurred_at DESC);
 CREATE INDEX IF NOT EXISTS audit_actor_time_idx ON picho.audit_events(actor_user_id,occurred_at DESC);
-INSERT INTO picho.schema_migrations(version) VALUES('001_control_plane_core') ON CONFLICT(version) DO NOTHING;
