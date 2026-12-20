@@ -96,7 +96,7 @@ class PH03APITests(unittest.TestCase):
             "artifact_size_bytes": 4096,
             "status": "requested",
             "idempotency_key": "release-2026-12-20",
-            "execution_enabled": False,
+            "execution_enabled": True,
         }
         response = self.client.post(
             f"/api/v1/customers/{CUSTOMER_ID}/deployments",
@@ -109,7 +109,7 @@ class PH03APITests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json()["status"], "requested")
-        self.assertFalse(response.json()["execution_enabled"])
+        self.assertTrue(response.json()["execution_enabled"])
         create_deployment.assert_called_once()
 
     def test_deployment_requires_idempotency_key(self):
@@ -142,7 +142,8 @@ class PH03APITests(unittest.TestCase):
         response = self.client.get("/api/v1/platform")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["deployment_request_api_enabled"])
-        self.assertFalse(response.json()["deployment_execution_enabled"])
+        self.assertTrue(response.json()["deployment_execution_enabled"])
+        self.assertTrue(response.json()["static_publication_enabled"])
 
 
 if __name__ == "__main__":
