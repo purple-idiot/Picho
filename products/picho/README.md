@@ -1,30 +1,23 @@
 # Picho
 
-Picho is the web-hosting and business-email brand being developed by Purple Idiot Technologies.
+Picho is the web-hosting and business-email brand being developed by Purple Idiot Technologies. The initial product is Picho Hosting; business email is a later milestone.
 
-The initial product is **Picho Hosting**. Business email is a later product milestone and is intentionally not part of PH-01.
+## Repository workflow
 
-## PH-01 status
+- Picho feature branches contain active development.
+- Accepted changes merge into Picho main after review and CI.
+- Production deployment must be triggered only from approved Picho main releases.
+- This repository is independent of the Purple Idiot platform repository.
 
-PH-01 establishes a secure, repeatable VPS deployment foundation:
+## PH-01 and PH-02 status
 
-- FastAPI control-plane skeleton with liveness and database-readiness endpoints.
-- PostgreSQL service on a private Docker network.
-- Nginx reverse proxy.
-- Docker Compose deployment for a single VPS.
-- Non-root, read-only control-plane container.
-- Loopback-only HTTP binding for the initial environment.
-- Separate CI validation for the Picho service and Compose configuration.
+PH-01 establishes a repeatable single-VPS foundation with FastAPI, PostgreSQL, Nginx and Docker Compose.
 
-This is an infrastructure foundation, not yet a customer-ready hosting service. It does not provision customer sites, execute customer workloads, manage domains, issue production certificates, or provide mailbox hosting.
+PH-02 adds the initial multi-tenant control-plane schema, versioned database migrations, password-hashing and access-token primitives, and PostgreSQL-backed CI tests. HTTP authentication routes, role enforcement, dashboards and provisioning are not yet enabled.
 
 ## Quick start
 
-Requirements:
-
-- Ubuntu Server 24.04 LTS (recommended VPS baseline).
-- Docker Engine and the Docker Compose plugin.
-- A non-root operator account with permission to run Docker.
+Requirements: Ubuntu Server 24.04 LTS, Docker Engine and the Docker Compose plugin.
 
 From the repository root:
 
@@ -33,41 +26,36 @@ cd products/picho/deploy
 cp .env.example .env
 ```
 
-Edit `.env` and replace `POSTGRES_PASSWORD` with a long random secret. Do not commit `.env`.
+Replace both placeholders in .env with long random secrets. Do not commit .env.
 
-Start the environment:
+Start the stack:
 
 ```bash
 docker compose up -d --build
 docker compose ps
 ```
 
-Verify the local health endpoint:
+Compose starts PostgreSQL, runs pending schema migrations, then starts the API and Nginx. Verify:
 
 ```bash
 curl --fail http://127.0.0.1:8080/health/live
 curl --fail http://127.0.0.1:8080/health/ready
 ```
 
-Stop the environment:
+Persistent PostgreSQL data is kept in the named picho_pgdata volume. Do not use docker compose down -v where data must be retained.
 
-```bash
-docker compose down
-```
+## Security boundaries
 
-Persistent PostgreSQL data is kept in the named `picho_pgdata` volume. `docker compose down -v` deletes that volume and must not be used where data needs to be retained.
-
-## Deployment boundary
-
-The HTTP listener binds to `127.0.0.1` by default. Do not expose the control-plane API or database directly to the public internet. Cloudflare Tunnel, DNS automation, customer-domain routing and origin policy are planned for PH-02 after the VPS baseline is reviewed.
-
-Never mount `/var/run/docker.sock` into the control-plane API. Future workload provisioning must be performed by a separately isolated, narrowly permissioned worker with explicit authorization and resource limits.
+- The HTTP listener binds to loopback by default.
+- PostgreSQL is on a private Docker network and has no published host port.
+- Never mount the Docker socket into the API.
+- Customer resources must be scoped by authenticated membership, not by an untrusted customer ID supplied in a request.
+- Provisioning will be handled by a separately isolated and narrowly permissioned worker, not by the API process.
+- Do not expose the API publicly until Cloudflare Tunnel, origin policy and authentication routes have been reviewed.
 
 ## Hosting modes
 
-The product architecture supports two future service modes:
+- Shared: customer workloads have distinct identities and resource limits; shared does not mean sharing writable filesystems or process namespaces.
+- Dedicated: isolation level (container, VM or dedicated VPS) must be explicit in the plan and enforced by the provisioner.
 
-- **Shared:** customer sites run in separately identified and resource-limited workloads on shared host capacity. Shared does not mean sharing a writable filesystem or process namespace.
-- **Dedicated:** a customer receives a separately allocated workload boundary and dedicated resource allocation. The exact isolation level (container, VM, or dedicated VPS) will be stated in the plan and enforced by the provisioner.
-
-Neither customer workload mode is enabled by PH-01.
+Neither customer workload mode is enabled yet.
