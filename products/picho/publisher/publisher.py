@@ -32,7 +32,7 @@ def connect():
 
 
 def safe_relative(name: str) -> PurePosixPath:
-    if not name or "\\x00" in name or "\\\\" in name:
+    if not name or "\x00" in name or "\\" in name:
         raise ValueError("archive_path_invalid")
     rel = PurePosixPath(name)
     if rel.is_absolute() or any(part in ("", ".", "..") for part in rel.parts):
@@ -118,6 +118,14 @@ def publish_release(row) -> Path:
     archive_path = (artifact_root / storage_key).resolve()
     if artifact_root not in archive_path.parents:
         raise ValueError("artifact_storage_path_invalid")
+    if archive_path.stat().st_size != _size:
+        raise ValueError("artifact_size_mismatch")
+    digest = hashlib.sha256()
+    with archive_path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != _digest.strip():
+        raise ValueError("artifact_sha256_mismatch")
     site_root = RELEASE_ROOT / str(customer_id) / str(site_id)
     site_root.mkdir(parents=True, exist_ok=True)
     site_root = site_root.resolve()
