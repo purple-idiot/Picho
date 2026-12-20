@@ -26,7 +26,7 @@ The interfaces share the same versioned API, identity, tenant authorization, pol
 - **PH-03:** tenant-scoped site/project APIs, domain registration and DNS TXT verification, immutable deployment request records, idempotency, and deployment listing implemented.
 - **PH-04:** tenant-scoped artifact uploads, SHA-256 integrity checks, and a separate isolated static ZIP validation worker implemented. The worker does not execute customer code or publish websites; runtime deployment remains disabled.
 
-Latest PH-03 verified CI at commit `c029f71158b3329a0e8c06ec0bed6307101a8634`: Compose validation and control-plane/schema tests passed. PH-04 changes are undergoing CI validation.
+Latest PH-04 verified CI at commit `8626a6e5fc31214d94e8a06b5cc9545400d64891`: Compose validation, control-plane/schema tests, artifact worker security tests and Python compilation passed.
 
 ## Quick start
 
