@@ -164,10 +164,8 @@ def publish_release(row) -> Path:
             raise ValueError("existing_release_invalid")
         active_release_id = str(deployment_id)
 
-    pointer_tmp = site_root / (".current-" + uuid.uuid4().hex)
-    os.symlink(active_release_id, pointer_tmp)
-    os.replace(pointer_tmp, site_root / "current")
-
+    # Prepare the host mapping first. The final current-pointer swap is the
+    # publication commit point, so a domain-map error cannot expose a new release.
     if fqdn:
         if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", fqdn):
             raise ValueError("domain_name_invalid")
@@ -179,6 +177,10 @@ def publish_release(row) -> Path:
         domain_tmp = domain_root / (".domain-" + uuid.uuid4().hex)
         os.symlink(f"../{customer_id}/{site_id}/current", domain_tmp)
         os.replace(domain_tmp, domain_link)
+
+    pointer_tmp = site_root / (".current-" + uuid.uuid4().hex)
+    os.symlink(active_release_id, pointer_tmp)
+    os.replace(pointer_tmp, site_root / "current")
     return release
 
 
