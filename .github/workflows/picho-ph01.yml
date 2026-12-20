@@ -1,0 +1,46 @@
+name: Picho Hosting PH-01
+
+on:
+  push:
+    branches: [feature/picho-hosting-ph01]
+    paths:
+      - "products/picho/**"
+      - ".github/workflows/picho-ph01.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "products/picho/**"
+      - ".github/workflows/picho-ph01.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  control-plane-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Picho test dependencies
+        working-directory: products/picho/control-plane
+        run: python -m pip install -r test-requirements.txt
+      - name: Run control-plane tests
+        working-directory: products/picho/control-plane
+        run: python -m unittest discover -s tests -v
+
+  compose-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: picho-ci-validation-only
+        run: docker compose -f products/picho/deploy/compose.yaml config --quiet
