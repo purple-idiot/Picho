@@ -53,6 +53,11 @@ jobs:
       - name: Run control-plane and schema tests
         working-directory: products/picho/control-plane
         run: python -m unittest discover -s tests -v
+      - name: Run isolated artifact worker tests
+        working-directory: products/picho/control-plane
+        run: python -m unittest discover -s ../worker -t .. -v
+      - name: Compile Picho Python modules
+        run: python -m compileall -q products/picho/control-plane/app products/picho/worker
 
   compose-validation:
     runs-on: ubuntu-24.04
