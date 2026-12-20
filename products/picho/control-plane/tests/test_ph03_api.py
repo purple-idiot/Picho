@@ -86,7 +86,7 @@ class PH03APITests(unittest.TestCase):
 
     @patch("app.main.create_deployment_record")
     @patch("app.main.customer_membership", return_value=("developer", "Example Ltd"))
-    def test_deployment_request_is_accepted_but_not_executed(self, _membership, create_deployment):
+    def test_deployment_request_is_accepted_for_static_publication(self, _membership, create_deployment):
         create_deployment.return_value = {
             "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
             "customer_id": CUSTOMER_ID,
@@ -138,7 +138,7 @@ class PH03APITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             DomainCreateRequest(hosting_service_id=SERVICE_ID, fqdn="bad_domain")
 
-    def test_platform_reports_execution_disabled(self):
+    def test_platform_reports_static_publication_enabled(self):
         response = self.client.get("/api/v1/platform")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["deployment_request_api_enabled"])
