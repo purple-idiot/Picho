@@ -132,6 +132,22 @@ The exact state model will be finalized with the deployment engine. Every deploy
 
 The interfaces may be developed in parallel once the API contract stabilizes. This sequence is a dependency order, not a requirement to finish every UI before SDK work.
 
+## PH-03 implementation status
+
+Implemented on the feature branch:
+
+- Customer-scoped site/project creation and listing, with writer-role enforcement.
+- Domain registration against an active hosting service.
+- DNS TXT ownership challenge generation; only a SHA-256 token hash is stored.
+- DNS TXT verification with challenge expiry.
+- Deployment request records tied to customer, site, optional verified domain, immutable SHA-256 artifact digest, and artifact size.
+- Customer-scoped idempotency keys and request fingerprints; reuse with a different payload is rejected.
+- Deployment listing by customer and optional site.
+- API responses explicitly report that execution is disabled.
+- PostgreSQL migration and HTTP/schema contract tests.
+
+Deployment requests are records in the `requested` state. They are **not** built, queued to a worker, or published. Artifact storage/upload, artifact scanning, isolated build workers, runtime provisioning, DNS routing, TLS issuance, and rollback execution remain future work.
+
 ## Current scope boundary
 
-The current implementation does **not** provide website generation, customer workload execution, production provisioning, authoritative DNS, automatic SSL issuance, billing, a customer UI, an operator UI, CLI, or Python SDK. The SDK example and command list above are product targets, not claims of existing functionality. No production VPS is deployed.
+The current implementation does **not** provide website generation, customer workload execution, production provisioning, authoritative DNS hosting, automatic SSL issuance, billing, a customer UI, an operator UI, CLI, or Python SDK. The SDK example and command list above are product targets, not claims of existing functionality. No production VPS is deployed.
