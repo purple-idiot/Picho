@@ -518,7 +518,7 @@ def list_domains(
 def verify_domain(
     customer_id: UUID, domain_id: UUID, user: dict[str, Any] = Depends(current_user)
 ) -> dict[str, Any]:
-    customer_membership(customer_id, user)
+    require_writer(customer_id, user)
     return verify_domain_dns(customer_id, domain_id, user["id"])
 
 
