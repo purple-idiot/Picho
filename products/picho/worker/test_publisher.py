@@ -122,7 +122,7 @@ class StaticPublisherTests(unittest.TestCase):
             artifact_root.mkdir()
             (artifact_root / "artifact.zip").write_bytes(raw)
             row = (deployment_id, customer_id, site_id, digest, len(raw),
-                   "artifact.zip", "publish", None, "site.example.com", None)
+                   "artifact.zip", "publish", None, "domain-uuid", "site.example.com")
             with patch.object(publisher, "ARTIFACT_ROOT", artifact_root):
                 with patch.object(publisher, "RELEASE_ROOT", release_root):
                     publisher.publish_release(row)
