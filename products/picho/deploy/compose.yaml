@@ -123,3 +123,4 @@ networks:
 
 volumes:
   picho_pgdata:
+  picho_artifacts:
