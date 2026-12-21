@@ -161,6 +161,27 @@ sudo env PICHO_PREFLIGHT_REQUIRE_PUBLIC=YES bash ./ops/preflight.sh
 
 The preflight validates environment-file permissions, required host commands, non-placeholder database/JWT secrets, ACME contact email and Compose configuration. Public mode additionally requires non-loopback bind addresses and ports 80/443. This is a configuration check only; it cannot verify cloud firewalls, DNS, public reachability, tenant isolation or live TLS.
 
+### PH-06.3 production host security audit
+
+After provisioning and hardening the Ubuntu 24.04 VPS, run the read-only host audit:
+
+```bash
+sudo bash ./ops/host-security-audit.sh
+```
+
+The audit checks:
+- Ubuntu 24.04 and Docker Engine/Compose availability;
+- UFW active with default inbound deny;
+- effective SSH policy with public-key authentication enabled, password authentication disabled and root password login disabled;
+- NTP synchronization;
+- available root filesystem space and memory (defaults: 15% disk and 1024 MiB memory; override with `PICHO_MIN_DISK_AVAILABLE_PCT` and `PICHO_MIN_MEMORY_AVAILABLE_MB`);
+- no wildcard TCP listeners on PostgreSQL port 5432 or API port 8000.
+
+It is intentionally read-only. It does not install packages, edit SSH/firewall rules, or open ports. If SSH hardening is needed, keep an existing authenticated session open and validate a second key-based session before closing it. Do not run a firewall change remotely without a tested recovery path.
+
+This is a host-level gate, not cloud perimeter validation. Independently capture provider firewall/security-group rules, DNS A/AAAA resolution, inbound TCP 80/443 reachability and ACME issuance evidence. A clean host audit alone does not authorize public exposure.
+
+
 After a customer domain is verified and attached to a published site, run:
 
 ```bash
