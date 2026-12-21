@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-DEPLOY_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="\${PICHO_ENV_FILE:-$DEPLOY_DIR/.env}"
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="${PICHO_ENV_FILE:-$DEPLOY_DIR/.env}"
 COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
-REQUIRE_PUBLIC="\${PICHO_PREFLIGHT_REQUIRE_PUBLIC:-NO}"
+REQUIRE_PUBLIC="${PICHO_PREFLIGHT_REQUIRE_PUBLIC:-NO}"
 failures=0
 
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -27,7 +27,7 @@ if docker compose version >/dev/null 2>&1; then pass "Docker Compose plugin is a
 
 read_env() {
   local key="$1"
-  awk -F= -v key="$key" '$1 == key {sub(/^[^=]*=/, ""); print; exit}' "$ENV_FILE" | sed 's/^["'\'']//; s/["'\'']$//'
+  awk -F= -v key="$key" '$1 == key {sub(/^[^=]*=/, ""); print; exit}' "$ENV_FILE"
 }
 postgres_password="$(read_env POSTGRES_PASSWORD)"
 jwt_secret="$(read_env PICHO_JWT_SECRET)"
@@ -38,7 +38,7 @@ https_port="$(read_env PICHO_HTTPS_PORT)"
 acme_email="$(read_env ACME_EMAIL)"
 
 if [[ -z "$postgres_password" || "$postgres_password" == *replace* || "$postgres_password" == *example* ]]; then fail "POSTGRES_PASSWORD is unset or still a placeholder"; else pass "database password is configured"; fi
-if [[ \${#jwt_secret} -lt 32 || "$jwt_secret" == *replace* || "$jwt_secret" == *example* ]]; then fail "PICHO_JWT_SECRET must be a non-placeholder value of at least 32 bytes"; else pass "JWT signing secret meets minimum length"; fi
+if [[ ${#jwt_secret} -lt 32 || "$jwt_secret" == *replace* || "$jwt_secret" == *example* ]]; then fail "PICHO_JWT_SECRET must be a non-placeholder value of at least 32 bytes"; else pass "JWT signing secret meets minimum length"; fi
 if [[ -z "$acme_email" || "$acme_email" == *example.com* || "$acme_email" != *@*.* ]]; then fail "ACME_EMAIL must be a real monitored mailbox"; else pass "ACME contact email is configured"; fi
 
 if [[ "$REQUIRE_PUBLIC" == "YES" ]]; then
@@ -49,7 +49,7 @@ if [[ "$REQUIRE_PUBLIC" == "YES" ]]; then
 fi
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-  if "\${COMPOSE[@]}" config --quiet; then pass "Docker Compose configuration is valid"; else fail "Docker Compose configuration validation failed"; fi
+  if "${COMPOSE[@]}" config --quiet; then pass "Docker Compose configuration is valid"; else fail "Docker Compose configuration validation failed"; fi
 fi
 
 if [[ "$failures" -gt 0 ]]; then
