@@ -793,6 +793,8 @@ def platform_info() -> dict[str, object]:
         "isolated_artifact_validation_enabled": True,
         "static_publication_enabled": True,
         "deployment_rollback_enabled": True,
+        "deployment_cancellation_enabled": True,
+        "deployment_retry_enabled": True,
         "verified_domain_http_routing_enabled": True,
         "tls_automation_enabled": True,
         "deployment_execution_enabled": True,
