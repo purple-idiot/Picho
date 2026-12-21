@@ -2,6 +2,9 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import publisher
 from pathlib import Path
 
 from publisher import current_release_target, probe_release_http, restore_current_release, verify_release_tree
@@ -62,6 +65,28 @@ class ReleaseTreeVerificationTests(unittest.TestCase):
             link.symlink_to(actual, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "release_root_invalid"):
                 verify_release_tree(link)
+
+    def test_rollback_rejects_tampered_release_tree_before_activation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            customer_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+            site_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+            target_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            site_root = root / customer_id / site_id
+            release = site_root / target_id
+            release.mkdir(parents=True)
+            (release / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+            outside = root / "outside.txt"
+            outside.write_text("sensitive", encoding="utf-8")
+            (release / "leak.txt").symlink_to(outside)
+            row = (
+                "dddddddd-dddd-4ddd-8ddd-dddddddddddd", customer_id, site_id,
+                "0" * 64, 1, "unused", "rollback", target_id, None, None,
+            )
+            with patch.object(publisher, "RELEASE_ROOT", root):
+                with self.assertRaisesRegex(ValueError, "release_symlink_rejected"):
+                    publisher.publish_release(row)
+            self.assertFalse((site_root / "current").exists())
 
     def test_http_probe_accepts_html_release(self):
         with tempfile.TemporaryDirectory() as tmp:
