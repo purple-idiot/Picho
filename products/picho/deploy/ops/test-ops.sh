@@ -30,8 +30,5 @@ expect_status 2 env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE bash "$OPS_DIR/
 expect_status 2 env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE bash "$OPS_DIR/full-restore.sh" latest
 expect_status 2 env RESTIC_REPOSITORY=unused RESTIC_PASSWORD_FILE=/missing PICHO_FULL_RESTORE_CONFIRM=YES bash "$OPS_DIR/full-restore.sh" latest
 expect_status 2 env RESTIC_REPOSITORY=unused RESTIC_PASSWORD_FILE=/missing bash "$OPS_DIR/full-backup.sh"
-expect_status 2 env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE bash "$OPS_DIR/full-backup.sh"
-expect_status 2 env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE bash "$OPS_DIR/full-restore.sh" latest
-expect_status 2 env RESTIC_REPOSITORY=unused RESTIC_PASSWORD_FILE=/missing PICHO_FULL_RESTORE_CONFIRM=YES bash "$OPS_DIR/full-restore.sh" latest
 
 echo "Picho backup/restore script syntax and safety-gate tests passed."
