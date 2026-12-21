@@ -1,9 +1,10 @@
 """Unit tests for publisher release activation checks."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
-from publisher import verify_release_tree
+from publisher import current_release_target, probe_release_http, restore_current_release, verify_release_tree
 
 
 class ReleaseTreeVerificationTests(unittest.TestCase):
@@ -61,6 +62,40 @@ class ReleaseTreeVerificationTests(unittest.TestCase):
             link.symlink_to(actual, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "release_root_invalid"):
                 verify_release_tree(link)
+
+    def test_http_probe_accepts_html_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            release = self.make_release(Path(tmp))
+            probe_release_http(release)
+
+    def test_http_probe_rejects_non_html_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            release = self.make_release(Path(tmp))
+            (release / "index.html").write_text("not html", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "health_check_index_not_html"):
+                probe_release_http(release)
+
+    def test_failed_activation_restores_previous_release_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            previous = self.make_release(site)
+            previous.rename(site / "known-good")
+            failed = site / "failed"
+            failed.mkdir()
+            (failed / "index.html").write_text("broken", encoding="utf-8")
+            (site / "current").symlink_to("known-good")
+            target = current_release_target(site)
+            with self.assertRaisesRegex(ValueError, "health_check_index_not_html"):
+                probe_release_http(failed)
+            restore_current_release(site, target)
+            self.assertEqual(os.readlink(site / "current"), "known-good")
+
+    def test_failed_first_activation_removes_current_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "current").symlink_to("failed")
+            restore_current_release(site, None)
+            self.assertFalse((site / "current").exists())
 
 
 if __name__ == "__main__":
