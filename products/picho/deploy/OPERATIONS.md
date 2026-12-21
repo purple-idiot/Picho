@@ -142,3 +142,31 @@ The restore script intentionally leaves services stopped if it encounters a fail
 - The current full backup stops application services while archiving volumes. This is a simple consistency strategy with downtime, not zero-downtime snapshots or point-in-time recovery.
 - Retention is applied to snapshots carrying the `picho-full-platform` tag. Do not share this repository with unrelated backup jobs unless the retention policy is reviewed.
 - Off-host availability, SFTP/S3 credentials, network access and restore speed have not been verified from a live Picho VPS.
+
+## PH-06.1: private beta preflight and domain smoke test
+
+Run the host preflight after creating the deployment environment file:
+
+```bash
+cd /opt/picho/products/picho/deploy
+sudo chmod 600 .env
+sudo bash ./ops/preflight.sh
+```
+
+Before a public beta, require non-loopback listeners and standard ports:
+
+```bash
+sudo env PICHO_PREFLIGHT_REQUIRE_PUBLIC=YES bash ./ops/preflight.sh
+```
+
+The preflight validates environment-file permissions, required host commands, non-placeholder database/JWT secrets, ACME contact email and Compose configuration. Public mode additionally requires non-loopback bind addresses and ports 80/443. This is a configuration check only; it cannot verify cloud firewalls, DNS, public reachability, tenant isolation or live TLS.
+
+After a customer domain is verified and attached to a published site, run:
+
+```bash
+sudo bash ./ops/beta-smoke.sh customer.example
+```
+
+The domain smoke test requires a valid public TLS certificate, HTTP-to-HTTPS redirect and a non-empty HTML response. It does not replace browser testing, application-specific checks, load testing or continuous monitoring.
+
+See [PH-06 Private Beta Readiness](../PH-06-private-beta-readiness.md) for the complete no-go/go gates and required evidence. Do not treat successful script execution or CI as production acceptance.
