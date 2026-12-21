@@ -249,6 +249,7 @@ def publish_release(row) -> Path:
         release = site_root / str(rollback_target_id)
         if not release.is_dir() or not (release / "index.html").is_file():
             raise ValueError("rollback_release_not_found")
+        verify_release_tree(release)
         active_release_id = str(rollback_target_id)
     else:
         artifact_root = ARTIFACT_ROOT.resolve()
