@@ -42,6 +42,7 @@ PH-04.8 adds a tenant-authorized site deployment status endpoint at `GET /api/v1
 - **PH-05.2:** encrypted Restic off-site snapshots covering PostgreSQL, artifacts, published releases and Caddy state; guarded full-volume restore; systemd daily backup timer. A live remote repository and full restore drill are still required before disaster recovery can be accepted.
 - **PH-06.1:** private-beta host preflight and public customer-domain smoke-test scripts, with CI safety checks. The release gates and current no-go decision are documented in [PH-06 Private Beta Readiness](PH-06-private-beta-readiness.md). These checks are tooling only; no production host or customer domain has passed them yet.
 - **PH-06.2:** platform-admin-only operator-led customer provisioning creates an active customer, owner membership and shared static-hosting service atomically, with Argon2id password hashing and an audit event. Existing owner accounts are not reset; initial credentials require secure out-of-band delivery. Dedicated plans and public self-service signup remain disabled. Live production operator access is not yet configured.
+- **PH-06.3:** a read-only Ubuntu 24.04 host security/capacity audit checks Docker, UFW inbound defaults, SSH policy, NTP, disk/memory headroom and wildcard API/database listeners. CI checks its shell syntax and CLI safety. Live VPS, provider firewall, DNS and ACME evidence are still pending.
 
 ## Quick start
 
