@@ -405,8 +405,10 @@ def create_deployment_record(
     fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
     with psycopg.connect() as connection:
         site = connection.execute(
-            """SELECT id,hosting_service_id FROM picho.sites
-               WHERE id=%s AND customer_id=%s AND status='active'""",
+            """SELECT s.id,s.hosting_service_id FROM picho.sites s
+               JOIN picho.hosting_services hs
+                 ON hs.id=s.hosting_service_id AND hs.customer_id=s.customer_id
+               WHERE s.id=%s AND s.customer_id=%s AND s.status='active' AND hs.status='active'""",
             (payload.site_id, customer_id),
         ).fetchone()
         if site is None:
@@ -521,8 +523,10 @@ def retry_deployment_record(
                       COALESCE(dom.status::text,'missing')
                FROM picho.deployments d
                JOIN picho.sites s ON s.id=d.site_id AND s.customer_id=d.customer_id
+               JOIN picho.hosting_services hs
+                 ON hs.id=s.hosting_service_id AND hs.customer_id=s.customer_id
                LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
-               WHERE d.id=%s AND d.customer_id=%s""",
+               WHERE d.id=%s AND d.customer_id=%s AND hs.status='active'""",
             (deployment_id, customer_id),
         ).fetchone()
         if source is None:
@@ -586,8 +590,11 @@ def create_rollback_record(
                       COALESCE(d.rollback_target_id,d.id)
                FROM picho.deployments d
                JOIN picho.sites site ON site.id=d.site_id AND site.customer_id=d.customer_id
+               JOIN picho.hosting_services hs
+                 ON hs.id=site.hosting_service_id AND hs.customer_id=site.customer_id
                WHERE d.id=%s AND d.customer_id=%s AND d.published_at IS NOT NULL
-                 AND d.status IN ('active','rolled_back') AND site.status='active'""",
+                 AND d.status IN ('active','rolled_back')
+                 AND site.status='active' AND hs.status='active'""",
             (deployment_id, customer_id),
         ).fetchone()
         if target is None:
