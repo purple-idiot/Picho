@@ -41,6 +41,7 @@ PH-04.8 adds a tenant-authorized site deployment status endpoint at `GET /api/v1
 - **PH-05.1:** host-side PostgreSQL backup, SHA-256/archive verification and guarded restore scripts. Backup retention and operational limitations are documented in [Picho Operations](deploy/OPERATIONS.md). This is database-only protection; artifact/release/Caddy volumes, off-host replication, scheduled backups and a full-platform recovery drill remain outstanding.
 - **PH-05.2:** encrypted Restic off-site snapshots covering PostgreSQL, artifacts, published releases and Caddy state; guarded full-volume restore; systemd daily backup timer. A live remote repository and full restore drill are still required before disaster recovery can be accepted.
 - **PH-06.1:** private-beta host preflight and public customer-domain smoke-test scripts, with CI safety checks. The release gates and current no-go decision are documented in [PH-06 Private Beta Readiness](PH-06-private-beta-readiness.md). These checks are tooling only; no production host or customer domain has passed them yet.
+- **PH-06.2:** platform-admin-only operator-led customer provisioning creates an active customer, owner membership and shared static-hosting service atomically, with Argon2id password hashing and an audit event. Existing owner accounts are not reset; initial credentials require secure out-of-band delivery. Dedicated plans and public self-service signup remain disabled. Live production operator access is not yet configured.
 
 ## Quick start
 
