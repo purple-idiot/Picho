@@ -87,6 +87,30 @@ class SchemaMigrationTests(unittest.TestCase):
         self.assertEqual({row[0] for row in rows}, expected)
 
 
+    def test_ph049_deployment_operation_schema_exists(self):
+        with psycopg.connect(**self.settings) as connection:
+            columns = connection.execute(
+                """SELECT column_name FROM information_schema.columns
+                   WHERE table_schema='picho' AND table_name='deployments'
+                     AND column_name='retry_of_deployment_id'"""
+            ).fetchall()
+            cancelled = connection.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_type t JOIN pg_enum e ON e.enumtypid=t.oid
+                       JOIN pg_namespace n ON n.oid=t.typnamespace
+                       WHERE n.nspname='picho' AND t.typname='deployment_status'
+                         AND e.enumlabel='cancelled'
+                   )"""
+            ).fetchone()[0]
+            lineage_fk = connection.execute(
+                """SELECT count(*) FROM information_schema.referential_constraints
+                   WHERE constraint_schema='picho'
+                     AND constraint_name='deployments_retry_of_customer_fk'"""
+            ).fetchone()[0]
+        self.assertEqual([row[0] for row in columns], ["retry_of_deployment_id"])
+        self.assertTrue(cancelled)
+        self.assertEqual(lineage_fk, 1)
+
     def test_deployment_health_telemetry_fields_exist(self):
         expected = {
             "health_check_status", "health_checked_at", "health_http_status",
