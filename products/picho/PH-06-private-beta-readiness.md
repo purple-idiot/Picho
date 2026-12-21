@@ -10,6 +10,37 @@ The first beta is limited to static websites containing HTML, CSS, JavaScript an
 
 The current control plane has authentication and tenant-scoped site, domain, artifact and deployment APIs. It does not yet have a customer web console, self-service signup or customer provisioning endpoint. Therefore, beta onboarding must remain operator-led and must not be represented as self-service. Before accepting an external beta customer, implement and review a repeatable, audited operator provisioning workflow; do not create customers by ad-hoc production SQL.
 
+## PH-06.2: operator-led customer provisioning
+
+The platform-admin-only endpoint is:
+
+`POST /api/v1/admin/customers/provision`
+
+It creates, in one PostgreSQL transaction:
+- a new active customer with a validated DNS-safe slug;
+- a new owner user, or an owner membership for an existing active user (existing credentials are never reset);
+- an active shared static-hosting service using an existing active shared hosting plan;
+- a `customer.provision` audit event recording the operator and provisioned resource identifiers.
+
+The endpoint rejects inactive or dedicated plans, inactive existing owner accounts and duplicate customer slugs. A new owner requires an initial password of at least 12 characters. The password is hashed using the existing Argon2id password hasher and is never returned in the API response or written to the audit event. The operator must deliver the initial password securely out of band. This endpoint does not send email, create a self-service signup, provision a dedicated server or activate arbitrary customer runtimes.
+
+Example request:
+
+```json
+{
+  "name": "Example Customer",
+  "slug": "example-customer",
+  "owner_email": "owner@example.org",
+  "owner_display_name": "Example Owner",
+  "owner_password": "a-long-random-initial-password",
+  "hosting_plan_id": "UUID-OF-ACTIVE-SHARED-PLAN"
+}
+```
+
+The response identifies the customer, owner account, hosting service and the operator-led onboarding requirement. Existing users can be attached by omitting `owner_password`; their current password is unchanged.
+
+Only an authenticated platform administrator can call this endpoint. It is not exposed through the Caddy public edge in the current deployment design. Before production use, the platform-admin API access path must be deployed through an approved restricted operator access mechanism.
+
 ## PH-06.1: Host preflight and public-domain smoke tests
 
 ### Host preflight
@@ -100,7 +131,7 @@ The release owner must record evidence and sign off each gate. A checkbox is not
 |---|---|---|
 | PH-06.1 Host preflight and domain smoke tests | CI plus successful run on target host/domain | Tooling implemented; live run pending |
 | PH-06.2 Production infrastructure | VPS, DNS, firewall and TLS evidence | Blocked: no production VPS |
-| PH-06.3 Customer and security | Provisioning workflow, isolation tests and policies | Blocked: provisioning and console not implemented |
+| PH-06.2 Operator-led provisioning | Endpoint and DB-backed tests implemented; live operator workflow pending |\n| PH-06.3 Customer and security | Provisioning workflow, isolation tests and policies | Blocked: provisioning and console not implemented |
 | PH-06.4 Recovery and operations | Off-host backup and separate-host restore evidence | Blocked: no live repository or restore drill |
 | PH-06.5 Private beta operations | Named owner, terms, support and cohort approval | Pending |
 
