@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from app.main import app, current_user, cancel_deployment_record, retry_deployment_record
-from app.migrate import connection_settings
+from app.migrate import apply_migrations, connection_settings
 
 CUSTOMER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 DEPLOYMENT_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
@@ -95,6 +95,10 @@ class PH049DeploymentOperationsTests(unittest.TestCase):
 
 class PH049DatabaseOperationTests(unittest.TestCase):
     """Exercise cancellation/retry persistence and audit behaviour against PostgreSQL."""
+
+    @classmethod
+    def setUpClass(cls):
+        apply_migrations()
 
     def setUp(self):
         self.customer_id = uuid4()
