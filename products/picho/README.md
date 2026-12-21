@@ -36,6 +36,8 @@ PH-04.6 adds a post-activation HTTP smoke test in the isolated publisher. Before
 
 PH-04.7 adds durable deployment health telemetry. Each deployment now records whether the publisher's HTTP smoke test was healthy, failed or not run, along with the check timestamp, HTTP status, elapsed milliseconds and a concise error code. Tenant-scoped deployment list/detail APIs expose this information together with publication time and publication error, allowing the console and CLI to display a useful deployment history. These are deployment-time checks; continuous external uptime monitoring and customer-configurable health paths are not yet implemented.
 
+PH-04.8 adds a tenant-authorized site deployment status endpoint at `GET /api/v1/customers/{customer_id}/sites/{site_id}/deployment-status`. It returns the site identity/status, current active deployment, most recent successful deployment with a healthy publisher check, bounded recent deployment and rollback history, and counts of failed and rollback operations in the returned window. The optional `limit` query parameter defaults to 20 and is constrained to 1–100. Site lookup and deployment history are both scoped by the authenticated customer and site; customer members may read the status, while write permissions remain required for deployment and rollback operations. This is an API operational view, not a customer web console or continuous uptime monitor.
+
 ## Quick start
 
 Requirements: Ubuntu Server 24.04 LTS, Docker Engine and the Docker Compose plugin.
