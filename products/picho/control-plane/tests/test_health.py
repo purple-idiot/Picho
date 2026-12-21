@@ -38,7 +38,8 @@ class PichoHealthTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["product"], "Picho Hosting")
         self.assertEqual(payload["hosting_modes"], ["shared", "dedicated"])
-        self.assertTrue(payload["customer_provisioning_enabled"])\n        self.assertEqual(payload["customer_provisioning_scope"], "platform_admin_operator_led_shared_static_beta")
+        self.assertTrue(payload["customer_provisioning_enabled"])
+        self.assertEqual(payload["customer_provisioning_scope"], "platform_admin_operator_led_shared_static_beta")
 
 
 if __name__ == "__main__":
