@@ -6,6 +6,11 @@ DEPLOY_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/compose.yaml")
 STAGING_DIR="${PICHO_FULL_BACKUP_STAGING_DIR:-/var/lib/picho-full-backup}"
 RESTIC_TAG="picho-full-platform"
+exec 9>/run/lock/picho-full-platform.lock
+if ! flock -n 9; then
+  echo "Another Picho full backup or restore operation is already running." >&2
+  exit 1
+fi
 RESTORE_ROOT=""
 
 if [[ "$STAGING_DIR" != /* || "$STAGING_DIR" == "/" ]]; then
