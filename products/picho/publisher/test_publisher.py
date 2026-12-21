@@ -66,7 +66,9 @@ class ReleaseTreeVerificationTests(unittest.TestCase):
     def test_http_probe_accepts_html_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             release = self.make_release(Path(tmp))
-            probe_release_http(release)
+            status_code, duration_ms = probe_release_http(release)
+            self.assertEqual(status_code, 200)
+            self.assertGreaterEqual(duration_ms, 0)
 
     def test_http_probe_rejects_non_html_index(self):
         with tempfile.TemporaryDirectory() as tmp:
