@@ -302,7 +302,7 @@ def finish_deployment(row, error: str | None, health_status: str = 'not_run', he
             owned = db.execute(
                 """SELECT id,site_id FROM picho.deployments
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s FOR UPDATE""",
-                (health_status, health_http_status, health_duration_ms, deployment_id, WORKER_ID),
+                (deployment_id, WORKER_ID),
             ).fetchone()
             if owned is None:
                 return
@@ -317,7 +317,7 @@ def finish_deployment(row, error: str | None, health_status: str = 'not_run', he
                           health_check_status=%s,health_checked_at=now(),health_http_status=%s,
                           health_duration_ms=%s,health_error=NULL,updated_at=now()
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s""",
-                (deployment_id, WORKER_ID),
+                (health_status, health_http_status, health_duration_ms, deployment_id, WORKER_ID),
             )
             db.execute(
                 """UPDATE picho.sites SET publish_locked_at=NULL,publish_worker_id=NULL
