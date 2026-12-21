@@ -3,12 +3,16 @@
 Publishes validated static ZIP files only. It never executes customer code.
 """
 import hashlib
+import http.server
 import os
 import re
 import shutil
 import socket
 import stat
 import tempfile
+import threading
+import urllib.error
+import urllib.request
 import time
 import uuid
 import zipfile
@@ -134,6 +138,65 @@ def verify_release_tree(release: Path) -> None:
     if not index_found:
         raise ValueError("release_index_missing")
 
+
+
+class _ReleaseHandler(http.server.SimpleHTTPRequestHandler):
+    """Serve one immutable release for an isolated loopback HTTP smoke test."""
+
+    def log_message(self, _format, *_args):
+        pass
+
+
+def probe_release_http(release: Path, timeout: float = 3.0) -> None:
+    """Require a real HTTP 200 response containing the release's root index."""
+    if not release.is_dir():
+        raise ValueError("health_check_release_missing")
+    handler = lambda *args, **kwargs: _ReleaseHandler(*args, directory=str(release), **kwargs)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    try:
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}/"
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            body = response.read(MAX_FILE_BYTES + 1)
+            if response.status != 200 or not body or len(body) > MAX_FILE_BYTES:
+                raise ValueError("health_check_http_response_invalid")
+            if not body.lstrip().lower().startswith((b"<!doctype html", b"<html")):
+                raise ValueError("health_check_index_not_html")
+    except (OSError, urllib.error.URLError, TimeoutError) as exc:
+        raise ValueError("health_check_http_failed") from exc
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=timeout)
+
+
+def current_release_target(site_root: Path) -> str | None:
+    pointer = site_root / "current"
+    if not pointer.is_symlink():
+        return None
+    target = os.readlink(pointer)
+    if not target or Path(target).is_absolute() or ".." in Path(target).parts:
+        raise ValueError("current_release_pointer_invalid")
+    return target
+
+
+def restore_current_release(site_root: Path, previous_target: str | None) -> None:
+    """Restore the prior immutable release, or remove a first failed activation."""
+    pointer = site_root / "current"
+    if previous_target is None:
+        try:
+            pointer.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    target = site_root / previous_target
+    if not target.is_dir() or target.is_symlink():
+        raise ValueError("previous_release_unavailable")
+    temporary = site_root / (".current-restore-" + uuid.uuid4().hex)
+    os.symlink(previous_target, temporary)
+    os.replace(temporary, pointer)
 
 def claim_deployment():
     with connect() as db:
@@ -276,10 +339,20 @@ def process_one() -> bool:
     row = claim_deployment()
     if row is None:
         return False
+    site_root = RELEASE_ROOT / str(row[1]) / str(row[2])
+    previous_target = None
     try:
-        publish_release(row)
+        site_root.mkdir(parents=True, exist_ok=True)
+        previous_target = current_release_target(site_root)
+        release = publish_release(row)
+        probe_release_http(release)
     except (OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
-        finish_deployment(row, str(exc) or "publication_failed")
+        try:
+            restore_current_release(site_root, previous_target)
+        except (OSError, ValueError) as restore_exc:
+            finish_deployment(row, f"health_check_failed_restore_failed:{restore_exc}")
+        else:
+            finish_deployment(row, str(exc) or "publication_failed")
     else:
         finish_deployment(row, None)
     return True
