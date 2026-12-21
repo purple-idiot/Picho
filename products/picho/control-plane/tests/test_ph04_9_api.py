@@ -71,6 +71,16 @@ class PH049DeploymentOperationsTests(unittest.TestCase):
         self.assertTrue(response.json()["deployment_cancellation_enabled"])
         self.assertTrue(response.json()["deployment_retry_enabled"])
 
+    @patch("app.main.psycopg.connect")
+    def test_admin_overview_reports_static_deployment_execution_enabled(self, connect):
+        admin = dict(USER, is_platform_admin=True)
+        app.dependency_overrides[current_user] = lambda: admin
+        connection = connect.return_value.__enter__.return_value
+        connection.execute.return_value.fetchone.return_value = (0,)
+        response = self.client.get("/api/v1/admin/overview")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["deployment_execution_enabled"], 1)
+
     def test_retry_requires_idempotency_key(self):
         response = self.client.post(
             f"/api/v1/customers/{CUSTOMER_ID}/deployments/{DEPLOYMENT_ID}/retry"
