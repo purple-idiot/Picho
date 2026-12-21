@@ -8,7 +8,7 @@ PH-06 is the release gate between feature-branch implementation and a controlled
 
 The first beta is limited to static websites containing HTML, CSS, JavaScript and static assets uploaded as ZIP files. Customer-supplied server-side code is not executed. PHP, Node.js, Python runtimes, databases, mail hosting, build pipelines, automated billing and customer self-service provisioning are out of scope.
 
-The current control plane has authentication and tenant-scoped site, domain, artifact and deployment APIs. It does not yet have a customer web console, self-service signup or customer provisioning endpoint. Therefore, beta onboarding must remain operator-led and must not be represented as self-service. Before accepting an external beta customer, implement and review a repeatable, audited operator provisioning workflow; do not create customers by ad-hoc production SQL.
+The control plane has authentication and tenant-scoped site, domain, artifact and deployment APIs, plus a platform-admin-only operator provisioning endpoint. It still has no customer web console or self-service signup. Beta onboarding must remain operator-led and must not be represented as self-service; do not create customers by ad-hoc production SQL.
 
 ## PH-06.2: operator-led customer provisioning
 
@@ -71,7 +71,7 @@ sudo bash ./ops/beta-smoke.sh customer.example
 
 This checks HTTP-to-HTTPS redirection, publicly trusted TLS certificate validation, HTTPS response status and a non-empty HTML root page. It does not test application-specific functionality, browser compatibility, API access, performance or uptime over time.
 
-## PH-06.2: Production infrastructure gate
+## PH-06.3: Production infrastructure gate
 
 Do not invite beta customers until every item below is evidenced on the actual VPS.
 
@@ -86,7 +86,7 @@ Do not invite beta customers until every item below is evidenced on the actual V
 - [ ] Secrets are stored outside Git with restrictive permissions and a documented rotation owner.
 - [ ] Reboot test confirms Compose services recover without manual data repair.
 
-## PH-06.3: Customer and security gate
+## PH-06.4: Customer and security gate
 
 - [ ] An audited operator-led customer, user, membership and hosting-service provisioning workflow exists.
 - [ ] Customer-facing onboarding instructions and support contact are prepared.
@@ -98,7 +98,7 @@ Do not invite beta customers until every item below is evidenced on the actual V
 - [ ] A tested process exists to suspend a customer or site safely.
 - [ ] Customer API access is exposed only through an approved edge/authentication design; the current Caddy config does not publish the API.
 
-## PH-06.4: Recovery and operations gate
+## PH-06.5: Recovery and operations gate
 
 - [ ] Restic repository is initialized on a separate off-host destination.
 - [ ] Repository password and provider credentials are backed up separately and access-controlled.
@@ -110,7 +110,7 @@ Do not invite beta customers until every item below is evidenced on the actual V
 - [ ] Disk, container health, HTTP availability and certificate expiry monitoring are active.
 - [ ] Rollback, failed deployment and host-reboot runbooks are exercised.
 
-## PH-06.5: Private beta operating rules
+## PH-06.6: Private beta operating rules
 
 Initial beta should be invitation-only and small (suggested starting cohort: 3–5 sites), with static sites only.
 
@@ -130,9 +130,10 @@ The release owner must record evidence and sign off each gate. A checkbox is not
 | Gate | Required evidence | Status |
 |---|---|---|
 | PH-06.1 Host preflight and domain smoke tests | CI plus successful run on target host/domain | Tooling implemented; live run pending |
-| PH-06.2 Production infrastructure | VPS, DNS, firewall and TLS evidence | Blocked: no production VPS |
-| PH-06.2 Operator-led provisioning | Endpoint and DB-backed tests implemented; live operator workflow pending |\n| PH-06.3 Customer and security | Provisioning workflow, isolation tests and policies | Blocked: provisioning and console not implemented |
-| PH-06.4 Recovery and operations | Off-host backup and separate-host restore evidence | Blocked: no live repository or restore drill |
-| PH-06.5 Private beta operations | Named owner, terms, support and cohort approval | Pending |
+| PH-06.2 Operator-led provisioning | Endpoint and DB-backed tests implemented; live operator workflow pending | Code/CI complete |
+| PH-06.3 Production infrastructure | VPS, DNS, firewall and TLS evidence | Blocked: no production VPS |
+| PH-06.4 Customer and security | Isolation tests, access controls and policies | Pending |
+| PH-06.5 Recovery and operations | Off-host backup and separate-host restore evidence | Blocked: no live repository or restore drill |
+| PH-06.6 Private beta operations | Named owner, terms, support and cohort approval | Pending |
 
-**Current decision: NO-GO for external customer beta.** PH-06.1 provides repeatable checks, but no live infrastructure, customer provisioning workflow or recovery drill has been accepted. Keep production listeners private until PH-06.2 security review is complete.
+**Current decision: NO-GO for external customer beta.** PH-06.1 and PH-06.2 code and CI checks are complete, but no live infrastructure, production operator access path, off-host backup repository or recovery drill has been accepted. Keep production listeners private until PH-06.3 and PH-06.4 security reviews are complete.
