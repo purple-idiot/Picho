@@ -57,7 +57,7 @@ fi
 if docker info >/dev/null 2>&1; then pass "Docker Engine is reachable"; else fail "Docker Engine is not reachable for this operator"; fi
 if docker compose version >/dev/null 2>&1; then pass "Docker Compose plugin is available"; else fail "Docker Compose plugin is unavailable"; fi
 
-ufw_status="$(ufw status 2>&1 || true)"
+ufw_status="$(ufw status verbose 2>&1 || true)"
 if grep -q '^Status: active' <<<"$ufw_status"; then
   pass "UFW firewall is active"
   if grep -Eiq '^Default: deny \(incoming\)' <<<"$ufw_status"; then
@@ -84,6 +84,13 @@ fi
 
 ntp="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
 if [[ "$ntp" == "yes" ]]; then pass "host clock is NTP synchronized"; else fail "host clock is not confirmed NTP synchronized"; fi
+
+min_disk_pct="$min_disk_pct"
+min_memory_mb="$min_memory_mb"
+if [[ ! "$min_disk_pct" =~ ^[0-9]+$ || ! "$min_memory_mb" =~ ^[0-9]+$ ]]; then
+  fail "disk and memory thresholds must be non-negative integers"
+  exit 2
+fi
 
 disk_available_pct="$(df -P / | awk 'NR==2 {gsub("%","",$5); print 100-$5}')"
 if [[ "$disk_available_pct" =~ ^[0-9]+$ ]] && (( disk_available_pct >= ${PICHO_MIN_DISK_AVAILABLE_PCT:-15} )); then
