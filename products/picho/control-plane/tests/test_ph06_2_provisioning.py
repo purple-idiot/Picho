@@ -1,7 +1,6 @@
 """PH-06.2 operator-led customer provisioning tests."""
 import unittest
 from uuid import uuid4
-from unittest.mock import patch
 
 import psycopg
 from fastapi import HTTPException
@@ -14,7 +13,7 @@ from app.main import (
     provision_customer_record,
 )
 from app.migrate import apply_migrations, connection_settings
-from app.security import verify_password
+from app.security import hash_password, verify_password
 
 ADMIN = {
     "id": "99999999-9999-4999-8999-999999999999",
@@ -38,6 +37,11 @@ class PH062CustomerProvisioningTests(unittest.TestCase):
         self.settings = connection_settings()
         with psycopg.connect(**self.settings) as db:
             db.execute(
+                """INSERT INTO picho.users(id,email,password_hash,display_name,is_platform_admin)
+                   VALUES (%s,%s,'unused-admin-test-hash','PH062 Admin',TRUE)""",
+                (ADMIN["id"], ADMIN["email"]),
+            )
+            db.execute(
                 """INSERT INTO picho.hosting_plans
                    (id,slug,name,mode,cpu_millicores,memory_mb,storage_mb,bandwidth_gb)
                    VALUES (%s,%s,'PH062 Shared Static','shared',500,512,1024,100)""",
@@ -50,6 +54,7 @@ class PH062CustomerProvisioningTests(unittest.TestCase):
                 db.execute("DELETE FROM picho.hosting_services WHERE customer_id=%s", (customer_id,))
                 db.execute("DELETE FROM picho.customers WHERE id=%s", (customer_id,))
             db.execute("DELETE FROM picho.users WHERE id=%s", (self.owner_id,))
+            db.execute("DELETE FROM picho.users WHERE id=%s", (ADMIN["id"],))
             db.execute("DELETE FROM picho.hosting_plans WHERE id=%s", (self.plan_id,))
         app.dependency_overrides.clear()
 
@@ -97,9 +102,7 @@ class PH062CustomerProvisioningTests(unittest.TestCase):
         self.assertEqual(audit, 1)
 
     def test_existing_user_is_added_without_password_reset(self):
-        password_hash = __import__("app.security", fromlist=["hash_password"]).hash_password(
-            "existing-owner-password-123"
-        )
+        password_hash = hash_password("existing-owner-password-123")
         with psycopg.connect(**self.settings) as db:
             db.execute(
                 """INSERT INTO picho.users(id,email,password_hash,display_name)
