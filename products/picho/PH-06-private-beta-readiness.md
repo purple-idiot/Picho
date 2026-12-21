@@ -1,0 +1,107 @@
+# PH-06: Private Beta Readiness
+
+## Purpose
+
+PH-06 is the release gate between feature-branch implementation and a controlled customer beta. Passing repository CI is necessary but is not production acceptance. No public signup, paid hosting commitment or general-purpose runtime hosting is authorized by this milestone.
+
+## Current product boundary
+
+The first beta is limited to static websites containing HTML, CSS, JavaScript and static assets uploaded as ZIP files. Customer-supplied server-side code is not executed. PHP, Node.js, Python runtimes, databases, mail hosting, build pipelines, automated billing and customer self-service provisioning are out of scope.
+
+The current control plane has authentication and tenant-scoped site, domain, artifact and deployment APIs. It does not yet have a customer web console, self-service signup or customer provisioning endpoint. Therefore, beta onboarding must remain operator-led and must not be represented as self-service. Before accepting an external beta customer, implement and review a repeatable, audited operator provisioning workflow; do not create customers by ad-hoc production SQL.
+
+## PH-06.1: Host preflight and public-domain smoke tests
+
+### Host preflight
+
+From the deployed checkout:
+
+```bash
+cd /opt/picho/products/picho/deploy
+sudo chmod 600 .env
+sudo bash ./ops/preflight.sh
+```
+
+For a proposed public beta host, explicitly require public listener configuration:
+
+```bash
+sudo env PICHO_PREFLIGHT_REQUIRE_PUBLIC=YES bash ./ops/preflight.sh
+```
+
+The preflight checks the protected environment file, required host commands, non-placeholder database/JWT secrets, ACME contact email, optional public bind/port requirements, and Docker Compose configuration. It does not inspect cloud firewall rules, provider security groups, DNS delegation, the running application's behavior or external network reachability.
+
+### Customer-domain smoke test
+
+After a customer domain is verified and attached to an active published static site:
+
+```bash
+sudo bash ./ops/beta-smoke.sh customer.example
+```
+
+This checks HTTP-to-HTTPS redirection, publicly trusted TLS certificate validation, HTTPS response status and a non-empty HTML root page. It does not test application-specific functionality, browser compatibility, API access, performance or uptime over time.
+
+## PH-06.2: Production infrastructure gate
+
+Do not invite beta customers until every item below is evidenced on the actual VPS.
+
+- [ ] Ubuntu Server 24.04 host provisioned and patched.
+- [ ] Docker Engine and Compose plugin installed from approved sources.
+- [ ] Host SSH access restricted to named operators and key-based authentication.
+- [ ] Firewall allows only required inbound services; PostgreSQL and the control-plane API are not directly internet-exposed.
+- [ ] DNS A/AAAA records point to the production host; stale or unintended AAAA records are removed.
+- [ ] Caddy is bound publicly only after firewall and origin access review.
+- [ ] ACME certificate issuance and renewal path tested against a real domain.
+- [ ] Host time synchronization, disk capacity, memory and CPU headroom verified.
+- [ ] Secrets are stored outside Git with restrictive permissions and a documented rotation owner.
+- [ ] Reboot test confirms Compose services recover without manual data repair.
+
+## PH-06.3: Customer and security gate
+
+- [ ] An audited operator-led customer, user, membership and hosting-service provisioning workflow exists.
+- [ ] Customer-facing onboarding instructions and support contact are prepared.
+- [ ] Tenant-isolation tests cover cross-customer site, artifact, domain, deployment and status access.
+- [ ] Authentication abuse controls, rate limits and credential lifecycle gaps have an approved mitigation plan.
+- [ ] Upload and publication limits are documented and tested under concurrent customer activity.
+- [ ] Customer data handling, acceptable-use policy, privacy notice and service terms are reviewed.
+- [ ] Incident response owner, escalation path and customer communication procedure are named.
+- [ ] A tested process exists to suspend a customer or site safely.
+- [ ] Customer API access is exposed only through an approved edge/authentication design; the current Caddy config does not publish the API.
+
+## PH-06.4: Recovery and operations gate
+
+- [ ] Restic repository is initialized on a separate off-host destination.
+- [ ] Repository password and provider credentials are backed up separately and access-controlled.
+- [ ] Automated backup timer is installed and a scheduled run is observed.
+- [ ] Full-platform backup contains PostgreSQL, artifacts, releases and Caddy state.
+- [ ] A full restore is completed on a separate disposable VPS.
+- [ ] Restored database, customer artifacts, active release routing and Caddy TLS state are checked.
+- [ ] Backup failure alerting and a named operator response are in place.
+- [ ] Disk, container health, HTTP availability and certificate expiry monitoring are active.
+- [ ] Rollback, failed deployment and host-reboot runbooks are exercised.
+
+## PH-06.5: Private beta operating rules
+
+Initial beta should be invitation-only and small (suggested starting cohort: 3–5 sites), with static sites only.
+
+- No uptime SLA or availability guarantee until monitoring and operational evidence support it.
+- No production-critical, regulated, high-risk or irreplaceable workloads.
+- No arbitrary server-side execution, shell access, database hosting or mail hosting.
+- No paid subscriptions until billing, refunds, tax and customer support processes are implemented and reviewed.
+- Obtain explicit customer consent for beta limitations and planned maintenance windows.
+- Define a data export and account/site termination procedure before onboarding.
+- Review deployment failures, resource use, support requests and incidents weekly.
+- Pause onboarding immediately if isolation, data integrity, TLS or backup integrity is in doubt.
+
+## Release decision record
+
+The release owner must record evidence and sign off each gate. A checkbox is not complete merely because a script exists.
+
+| Gate | Required evidence | Status |
+|---|---|---|
+| PH-06.1 Host preflight and domain smoke tests | CI plus successful run on target host/domain | Tooling implemented; live run pending |
+| PH-06.2 Production infrastructure | VPS, DNS, firewall and TLS evidence | Blocked: no production VPS |
+| PH-06.3 Customer and security | Provisioning workflow, isolation tests and policies | Blocked: provisioning and console not implemented |
+| PH-06.4 Recovery and operations | Off-host backup and separate-host restore evidence | Blocked: no live repository or restore drill |
+| PH-06.5 Private beta operations | Named owner, terms, support and cohort approval | Pending |
+
+**Current decision: NO-GO for external customer beta.** PH-06.1 provides repeatable checks, but no live infrastructure, customer provisioning workflow or recovery drill has been accepted. Keep production listeners private until PH-06.2 security review is complete.
