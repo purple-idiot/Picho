@@ -8,6 +8,11 @@ STAGING_DIR="${PICHO_FULL_BACKUP_STAGING_DIR:-/var/lib/picho-full-backup}"
 RESTIC_TAG="picho-full-platform"
 RESTORE_ROOT=""
 
+if [[ "$STAGING_DIR" != /* || "$STAGING_DIR" == "/" ]]; then
+  echo "PICHO_FULL_BACKUP_STAGING_DIR must be an absolute non-root path." >&2
+  exit 2
+fi
+
 if [[ $# -ne 1 ]]; then
   echo "Usage: PICHO_FULL_RESTORE_CONFIRM=YES $0 latest|SNAPSHOT_ID" >&2
   exit 2
