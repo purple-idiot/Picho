@@ -836,7 +836,7 @@ def admin_overview(_user: dict[str, Any] = Depends(require_platform_admin)) -> d
         ):
             counts[key] = connection.execute(f"SELECT count(*) FROM picho.{table}").fetchone()[0]
     counts["provisioning_enabled"] = 0
-    counts["deployment_execution_enabled"] = 0
+    counts["deployment_execution_enabled"] = 1
     return counts
 
 
