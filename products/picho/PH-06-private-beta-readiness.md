@@ -75,6 +75,16 @@ This checks HTTP-to-HTTPS redirection, publicly trusted TLS certificate validati
 
 Do not invite beta customers until every item below is evidenced on the actual VPS.
 
+A read-only host security audit is available:
+
+```bash
+cd /opt/picho/products/picho/deploy
+sudo bash ./ops/host-security-audit.sh
+```
+
+It checks Ubuntu 24.04, Docker/Compose availability, active UFW with default inbound deny, effective SSH key/password/root-login policy, NTP synchronization, free disk and memory, and absence of wildcard listeners on PostgreSQL (5432) and API (8000). It does not change host settings. Resolve every failure before public exposure. The audit cannot inspect provider firewalls/security groups, external DNS or public reachability; those require separate evidence.
+
+
 - [ ] Ubuntu Server 24.04 host provisioned and patched.
 - [ ] Docker Engine and Compose plugin installed from approved sources.
 - [ ] Host SSH access restricted to named operators and key-based authentication.
@@ -131,9 +141,9 @@ The release owner must record evidence and sign off each gate. A checkbox is not
 |---|---|---|
 | PH-06.1 Host preflight and domain smoke tests | CI plus successful run on target host/domain | Tooling implemented; live run pending |
 | PH-06.2 Operator-led provisioning | Endpoint and DB-backed tests implemented; live operator workflow pending | Code/CI complete |
-| PH-06.3 Production infrastructure | VPS, DNS, firewall and TLS evidence | Blocked: no production VPS |
+| PH-06.3 Production infrastructure | VPS, host audit, provider firewall, DNS and TLS evidence | Host-audit tooling/CI complete; blocked: no production VPS or live evidence |
 | PH-06.4 Customer and security | Isolation tests, access controls and policies | Pending |
 | PH-06.5 Recovery and operations | Off-host backup and separate-host restore evidence | Blocked: no live repository or restore drill |
 | PH-06.6 Private beta operations | Named owner, terms, support and cohort approval | Pending |
 
-**Current decision: NO-GO for external customer beta.** PH-06.1 and PH-06.2 code and CI checks are complete, but no live infrastructure, production operator access path, off-host backup repository or recovery drill has been accepted. Keep production listeners private until PH-06.3 and PH-06.4 security reviews are complete.
+**Current decision: NO-GO for external customer beta.** PH-06.1 and PH-06.2 code and CI checks are complete. PH-06.3 now includes a read-only host security audit, but no live infrastructure, provider firewall/DNS evidence, production operator access path, off-host backup repository or recovery drill has been accepted. Keep production listeners private until PH-06.3 and PH-06.4 security reviews are complete.
