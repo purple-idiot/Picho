@@ -17,7 +17,7 @@ from app.security import hash_password, verify_password
 
 ADMIN = {
     "id": "99999999-9999-4999-8999-999999999999",
-    "email": "platform-admin@example.test",
+    "email": "platform-admin@example.org",
     "display_name": "Platform Admin",
     "is_platform_admin": True,
 }
@@ -62,7 +62,7 @@ class PH062CustomerProvisioningTests(unittest.TestCase):
         values = {
             "name": "Beta Customer",
             "slug": "beta-" + uuid4().hex[:10],
-            "owner_email": f"{uuid4().hex}@example.test",
+            "owner_email": f"{uuid4().hex}@example.org",
             "owner_display_name": "Beta Owner",
             "owner_password": "correct-horse-battery-123",
             "hosting_plan_id": self.plan_id,
@@ -107,10 +107,10 @@ class PH062CustomerProvisioningTests(unittest.TestCase):
             db.execute(
                 """INSERT INTO picho.users(id,email,password_hash,display_name)
                    VALUES (%s,%s,%s,'Existing Owner')""",
-                (self.owner_id, f"{self.owner_id.hex}@example.test", password_hash),
+                (self.owner_id, f"{self.owner_id.hex}@example.org", password_hash),
             )
         payload = self.payload(
-            owner_email=f"{self.owner_id.hex}@example.test",
+            owner_email=f"{self.owner_id.hex}@example.org",
             owner_password=None,
         )
         result = provision_customer_record(payload, ADMIN["id"])
@@ -158,7 +158,7 @@ class PH062CustomerProvisioningTests(unittest.TestCase):
                 json={
                     "name": "Blocked Customer",
                     "slug": "blocked-customer",
-                    "owner_email": "blocked@example.test",
+                    "owner_email": "blocked@example.org",
                     "owner_display_name": "Blocked",
                     "owner_password": "correct-horse-battery-123",
                     "hosting_plan_id": str(self.plan_id),
