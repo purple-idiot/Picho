@@ -18,7 +18,7 @@ import dns.exception
 import dns.resolver
 import jwt
 import psycopg
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -573,6 +573,51 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
     } for r in rows]
 
 
+
+
+def get_site_deployment_status(customer_id: UUID, site_id: UUID, limit: int = 20) -> dict[str, Any]:
+    """Return a tenant-scoped operational snapshot and recent deployment history."""
+    with psycopg.connect() as connection:
+        site = connection.execute(
+            """SELECT id,name,slug,status,hosting_service_id,created_at
+               FROM picho.sites WHERE id=%s AND customer_id=%s""",
+            (site_id, customer_id),
+        ).fetchone()
+        if site is None:
+            raise HTTPException(status_code=404, detail="site_not_found")
+        rows = connection.execute(
+            """SELECT id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
+                      publication_action,rollback_target_id,published_at,publication_error,
+                      health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
+               FROM picho.deployments
+               WHERE customer_id=%s AND site_id=%s
+               ORDER BY created_at DESC,id DESC LIMIT %s""",
+            (customer_id, site_id, limit),
+        ).fetchall()
+    history = [{
+        "id": str(r[0]), "domain_id": str(r[1]) if r[1] else None,
+        "artifact_sha256": r[2], "artifact_size_bytes": r[3], "status": r[4],
+        "created_at": r[5], "publication_action": r[6],
+        "rollback_target_id": str(r[7]) if r[7] else None, "published_at": r[8],
+        "publication_error": r[9], "health_check_status": r[10],
+        "health_checked_at": r[11], "health_http_status": r[12],
+        "health_duration_ms": r[13], "health_error": r[14],
+    } for r in rows]
+    current = next((item for item in history if item["status"] == "active"), None)
+    last_successful = next(
+        (item for item in history if item["published_at"] is not None
+         and item["health_check_status"] == "healthy"), None
+    )
+    return {
+        "site": {"id": str(site[0]), "name": site[1], "slug": site[2],
+                 "status": site[3], "hosting_service_id": str(site[4]), "created_at": site[5]},
+        "current_deployment": current, "last_successful_deployment": last_successful,
+        "history": history, "history_limit": limit, "returned_count": len(history),
+        "failed_count": sum(1 for item in history if item["status"] == "failed"),
+        "rollback_count": sum(1 for item in history if item["publication_action"] == "rollback"),
+    }
+
+
 @app.get("/internal/tls/authorize", include_in_schema=False)
 def authorize_tls_domain(domain: str) -> dict[str, bool]:
     """Caddy on-demand TLS authorization; only live, DNS-verified domains qualify."""
@@ -727,6 +772,21 @@ async def upload_artifact(
     require_writer(customer_id, user)
     return await persist_artifact(customer_id, user["id"], file)
 
+
+
+
+@app.get(
+    "/api/v1/customers/{customer_id}/sites/{site_id}/deployment-status",
+    tags=["deployments"],
+)
+def site_deployment_status(
+    customer_id: UUID,
+    site_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    customer_membership(customer_id, user)
+    return get_site_deployment_status(customer_id, site_id, limit)
 
 @app.post("/api/v1/customers/{customer_id}/deployments", status_code=202, tags=["deployments"])
 def create_deployment(
