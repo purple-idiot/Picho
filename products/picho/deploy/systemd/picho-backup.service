@@ -1,0 +1,14 @@
+[Unit]
+Description=Picho Hosting encrypted offsite backup
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/picho/restic.env
+ExecStart=/bin/bash /opt/picho/products/picho/deploy/ops/full-backup.sh
+TimeoutStartSec=6h
