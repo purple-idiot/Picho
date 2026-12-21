@@ -9,6 +9,11 @@ STAGING_DIR="${PICHO_FULL_BACKUP_STAGING_DIR:-/var/lib/picho-full-backup}"
 RESTIC_TAG="picho-full-platform"
 STOPPED=0
 
+if [[ "$STAGING_DIR" != /* || "$STAGING_DIR" == "/" ]]; then
+  echo "PICHO_FULL_BACKUP_STAGING_DIR must be an absolute non-root path." >&2
+  exit 2
+fi
+
 if [[ -z "${RESTIC_REPOSITORY:-}" || -z "${RESTIC_PASSWORD_FILE:-}" ]]; then
   echo "RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE are required." >&2
   exit 2
