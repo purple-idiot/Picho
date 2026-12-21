@@ -22,7 +22,7 @@ The interfaces share the same versioned API, identity, tenant authorization, pol
 ## Implementation status
 
 - **PH-01:** repeatable single-VPS foundation with FastAPI, PostgreSQL, Nginx and Docker Compose.
-- **PH-02:** multi-tenant schema, versioned migrations, Argon2id password hashing, JWT access tokens, login and identity endpoints, platform-admin authorization and tenant-membership checks. Customer provisioning remains disabled.
+- **PH-02:** multi-tenant schema, versioned migrations, Argon2id password hashing, JWT access tokens, login and identity endpoints, platform-admin authorization and tenant-membership checks. PH-06.2 adds platform-admin-only operator-led customer provisioning; public self-service signup remains disabled.
 - **PH-03:** tenant-scoped site/project APIs, domain registration and DNS TXT verification, immutable deployment request records, idempotency, and deployment listing implemented.
 - **PH-04:** tenant-scoped artifact uploads, SHA-256 integrity checks, isolated static ZIP validation, immutable static releases, atomic activation, verified-domain static routing over Caddy HTTPS, ACME certificate issuance/renewal, and rollback requests through a separate non-root publisher. Arbitrary customer code execution, server-side builds, and customer runtime provisioning remain disabled. PH-04.8 adds a tenant-scoped site deployment status/history API with current and last successful release snapshots, bounded recent history, failure counts and rollback counts. PH-04.9 adds writer-only cancellation of deployments that have not started publishing and retry as a new immutable deployment attempt linked to its failed source.
 
@@ -86,7 +86,7 @@ Persistent PostgreSQL data is kept in the named picho_pgdata volume. Do not use 
 - PostgreSQL is on a private Docker network and has no published host port.
 - Never mount the Docker socket into the API.
 - Customer resources must be scoped by authenticated membership, not by an untrusted customer ID supplied in a request.
-- Provisioning will be handled by a separately isolated and narrowly permissioned worker, not by the API process.
+- Customer provisioning is restricted to the platform-admin-only operator endpoint; do not expose that endpoint publicly without an approved operator access design.
 - Do not expose the API publicly until the origin policy, authentication, and deployment security have been reviewed.
 
 ## Hosting modes
@@ -94,7 +94,7 @@ Persistent PostgreSQL data is kept in the named picho_pgdata volume. Do not use 
 - **Shared:** customer workloads have distinct identities and resource limits; shared does not mean sharing writable filesystems or process namespaces.
 - **Dedicated:** isolation level (container, VM or dedicated VPS) must be explicit in the plan and enforced by the provisioner.
 
-Neither customer workload mode is enabled yet.
+The initial shared static-site service can be provisioned, but arbitrary customer runtimes and dedicated workload provisioning are not enabled.
 
 
 PH-04.9 adds `POST /api/v1/customers/{customer_id}/deployments/{deployment_id}/cancel` and `POST /api/v1/customers/{customer_id}/deployments/{deployment_id}/retry`. Cancellation is allowed only while an operation remains in a pre-publication state; publisher-claimed operations cannot be cancelled. Retry is restricted to failed operations on active sites with a validated artifact and, when applicable, a still-verified domain. A retry creates a new deployment record with a new idempotency key and immutable `retry_of_deployment_id` lineage; rollback retries preserve the original immutable release target. Both actions require a customer writer role and emit audit events. The platform capability endpoint advertises both controls. This does not yet provide a browser console or a live production operations environment.
