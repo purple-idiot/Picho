@@ -10,7 +10,7 @@ From the deployment directory:
 
 ```bash
 cd products/picho/deploy
-sudo ./ops/backup.sh
+sudo bash ./ops/backup.sh
 ```
 
 The default backup directory is `/var/backups/picho`. Override it with `PICHO_BACKUP_DIR`. Files are PostgreSQL custom-format dumps with a matching SHA-256 file. The script uses a restrictive umask, creates the directory with mode 0700, writes dump/checksum files with mode 0600, and atomically renames completed files into place.
@@ -20,13 +20,13 @@ Retention defaults to 14 days. Set `PICHO_BACKUP_RETENTION_DAYS` to a positive i
 Example with an alternate directory and 30-day retention:
 
 ```bash
-sudo env PICHO_BACKUP_DIR=/mnt/encrypted-backups/picho PICHO_BACKUP_RETENTION_DAYS=30 ./ops/backup.sh
+sudo env PICHO_BACKUP_DIR=/mnt/encrypted-backups/picho PICHO_BACKUP_RETENTION_DAYS=30 bash ./ops/backup.sh
 ```
 
 ### Verify a backup
 
 ```bash
-sudo ./ops/verify-backup.sh /var/backups/picho/picho-db-YYYYMMDDTHHMMSSZ.dump
+sudo bash ./ops/verify-backup.sh /var/backups/picho/picho-db-YYYYMMDDTHHMMSSZ.dump
 ```
 
 Verification checks the adjacent SHA-256 file and asks PostgreSQL's `pg_restore --list` to parse the archive. This checks archive integrity and readability; it is not a full restore drill.
@@ -36,7 +36,7 @@ Verification checks the adjacent SHA-256 file and asks PostgreSQL's `pg_restore 
 **Restore replaces objects in the target `picho` database. Confirm the host, database and backup before proceeding.**
 
 ```bash
-sudo env PICHO_RESTORE_CONFIRM=YES ./ops/restore.sh /var/backups/picho/picho-db-YYYYMMDDTHHMMSSZ.dump
+sudo env PICHO_RESTORE_CONFIRM=YES bash ./ops/restore.sh /var/backups/picho/picho-db-YYYYMMDDTHHMMSSZ.dump
 ```
 
 The restore script verifies the archive first, stops the API and deployment workers, restores into the existing `picho` database, and starts the Compose stack again. If restore fails, application services remain stopped so an operator can inspect the database rather than serving a partially restored state.
