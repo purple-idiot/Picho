@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Picho Hosting offsite backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=30m
+Persistent=true
+Unit=picho-backup.service
+
+[Install]
+WantedBy=timers.target
