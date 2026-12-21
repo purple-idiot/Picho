@@ -248,8 +248,8 @@ def provision_customer_record(payload: CustomerProvisionRequest, actor_user_id: 
                 """INSERT INTO picho.audit_events
                    (customer_id,actor_user_id,action,resource_type,resource_id,details)
                    VALUES (%s,%s,'customer.provision','customer',%s,
-                           jsonb_build_object('owner_email',%s,'owner_user_id',%s,
-                                              'hosting_plan_id',%s,'hosting_service_id',%s,
+                           jsonb_build_object('owner_email',%s::text,'owner_user_id',%s::text,
+                                              'hosting_plan_id',%s::text,'hosting_service_id',%s::text,
                                               'owner_user_created',%s))""",
                 (customer[0], actor_user_id, str(customer[0]), email, str(owner[0]),
                  str(payload.hosting_plan_id), str(service[0]), owner_is_new),
