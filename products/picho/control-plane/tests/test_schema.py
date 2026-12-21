@@ -86,5 +86,20 @@ class SchemaMigrationTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual({row[0] for row in rows}, expected)
 
+
+    def test_deployment_health_telemetry_fields_exist(self):
+        expected = {
+            "health_check_status", "health_checked_at", "health_http_status",
+            "health_duration_ms", "health_error",
+        }
+        with psycopg.connect(**self.settings) as connection:
+            rows = connection.execute(
+                """SELECT column_name FROM information_schema.columns
+                   WHERE table_schema='picho' AND table_name='deployments'
+                     AND column_name = ANY(%s)""",
+                (list(expected),),
+            ).fetchall()
+        self.assertEqual({row[0] for row in rows}, expected)
+
 if __name__=="__main__":
     unittest.main()
