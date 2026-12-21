@@ -20,7 +20,7 @@ COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/compos
 echo "Stopping API and deployment workers before database restore."
 "${COMPOSE[@]}" stop api artifact-worker static-publisher
 
-if ! "${COMPOSE[@]}" exec -T db pg_restore --clean --if-exists --no-owner --no-acl \
+if ! "${COMPOSE[@]}" exec -T db pg_restore --clean --if-exists --no-owner --no-acl --single-transaction \
   --exit-on-error -U picho -d picho < "$backup"; then
   echo "Restore failed. Application services remain stopped; inspect PostgreSQL before restarting." >&2
   exit 1
