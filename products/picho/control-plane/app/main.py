@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Upload
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.security import create_access_token, decode_access_token, verify_password
+from app.security import create_access_token, decode_access_token, hash_password, verify_password
 
 app = FastAPI(
     title="Picho Hosting Control Plane",
