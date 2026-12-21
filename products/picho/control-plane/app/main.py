@@ -129,6 +129,30 @@ class DeploymentCreateRequest(BaseModel):
     artifact_size_bytes: int = Field(gt=0, le=10 * 1024 * 1024 * 1024)
 
 
+class CustomerProvisionRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    slug: str = Field(min_length=3, max_length=64)
+    owner_email: EmailStr
+    owner_display_name: str = Field(min_length=1, max_length=160)
+    owner_password: str | None = Field(default=None, min_length=12, max_length=128)
+    hosting_plan_id: UUID
+
+    @field_validator("slug")
+    @classmethod
+    def validate_customer_slug(cls, value: str) -> str:
+        if not _SLUG_RE.fullmatch(value):
+            raise ValueError("slug_must_be_lowercase_dns_safe")
+        return value
+
+    @field_validator("name", "owner_display_name")
+    @classmethod
+    def trim_provisioning_names(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name_must_not_be_blank")
+        return value
+
+
 def unauthenticated() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -161,6 +185,102 @@ def require_platform_admin(user: dict[str, Any] = Depends(current_user)) -> dict
     if not user["is_platform_admin"]:
         raise HTTPException(status_code=403, detail="platform_admin_required")
     return user
+
+
+def provision_customer_record(payload: CustomerProvisionRequest, actor_user_id: str) -> dict[str, Any]:
+    """Create a customer, owner membership and shared static-hosting service atomically."""
+    email = str(payload.owner_email).lower()
+    password_hash = None
+    with psycopg.connect() as connection:
+        plan = connection.execute(
+            """SELECT id,mode::text,is_active FROM picho.hosting_plans
+               WHERE id=%s""",
+            (payload.hosting_plan_id,),
+        ).fetchone()
+        if plan is None or not plan[2]:
+            raise HTTPException(status_code=404, detail="active_hosting_plan_not_found")
+        if plan[1] != "shared":
+            raise HTTPException(status_code=400, detail="private_beta_requires_shared_hosting_plan")
+
+        existing_user = connection.execute(
+            """SELECT id,is_active FROM picho.users WHERE email=%s FOR UPDATE""",
+            (email,),
+        ).fetchone()
+        if existing_user is None:
+            if payload.owner_password is None:
+                raise HTTPException(status_code=422, detail="owner_password_required_for_new_user")
+            password_hash = hash_password(payload.owner_password)
+        elif not existing_user[1]:
+            raise HTTPException(status_code=409, detail="owner_user_account_inactive")
+
+        try:
+            customer = connection.execute(
+                """INSERT INTO picho.customers(name,slug)
+                   VALUES (%s,%s) RETURNING id,name,slug,status,created_at""",
+                (payload.name, payload.slug),
+            ).fetchone()
+            if existing_user is None:
+                owner = connection.execute(
+                    """INSERT INTO picho.users(email,password_hash,display_name)
+                       VALUES (%s,%s,%s) RETURNING id,email,display_name""",
+                    (email, password_hash, payload.owner_display_name),
+                ).fetchone()
+                owner_is_new = True
+            else:
+                owner = connection.execute(
+                    """SELECT id,email,display_name FROM picho.users WHERE id=%s""",
+                    (existing_user[0],),
+                ).fetchone()
+                owner_is_new = False
+            connection.execute(
+                """INSERT INTO picho.customer_memberships(customer_id,user_id,role)
+                   VALUES (%s,%s,'owner')""",
+                (customer[0], owner[0]),
+            )
+            service = connection.execute(
+                """INSERT INTO picho.hosting_services
+                   (customer_id,plan_id,name,status,isolation)
+                   VALUES (%s,%s,'Static Hosting','active','container')
+                   RETURNING id,name,status,isolation::text""",
+                (customer[0], payload.hosting_plan_id),
+            ).fetchone()
+            connection.execute(
+                """INSERT INTO picho.audit_events
+                   (customer_id,actor_user_id,action,resource_type,resource_id,details)
+                   VALUES (%s,%s,'customer.provision','customer',%s,
+                           jsonb_build_object('owner_email',%s,'owner_user_id',%s,
+                                              'hosting_plan_id',%s,'hosting_service_id',%s,
+                                              'owner_user_created',%s))""",
+                (customer[0], actor_user_id, str(customer[0]), email, str(owner[0]),
+                 str(payload.hosting_plan_id), str(service[0]), owner_is_new),
+            )
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(
+                status_code=409, detail="customer_slug_or_owner_membership_conflict"
+            ) from None
+
+    return {
+        "customer": {
+            "id": str(customer[0]), "name": customer[1], "slug": customer[2],
+            "status": customer[3], "created_at": customer[4],
+        },
+        "owner": {
+            "user_id": str(owner[0]), "email": owner[1],
+            "display_name": owner[2], "account_created": owner_is_new,
+            "role": "owner",
+        },
+        "hosting_service": {
+            "id": str(service[0]), "name": service[1],
+            "status": service[2], "isolation": service[3],
+            "hosting_plan_id": str(payload.hosting_plan_id),
+        },
+        "onboarding": {
+            "method": "operator_led",
+            "password_delivery": "operator_must_deliver_securely_out_of_band" if owner_is_new
+                                 else "existing_account_password_unchanged",
+            "customer_console_enabled": False,
+        },
+    }
 
 
 def customer_membership(customer_id: UUID, user: dict[str, Any]) -> tuple[str, str]:
@@ -792,7 +912,8 @@ def platform_info() -> dict[str, object]:
         "product": "Picho Hosting",
         "phase": "PH-04",
         "hosting_modes": ["shared", "dedicated"],
-        "customer_provisioning_enabled": False,
+        "customer_provisioning_enabled": True,
+        "customer_provisioning_scope": "platform_admin_operator_led_shared_static_beta",
         "authentication_routes_enabled": True,
         "site_project_api_enabled": True,
         "deployment_request_api_enabled": True,
@@ -832,6 +953,18 @@ def who_am_i(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return user
 
 
+@app.post(
+    "/api/v1/admin/customers/provision",
+    status_code=201,
+    tags=["platform-admin"],
+)
+def provision_customer(
+    payload: CustomerProvisionRequest,
+    user: dict[str, Any] = Depends(require_platform_admin),
+) -> dict[str, Any]:
+    return provision_customer_record(payload, user["id"])
+
+
 @app.get("/api/v1/admin/overview", tags=["platform-admin"])
 def admin_overview(_user: dict[str, Any] = Depends(require_platform_admin)) -> dict[str, int]:
     with psycopg.connect() as connection:
@@ -842,7 +975,7 @@ def admin_overview(_user: dict[str, Any] = Depends(require_platform_admin)) -> d
             ("sites", "sites"), ("deployments", "deployment_requests"),
         ):
             counts[key] = connection.execute(f"SELECT count(*) FROM picho.{table}").fetchone()[0]
-    counts["provisioning_enabled"] = 0
+    counts["provisioning_enabled"] = 1
     counts["deployment_execution_enabled"] = 1
     return counts
 
