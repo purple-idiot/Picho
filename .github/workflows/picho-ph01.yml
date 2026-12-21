@@ -72,6 +72,8 @@ jobs:
         run: docker build -f products/picho/publisher/Dockerfile products/picho/publisher
       - name: Validate Caddy TLS configuration
         run: docker run --rm -e ACME_EMAIL=ci@example.invalid -e PICHO_PUBLIC_HTTPS_PORT=8443 -v "$PWD/products/picho/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Test backup and restore script safety gates
+        run: bash products/picho/deploy/ops/test-ops.sh
       - name: Validate Docker Compose configuration
         env:
           POSTGRES_PASSWORD: picho-ci-validation-only
