@@ -147,7 +147,7 @@ class _ReleaseHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def probe_release_http(release: Path, timeout: float = 3.0) -> None:
+def probe_release_http(release: Path, timeout: float = 3.0) -> tuple[int, int]:
     """Require a real HTTP 200 response containing the release's root index."""
     if not release.is_dir():
         raise ValueError("health_check_release_missing")
@@ -155,6 +155,7 @@ def probe_release_http(release: Path, timeout: float = 3.0) -> None:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
+    started = time.monotonic()
     try:
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}/"
@@ -164,6 +165,7 @@ def probe_release_http(release: Path, timeout: float = 3.0) -> None:
                 raise ValueError("health_check_http_response_invalid")
             if not body.lstrip().lower().startswith((b"<!doctype html", b"<html")):
                 raise ValueError("health_check_index_not_html")
+            return response.status, int((time.monotonic() - started) * 1000)
     except (OSError, urllib.error.URLError, TimeoutError) as exc:
         raise ValueError("health_check_http_failed") from exc
     finally:
@@ -293,14 +295,14 @@ def publish_release(row) -> Path:
     return release
 
 
-def finish_deployment(row, error: str | None):
+def finish_deployment(row, error: str | None, health_status: str = 'not_run', health_http_status: int | None = None, health_duration_ms: int | None = None):
     deployment_id = row[0]
     with connect() as db:
         if error is None:
             owned = db.execute(
                 """SELECT id,site_id FROM picho.deployments
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s FOR UPDATE""",
-                (deployment_id, WORKER_ID),
+                (health_status, health_http_status, health_duration_ms, deployment_id, WORKER_ID),
             ).fetchone()
             if owned is None:
                 return
@@ -312,7 +314,8 @@ def finish_deployment(row, error: str | None):
             db.execute(
                 """UPDATE picho.deployments SET status='active',published_at=COALESCE(published_at,now()),
                           publish_locked_at=NULL,publish_worker_id=NULL,publication_error=NULL,
-                          updated_at=now()
+                          health_check_status=%s,health_checked_at=now(),health_http_status=%s,
+                          health_duration_ms=%s,health_error=NULL,updated_at=now()
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s""",
                 (deployment_id, WORKER_ID),
             )
@@ -324,9 +327,11 @@ def finish_deployment(row, error: str | None):
         else:
             db.execute(
                 """UPDATE picho.deployments SET status='failed',publication_error=%s,
-                          publish_locked_at=NULL,publish_worker_id=NULL,updated_at=now()
+                          publish_locked_at=NULL,publish_worker_id=NULL,
+                          health_check_status=%s,health_checked_at=CASE WHEN %s='failed' THEN now() ELSE NULL END,
+                          health_http_status=%s,health_duration_ms=%s,health_error=%s,updated_at=now()
                    WHERE id=%s AND status='publishing' AND publish_worker_id=%s""",
-                (error[:240], deployment_id, WORKER_ID),
+                (error[:240], health_status, health_status, health_http_status, health_duration_ms, error[:240] if health_status == 'failed' else None, deployment_id, WORKER_ID),
             )
             db.execute(
                 """UPDATE picho.sites SET publish_locked_at=NULL,publish_worker_id=NULL
@@ -341,20 +346,25 @@ def process_one() -> bool:
         return False
     site_root = RELEASE_ROOT / str(row[1]) / str(row[2])
     previous_target = None
+    health_status = 'not_run'
+    health_http_status = None
+    health_duration_ms = None
     try:
         site_root.mkdir(parents=True, exist_ok=True)
         previous_target = current_release_target(site_root)
         release = publish_release(row)
-        probe_release_http(release)
+        health_status = 'failed'
+        health_http_status, health_duration_ms = probe_release_http(release)
+        health_status = 'healthy'
     except (OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
         try:
             restore_current_release(site_root, previous_target)
         except (OSError, ValueError) as restore_exc:
-            finish_deployment(row, f"health_check_failed_restore_failed:{restore_exc}")
+            finish_deployment(row, f"health_check_failed_restore_failed:{restore_exc}", health_status, health_http_status, health_duration_ms)
         else:
-            finish_deployment(row, str(exc) or "publication_failed")
+            finish_deployment(row, str(exc) or "publication_failed", health_status, health_http_status, health_duration_ms)
     else:
-        finish_deployment(row, None)
+        finish_deployment(row, None, health_status, health_http_status, health_duration_ms)
     return True
 
 
