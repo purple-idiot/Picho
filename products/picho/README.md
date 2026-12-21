@@ -38,6 +38,8 @@ PH-04.7 adds durable deployment health telemetry. Each deployment now records wh
 
 PH-04.8 adds a tenant-authorized site deployment status endpoint at `GET /api/v1/customers/{customer_id}/sites/{site_id}/deployment-status`. It returns the site identity/status, current active deployment, most recent successful deployment with a healthy publisher check, bounded recent deployment and rollback history, and counts of failed and rollback operations in the returned window. The optional `limit` query parameter defaults to 20 and is constrained to 1–100. Site lookup and deployment history are both scoped by the authenticated customer and site; customer members may read the status, while write permissions remain required for deployment and rollback operations. This is an API operational view, not a customer web console or continuous uptime monitor.
 
+- **PH-05.1:** host-side PostgreSQL backup, SHA-256/archive verification and guarded restore scripts. Backup retention and operational limitations are documented in [Picho Operations](deploy/OPERATIONS.md). This is database-only protection; artifact/release/Caddy volumes, off-host replication, scheduled backups and a full-platform recovery drill remain outstanding.
+
 ## Quick start
 
 Requirements: Ubuntu Server 24.04 LTS, Docker Engine and the Docker Compose plugin.
