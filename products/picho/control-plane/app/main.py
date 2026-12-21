@@ -547,14 +547,16 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
         if site_id:
             rows = connection.execute(
                 """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                          publication_action,rollback_target_id
+                          publication_action,rollback_target_id,published_at,publication_error,
+                          health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
                    FROM picho.deployments WHERE customer_id=%s AND site_id=%s ORDER BY created_at DESC""",
                 (customer_id, site_id),
             ).fetchall()
         else:
             rows = connection.execute(
                 """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                          publication_action,rollback_target_id
+                          publication_action,rollback_target_id,published_at,publication_error,
+                          health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
                    FROM picho.deployments WHERE customer_id=%s ORDER BY created_at DESC""",
                 (customer_id,),
             ).fetchall()
@@ -565,6 +567,9 @@ def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dic
         "execution_enabled": True,
         "published_path": f"/published/{r[1]}/{r[2]}/current/" if r[6] == "active" else None,
         "publication_action": r[8], "rollback_target_id": str(r[9]) if r[9] else None,
+        "published_at": r[10], "publication_error": r[11], "health_check_status": r[12],
+        "health_checked_at": r[13], "health_http_status": r[14], "health_duration_ms": r[15],
+        "health_error": r[16],
     } for r in rows]
 
 
@@ -759,7 +764,8 @@ def get_deployment(
     with psycopg.connect() as connection:
         row = connection.execute(
             """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                      publication_action,rollback_target_id
+                      publication_action,rollback_target_id,published_at,publication_error,
+                      health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
                FROM picho.deployments WHERE customer_id=%s AND id=%s""",
             (customer_id, deployment_id),
         ).fetchone()
@@ -772,6 +778,9 @@ def get_deployment(
         "execution_enabled": True,
         "publication_action": row[8],
         "rollback_target_id": str(row[9]) if row[9] else None,
+        "published_at": row[10], "publication_error": row[11], "health_check_status": row[12],
+        "health_checked_at": row[13], "health_http_status": row[14], "health_duration_ms": row[15],
+        "health_error": row[16],
     }
 
 
