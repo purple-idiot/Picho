@@ -32,6 +32,8 @@ PH-04.5 replaces the HTTP-only Nginx edge with Caddy and enables ACME on-demand 
 
 PH-04.2 added immutable static releases and atomic activation. PH-04.3 added tenant-authorized rollback, durable per-site publisher leases and verified-domain HTTP routing. Rollback creates a new auditable deployment operation pointing to an existing immutable release. Arbitrary customer code execution, server-side builds, dynamic runtimes and customer runtime provisioning remain disabled.
 
+PH-04.6 adds a post-activation HTTP smoke test in the isolated publisher. Before a deployment is marked active, the publisher serves the immutable release through a temporary loopback-only HTTP server and requires a successful response containing an HTML root page. If the probe fails, it atomically restores the previous `current` release pointer; if there was no previous release, it removes the failed pointer. The deployment is marked failed and its error is retained, while the prior active deployment remains active. This verifies static release HTTP delivery at the publisher boundary; it does not test public DNS, Caddy routing, ACME/TLS, browser behavior, external dependencies or application-specific business logic.
+
 ## Quick start
 
 Requirements: Ubuntu Server 24.04 LTS, Docker Engine and the Docker Compose plugin.
@@ -54,7 +56,7 @@ docker compose ps
 
 For public ACME issuance, first point each verified domain's A/AAAA records at this server, allow inbound TCP 80 and 443 (and optionally UDP 443 for HTTP/3), then set `PICHO_HTTP_BIND=0.0.0.0`, `PICHO_HTTP_PORT=80`, `PICHO_HTTPS_BIND=0.0.0.0`, and `PICHO_HTTPS_PORT=443`. Do not publish these listeners until the VPS firewall, origin access policy and control-plane security have been reviewed. Caddy obtains and renews certificates automatically only after a domain is DNS-verified and attached to an active published deployment; arbitrary hostnames are denied by the private authorization endpoint.
 
-Compose starts PostgreSQL, runs pending schema migrations, then starts the API and Nginx. Create the first platform administrator interactively (the password is not passed on the command line):
+Compose starts PostgreSQL, runs pending schema migrations, then starts the API and Caddy. Create the first platform administrator interactively (the password is not passed on the command line):
 
 ```bash
 docker compose exec api python -m app.bootstrap_admin
