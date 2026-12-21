@@ -17,12 +17,12 @@ expect_status() {
   fi
 }
 
-expect_status 2 "$OPS_DIR/verify-backup.sh"
-expect_status 2 "$OPS_DIR/restore.sh"
+expect_status 2 bash "$OPS_DIR/verify-backup.sh"
+expect_status 2 bash "$OPS_DIR/restore.sh"
 
 temporary="$(mktemp)"
 trap 'rm -f "$temporary"' EXIT
-expect_status 2 env -u PICHO_RESTORE_CONFIRM "$OPS_DIR/restore.sh" "$temporary"
-expect_status 2 env PICHO_BACKUP_RETENTION_DAYS=0 "$OPS_DIR/backup.sh"
+expect_status 2 env -u PICHO_RESTORE_CONFIRM bash "$OPS_DIR/restore.sh" "$temporary"
+expect_status 2 env PICHO_BACKUP_RETENTION_DAYS=0 bash "$OPS_DIR/backup.sh"
 
 echo "Picho backup/restore script syntax and safety-gate tests passed."
