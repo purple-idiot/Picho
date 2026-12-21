@@ -208,9 +208,14 @@ def claim_deployment():
                FROM picho.deployments d
                JOIN picho.artifacts a ON a.customer_id=d.customer_id AND a.sha256=d.artifact_sha256
                JOIN picho.sites s ON s.id=d.site_id AND s.customer_id=d.customer_id
+               JOIN picho.customers c ON c.id=d.customer_id
+               JOIN picho.hosting_services hs
+                    ON hs.id=s.hosting_service_id AND hs.customer_id=s.customer_id
                LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
                     AND dom.status IN ('verified','active')
-               WHERE a.validation_status='validated'
+               WHERE c.status='active' AND s.status='active' AND hs.status='active'
+                 AND (d.domain_id IS NULL OR dom.id IS NOT NULL)
+                 AND a.validation_status='validated'
                  AND (d.status='validated' OR
                       (d.status='publishing' AND d.publish_locked_at < now()-interval '10 minutes'))
                  AND (d.publication_action='publish' OR EXISTS (
