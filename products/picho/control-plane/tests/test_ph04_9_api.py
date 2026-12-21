@@ -65,6 +65,12 @@ class PH049DeploymentOperationsTests(unittest.TestCase):
         self.assertEqual(response.json()["retry_of_deployment_id"], DEPLOYMENT_ID)
         retry.assert_called_once()
 
+    def test_platform_advertises_deployment_controls(self):
+        response = self.client.get("/api/v1/platform")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["deployment_cancellation_enabled"])
+        self.assertTrue(response.json()["deployment_retry_enabled"])
+
     def test_retry_requires_idempotency_key(self):
         response = self.client.post(
             f"/api/v1/customers/{CUSTOMER_ID}/deployments/{DEPLOYMENT_ID}/retry"
