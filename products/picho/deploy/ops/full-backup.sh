@@ -48,8 +48,8 @@ mkdir -m 700 "$stage"
 mkdir -m 700 "$stage/volumes"
 
 echo "Stopping API, workers and Caddy to create a consistent snapshot."
-"${COMPOSE[@]}" stop api artifact-worker static-publisher caddy
 STOPPED=1
+"${COMPOSE[@]}" stop api artifact-worker static-publisher caddy
 
 "${COMPOSE[@]}" exec -T db pg_dump -U picho -d picho --format=custom --no-owner --no-acl > "$stage/database.dump"
 test -s "$stage/database.dump"
