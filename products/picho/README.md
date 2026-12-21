@@ -34,6 +34,8 @@ PH-04.2 added immutable static releases and atomic activation. PH-04.3 added ten
 
 PH-04.6 adds a post-activation HTTP smoke test in the isolated publisher. Before a deployment is marked active, the publisher serves the immutable release through a temporary loopback-only HTTP server and requires a successful response containing an HTML root page. If the probe fails, it atomically restores the previous `current` release pointer; if there was no previous release, it removes the failed pointer. The deployment is marked failed and its error is retained, while the prior active deployment remains active. This verifies static release HTTP delivery at the publisher boundary; it does not test public DNS, Caddy routing, ACME/TLS, browser behavior, external dependencies or application-specific business logic.
 
+PH-04.7 adds durable deployment health telemetry. Each deployment now records whether the publisher's HTTP smoke test was healthy, failed or not run, along with the check timestamp, HTTP status, elapsed milliseconds and a concise error code. Tenant-scoped deployment list/detail APIs expose this information together with publication time and publication error, allowing the console and CLI to display a useful deployment history. These are deployment-time checks; continuous external uptime monitoring and customer-configurable health paths are not yet implemented.
+
 ## Quick start
 
 Requirements: Ubuntu Server 24.04 LTS, Docker Engine and the Docker Compose plugin.
