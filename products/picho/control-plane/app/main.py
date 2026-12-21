@@ -475,6 +475,106 @@ def create_deployment_record(
 
 
 
+
+def cancel_deployment_record(customer_id: UUID, user_id: str, deployment_id: UUID) -> dict[str, Any]:
+    """Cancel a deployment only while it is waiting for publisher execution."""
+    with psycopg.connect() as connection:
+        row = connection.execute(
+            """SELECT id,site_id,status FROM picho.deployments
+               WHERE id=%s AND customer_id=%s FOR UPDATE""",
+            (deployment_id, customer_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="deployment_not_found")
+        if row[2] == "cancelled":
+            return {"id": str(row[0]), "site_id": str(row[1]), "status": "cancelled"}
+        if row[2] not in ("requested", "validated", "queued", "ready_to_publish"):
+            raise HTTPException(status_code=409, detail="deployment_not_cancellable")
+        updated = connection.execute(
+            """UPDATE picho.deployments SET status='cancelled',updated_at=now()
+               WHERE id=%s AND customer_id=%s
+                 AND status IN ('requested','validated','queued','ready_to_publish')
+               RETURNING id,site_id,status""",
+            (deployment_id, customer_id),
+        ).fetchone()
+        if updated is None:
+            raise HTTPException(status_code=409, detail="deployment_state_changed")
+        connection.execute(
+            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id,details)
+               VALUES (%s,%s,'deployment.cancel','deployment',%s,%s::jsonb)""",
+            (customer_id, user_id, str(deployment_id), json.dumps({"previous_status": row[2]})),
+        )
+    return {"id": str(updated[0]), "site_id": str(updated[1]), "status": updated[2]}
+
+
+def retry_deployment_record(
+    customer_id: UUID, user_id: str, deployment_id: UUID, idempotency_key: str
+) -> dict[str, Any]:
+    """Create a new immutable deployment attempt for a failed operation."""
+    fingerprint = hashlib.sha256(
+        json.dumps({"action": "retry", "deployment_id": str(deployment_id)}, sort_keys=True).encode()
+    ).hexdigest()
+    with psycopg.connect() as connection:
+        source = connection.execute(
+            """SELECT d.id,d.site_id,d.domain_id,d.artifact_sha256,d.artifact_size_bytes,
+                      d.publication_action,d.rollback_target_id,d.status,s.status,
+                      COALESCE(dom.status::text,'missing')
+               FROM picho.deployments d
+               JOIN picho.sites s ON s.id=d.site_id AND s.customer_id=d.customer_id
+               LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
+               WHERE d.id=%s AND d.customer_id=%s""",
+            (deployment_id, customer_id),
+        ).fetchone()
+        if source is None:
+            raise HTTPException(status_code=404, detail="deployment_not_found")
+        if source[7] != "failed":
+            raise HTTPException(status_code=409, detail="only_failed_deployments_can_be_retried")
+        if source[8] != "active":
+            raise HTTPException(status_code=409, detail="site_not_active")
+        if source[2] is not None and source[9] not in ("verified", "active"):
+            raise HTTPException(status_code=409, detail="retry_domain_not_verified")
+        artifact = connection.execute(
+            """SELECT validation_status FROM picho.artifacts
+               WHERE customer_id=%s AND sha256=%s""",
+            (customer_id, source[3]),
+        ).fetchone()
+        if artifact is None or artifact[0] != "validated":
+            raise HTTPException(status_code=409, detail="retry_artifact_not_validated")
+        inserted = connection.execute(
+            """INSERT INTO picho.deployments
+               (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,
+                idempotency_key,request_fingerprint,requested_by,publication_action,
+                rollback_target_id,retry_of_deployment_id)
+               VALUES (%s,%s,%s,%s,%s,'validated',%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (customer_id,idempotency_key) DO NOTHING
+               RETURNING id""",
+            (customer_id, source[1], source[2], source[3], source[4],
+             idempotency_key, fingerprint, user_id, source[5], source[6], deployment_id),
+        ).fetchone()
+        row = connection.execute(
+            """SELECT id,site_id,status,publication_action,rollback_target_id,retry_of_deployment_id,
+                      request_fingerprint
+               FROM picho.deployments WHERE customer_id=%s AND idempotency_key=%s""",
+            (customer_id, idempotency_key),
+        ).fetchone()
+        if row is None or row[6] != fingerprint:
+            raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
+        if inserted is not None:
+            connection.execute(
+                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id,details)
+                   VALUES (%s,%s,'deployment.retry','deployment',%s,%s::jsonb)""",
+                (customer_id, user_id, str(row[0]),
+                 json.dumps({"retry_of_deployment_id": str(deployment_id)})),
+            )
+    return {
+        "id": str(row[0]), "site_id": str(row[1]), "status": row[2],
+        "publication_action": row[3],
+        "rollback_target_id": str(row[4]) if row[4] else None,
+        "retry_of_deployment_id": str(row[5]) if row[5] else None,
+        "idempotency_key": idempotency_key, "execution_enabled": True,
+    }
+
+
 def create_rollback_record(
     customer_id: UUID, user_id: str, deployment_id: UUID, idempotency_key: str
 ) -> dict[str, Any]:
@@ -831,6 +931,35 @@ def rollback_deployment(
 ) -> dict[str, Any]:
     require_writer(customer_id, user)
     return create_rollback_record(customer_id, user["id"], deployment_id, idempotency_key)
+
+
+
+@app.post(
+    "/api/v1/customers/{customer_id}/deployments/{deployment_id}/cancel",
+    tags=["deployments"],
+)
+def cancel_deployment(
+    customer_id: UUID,
+    deployment_id: UUID,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return cancel_deployment_record(customer_id, user["id"], deployment_id)
+
+
+@app.post(
+    "/api/v1/customers/{customer_id}/deployments/{deployment_id}/retry",
+    status_code=202,
+    tags=["deployments"],
+)
+def retry_deployment(
+    customer_id: UUID,
+    deployment_id: UUID,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    require_writer(customer_id, user)
+    return retry_deployment_record(customer_id, user["id"], deployment_id, idempotency_key)
 
 
 @app.get("/api/v1/customers/{customer_id}/deployments/{deployment_id}", tags=["deployments"])
