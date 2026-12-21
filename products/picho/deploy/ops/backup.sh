@@ -14,7 +14,7 @@ fi
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$"
 backup="$BACKUP_DIR/picho-db-$stamp.dump"
 temporary="$backup.tmp.$$"
 checksum_tmp="$backup.sha256.tmp.$$"
