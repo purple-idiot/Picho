@@ -1142,3 +1142,56 @@ def list_deployments(
 ) -> list[dict[str, Any]]:
     customer_membership(customer_id, user)
     return list_deployment_records(customer_id, site_id)
+
+
+
+@app.get("/api/v1/customers", tags=["customer"])
+def list_my_customers(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    """Return only customer workspaces attached to the authenticated identity."""
+    with psycopg.connect() as connection:
+        rows = connection.execute(
+            """SELECT c.id,c.name,c.slug,c.status,m.role::text,hs.id,hs.name,hs.status
+               FROM picho.customer_memberships m
+               JOIN picho.customers c ON c.id=m.customer_id
+               LEFT JOIN picho.hosting_services hs
+                 ON hs.customer_id=c.id AND hs.status='active'
+               WHERE m.user_id=%s AND c.status='active'
+               ORDER BY c.name,hs.created_at""",
+            (user["id"],),
+        ).fetchall()
+    workspaces: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        key = str(row[0])
+        if key not in workspaces:
+            workspaces[key] = {
+                "id": key, "name": row[1], "slug": row[2], "status": row[3],
+                "role": row[4], "hosting_services": [],
+            }
+        if row[5] is not None:
+            workspaces[key]["hosting_services"].append({
+                "id": str(row[5]), "name": row[6], "status": row[7],
+            })
+    return list(workspaces.values())
+
+
+@app.get("/api/v1/admin/customers", tags=["platform-admin"])
+def admin_customers(_user: dict[str, Any] = Depends(require_platform_admin)) -> list[dict[str, Any]]:
+    """Operator view of customer accounts and their active hosting services."""
+    with psycopg.connect() as connection:
+        rows = connection.execute(
+            """SELECT c.id,c.name,c.slug,c.status,c.created_at,
+                      count(DISTINCT m.user_id),count(DISTINCT s.id),
+                      count(DISTINCT d.id),min(hs.name)
+               FROM picho.customers c
+               LEFT JOIN picho.customer_memberships m ON m.customer_id=c.id
+               LEFT JOIN picho.hosting_services hs ON hs.customer_id=c.id
+               LEFT JOIN picho.sites s ON s.customer_id=c.id
+               LEFT JOIN picho.deployments d ON d.customer_id=c.id
+               GROUP BY c.id,c.name,c.slug,c.status,c.created_at
+               ORDER BY c.created_at DESC"""
+        ).fetchall()
+    return [{
+        "id": str(r[0]), "name": r[1], "slug": r[2], "status": r[3],
+        "created_at": r[4], "members": r[5], "sites": r[6],
+        "deployments": r[7], "hosting_service": r[8],
+    } for r in rows]
