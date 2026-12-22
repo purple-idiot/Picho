@@ -278,7 +278,7 @@ def provision_customer_record(payload: CustomerProvisionRequest, actor_user_id: 
             "method": "operator_led",
             "password_delivery": "operator_must_deliver_securely_out_of_band" if owner_is_new
                                  else "existing_account_password_unchanged",
-            "customer_console_enabled": False,
+            "customer_console_enabled": True,
         },
     }
 
