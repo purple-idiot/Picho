@@ -11,6 +11,11 @@
         reverse_proxy api:8000
     }
 
+    @root path /
+    handle @root {
+        redir /panel 302
+    }
+
     handle /admin* {
         root * /srv/picho-web
         try_files {path} /index.html
@@ -34,7 +39,6 @@
     }
 
     handle {
-        redir / /panel 302
         respond "Not found" 404
     }
 }
@@ -44,9 +48,39 @@
         on_demand
     }
 
-    root * /var/lib/picho/releases/domains/{http.request.host}
-    try_files {path} {path}/ /index.html
-    file_server
+    @api path /api/*
+    handle @api {
+        reverse_proxy api:8000
+    }
+
+    handle /admin* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /panel* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /styles.css {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle /app.js {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle {
+        root * /var/lib/picho/releases/domains/{http.request.host}
+        try_files {path} {path}/ /index.html
+        file_server
+    }
+
     header {
         X-Content-Type-Options nosniff
         Referrer-Policy strict-origin-when-cross-origin
