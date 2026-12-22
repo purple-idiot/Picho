@@ -1156,7 +1156,7 @@ def list_my_customers(user: dict[str, Any] = Depends(current_user)) -> list[dict
                LEFT JOIN picho.hosting_services hs
                  ON hs.customer_id=c.id AND hs.status='active'
                WHERE m.user_id=%s AND c.status='active'
-               ORDER BY c.name,hs.created_at""",
+               ORDER BY c.name""",
             (user["id"],),
         ).fetchall()
     workspaces: dict[str, dict[str, Any]] = {}
@@ -1195,3 +1195,15 @@ def admin_customers(_user: dict[str, Any] = Depends(require_platform_admin)) -> 
         "created_at": r[4], "members": r[5], "sites": r[6],
         "deployments": r[7], "hosting_service": r[8],
     } for r in rows]
+
+
+
+@app.get("/api/v1/admin/hosting-plans", tags=["platform-admin"])
+def admin_hosting_plans(_user: dict[str, Any] = Depends(require_platform_admin)) -> list[dict[str, str]]:
+    """Expose only active plan identifiers and supported hosting modes to operators."""
+    with psycopg.connect() as connection:
+        rows = connection.execute(
+            """SELECT id,mode::text FROM picho.hosting_plans
+               WHERE is_active=true ORDER BY mode::text,id"""
+        ).fetchall()
+    return [{"id": str(row[0]), "mode": row[1]} for row in rows]
