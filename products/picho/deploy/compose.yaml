@@ -172,6 +172,7 @@ services:
       - picho_releases:/var/lib/picho/releases:ro
       - picho_caddy_data:/data
       - picho_caddy_config:/config
+      - ../web:/srv/picho-web:ro
     networks:
       - picho_edge
     read_only: true
