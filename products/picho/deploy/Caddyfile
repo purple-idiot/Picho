@@ -6,10 +6,37 @@
 }
 
 :80 {
-    forward_auth api:8000 {
-        uri /internal/tls/authorize?domain={http.request.host}
+    @api path /api/*
+    handle @api {
+        reverse_proxy api:8000
     }
-    redir https://{http.request.host}:{$PICHO_PUBLIC_HTTPS_PORT}{http.request.uri} 308
+
+    handle /admin* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /panel* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /styles.css {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle /app.js {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle {
+        redir / /panel 302
+        respond "Not found" 404
+    }
 }
 
 :443 {
