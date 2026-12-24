@@ -1,0 +1,62 @@
+# Picho Postfix baseline. Runtime hostname is supplied by the Compose hostname field.
+compatibility_level = 3.6
+inet_interfaces = all
+inet_protocols = all
+mydestination = $myhostname, localhost.$mydomain, localhost
+mynetworks = 127.0.0.0/8 [::1]/128
+relay_domains =
+relayhost =
+
+# Strict anti-open-relay policy. Submission overrides these restrictions but still
+# requires authenticated TLS; the public SMTP listener never trusts the Docker subnet.
+smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
+smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain, reject_unauth_destination
+smtpd_sender_restrictions = reject_non_fqdn_sender, reject_unknown_sender_domain
+smtpd_helo_required = yes
+smtpd_helo_restrictions = reject_invalid_helo_hostname, reject_non_fqdn_helo_hostname
+smtpd_data_restrictions = reject_unauth_pipelining
+disable_vrfy_command = yes
+smtpd_sasl_auth_enable = no
+smtpd_sasl_security_options = noanonymous
+broken_sasl_auth_clients = yes
+
+# TLS: inbound SMTP is opportunistic; submission is forced to TLS in master.cf.
+smtpd_tls_cert_file = /run/picho-mail/tls/fullchain.pem
+smtpd_tls_key_file = /run/picho-mail/tls/privkey.pem
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_received_header = yes
+smtp_tls_security_level = may
+smtp_tls_CApath = /etc/ssl/certs
+smtp_tls_protocols = >=TLSv1.2
+smtp_tls_loglevel = 1
+
+# Rspamd milter: scan inbound mail and sign authenticated outbound submission.
+# Fail closed (temporary failure) if the policy engine is unavailable.
+smtpd_milters = inet:rspamd:11332
+non_smtpd_milters = inet:rspamd:11332
+milter_default_action = tempfail
+milter_protocol = 6
+milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
+
+# Virtual mailboxes and aliases are maintained atomically by the isolated adapter.
+virtual_mailbox_domains = texthash:/etc/postfix/maps/virtual_domains
+virtual_mailbox_maps = texthash:/etc/postfix/maps/virtual_mailboxes
+virtual_alias_maps = texthash:/etc/postfix/maps/virtual_aliases
+virtual_mailbox_base = /var/mail/vhosts
+virtual_minimum_uid = 5000
+virtual_uid_maps = static:5000
+virtual_gid_maps = static:5000
+virtual_transport = lmtp:inet:dovecot:24
+
+# Queue and protocol limits.
+message_size_limit = 26214400
+mailbox_size_limit = 0
+maximal_queue_lifetime = 5d
+bounce_queue_lifetime = 1d
+recipient_delimiter = +
+strict_rfc821_envelopes = yes
+maillog_file = /dev/stdout
+syslog_name = picho-postfix

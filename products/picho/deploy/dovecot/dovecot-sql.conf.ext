@@ -1,0 +1,9 @@
+driver = pgsql
+connect = host=db port=5432 dbname=picho user=picho_mail_auth password=%{env:PGPASSWORD} connect_timeout=5
+default_pass_scheme = SHA512-CRYPT
+
+# Only active mailboxes authenticate. Domain and mailbox ownership are joined
+# on their tenant key; user names are canonical full email addresses.
+password_query = SELECT lower(b.local_part || '@' || d.domain_name) AS user, b.password_hash AS password FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id AND d.tenant_id=b.tenant_id WHERE lower(b.local_part || '@' || d.domain_name)=lower('%u') AND b.status='active' AND d.status IN ('verified','active')
+
+user_query = SELECT 5000 AS uid, 5000 AS gid, '/var/mail/vhosts/' || lower(d.domain_name) || '/' || lower(b.local_part) AS home, 'maildir:/var/mail/vhosts/' || lower(d.domain_name) || '/' || lower(b.local_part) || '/Maildir' AS mail, 'storage=' || (b.quota_bytes / 1024) || 'K' AS quota_rule FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id AND d.tenant_id=b.tenant_id WHERE lower(b.local_part || '@' || d.domain_name)=lower('%u') AND b.status='active' AND d.status IN ('verified','active')

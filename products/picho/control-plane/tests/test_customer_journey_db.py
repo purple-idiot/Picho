@@ -1,0 +1,210 @@
+"""End-to-end customer journey against the migrated PostgreSQL schema.
+
+This is intentionally a real API + database + filesystem test. SMTP is mocked only
+at the delivery boundary; the one-time verification token is consumed by the API.
+"""
+import io
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.publishing import claim_publication, complete_publication, extract_release
+
+
+SECRET = "picho-e2e-test-secret-with-at-least-32-bytes"
+
+
+def site_archive(body: bytes) -> bytes:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("index.html", body)
+    return stream.getvalue()
+
+
+@unittest.skipUnless(
+    os.getenv("PICHO_RUN_DB_INTEGRATION") == "1",
+    "requires dedicated PostgreSQL integration job",
+)
+class CustomerJourneyPostgresTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.env = patch.dict(os.environ, {
+            "PICHO_BOOTSTRAP_EMAIL": "operator-e2e@example.test",
+            "PICHO_BOOTSTRAP_PASSWORD": "operator-e2e-password",
+            "PICHO_AUTH_SECRET": SECRET,
+        })
+        cls.env.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env.stop()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="picho-e2e-")
+        self.artifacts = Path(self.temp.name) / "artifacts"
+        self.sites = Path(self.temp.name) / "sites"
+        self.paths = patch.dict(os.environ, {
+            "PICHO_ARTIFACT_ROOT": str(self.artifacts),
+            "PICHO_SITE_ROOT": str(self.sites),
+        })
+        self.paths.start()
+        self.client = TestClient(app)
+        self.tenant_id = None
+        self.customer_id = None
+
+    def tearDown(self):
+        self.client.close()
+        if self.tenant_id:
+            import psycopg
+            with psycopg.connect(
+                host=os.getenv("PGHOST", "127.0.0.1"),
+                port=int(os.getenv("PGPORT", "5432")),
+                dbname=os.getenv("PGDATABASE", "picho"),
+                user=os.getenv("PGUSER", "picho"),
+                password=os.getenv("PGPASSWORD", ""),
+            ) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (self.tenant_id,))
+                    if self.customer_id:
+                        cursor.execute("DELETE FROM picho_customers WHERE id=%s", (self.customer_id,))
+        self.paths.stop()
+        self.temp.cleanup()
+
+    @patch("app.main.send_verification_email")
+    def test_register_verify_login_publish_and_rollback_customer_site(self, send_email):
+        email = "journey-" + self.id().split(".")[-1].replace("_", "-") + "@example.test"
+        slug = "journey-" + os.urandom(5).hex()
+        registration = self.client.post("/api/v1/customers/register", json={
+            "email": email,
+            "password": "a-strong-e2e-password",
+            "workspace_name": "Picho E2E Workspace",
+            "workspace_slug": slug,
+        })
+        self.assertEqual(registration.status_code, 202, registration.text)
+        self.assertEqual(registration.json()["status"], "verification_required")
+        send_email.assert_called_once()
+        verification_token = send_email.call_args.args[1]
+
+        import psycopg
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM picho_customers WHERE email=%s", (email,))
+                self.customer_id = str(cursor.fetchone()[0])
+        self.tenant_id = registration.json()["customer"]["tenant_id"]
+
+        verified = self.client.post("/api/v1/customers/verify-email",
+                                    data={"token": verification_token})
+        self.assertEqual(verified.status_code, 200, verified.text)
+        login = self.client.post("/api/v1/customers/token", json={
+            "email": email, "password": "a-strong-e2e-password",
+        })
+        self.assertEqual(login.status_code, 200, login.text)
+        customer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        workspace = self.client.get("/api/v1/customer/workspace", headers=customer_headers)
+        self.assertEqual(workspace.status_code, 200, workspace.text)
+        self.assertEqual(workspace.json()["id"], self.tenant_id)
+
+        created = self.client.post("/api/v1/customer/sites", headers=customer_headers, json={
+            "name": "Journey Website", "slug": "journey-website", "plan": "shared",
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        site_id = created.json()["id"]
+
+        release_ids = []
+        for version, html in (("v1", b"<h1>Version one</h1>"),
+                              ("v2", b"<h1>Version two</h1>")):
+            uploaded = self.client.post(
+                f"/api/v1/customer/sites/{site_id}/releases",
+                headers=customer_headers,
+                files={"file": (f"{version}.zip", site_archive(html), "application/zip")},
+            )
+            self.assertEqual(uploaded.status_code, 201, uploaded.text)
+            release_id = uploaded.json()["id"]
+            release_ids.append(release_id)
+            selected = self.client.post(
+                f"/api/v1/customer/sites/{site_id}/releases/{release_id}/select",
+                headers=customer_headers,
+            )
+            self.assertEqual(selected.status_code, 200, selected.text)
+            queued = self.client.post(
+                f"/api/v1/customer/sites/{site_id}/releases/{release_id}/publish",
+                headers=customer_headers,
+            )
+            self.assertEqual(queued.status_code, 200, queued.text)
+            self.assertEqual(queued.json()["status"], "queued")
+
+            job = claim_publication("picho-e2e-publisher")
+            self.assertIsNotNone(job)
+            self.assertEqual(str(job["release_id"]), release_id)
+            published_path = extract_release(
+                job["storage_key"], str(job["tenant_id"]), str(job["site_id"]),
+                str(job["release_id"]), job["sha256"],
+            )
+            self.assertEqual((published_path / "index.html").read_bytes(), html)
+            complete_publication(job)
+
+        from app.auth import issue_access_token
+        other_tenant = str(UUID(int=int.from_bytes(os.urandom(16), "big")))
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO picho_tenants (id,name,slug) VALUES (%s,%s,%s)",
+                    (other_tenant, "Other E2E Tenant", "other-" + other_tenant[:10]),
+                )
+        try:
+            other_token = issue_access_token(
+                "other-e2e@example.test", "customer", SECRET, tenant_id=other_tenant,
+            )
+            other_headers = {"Authorization": "Bearer " + other_token}
+            hidden = self.client.get(
+                f"/api/v1/customer/sites/{site_id}/releases", headers=other_headers,
+            )
+            self.assertEqual(hidden.status_code, 200, hidden.text)
+            self.assertEqual(hidden.json(), [])
+        finally:
+            with psycopg.connect(
+                host=os.getenv("PGHOST", "127.0.0.1"),
+                port=int(os.getenv("PGPORT", "5432")),
+                dbname=os.getenv("PGDATABASE", "picho"),
+                user=os.getenv("PGUSER", "picho"),
+                password=os.getenv("PGPASSWORD", ""),
+            ) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (other_tenant,))
+
+        rollback = self.client.post(
+            f"/api/v1/customer/sites/{site_id}/releases/{release_ids[0]}/rollback",
+            headers=customer_headers,
+        )
+        self.assertEqual(rollback.status_code, 200, rollback.text)
+        self.assertTrue(rollback.json()["rolled_back"])
+        publications = self.client.get(
+            f"/api/v1/customer/sites/{site_id}/publications", headers=customer_headers,
+        )
+        self.assertEqual(publications.status_code, 200, publications.text)
+        live = [item["id"] for item in publications.json() if item["is_live"]]
+        self.assertEqual(live, [release_ids[0]])
+
+
+if __name__ == "__main__":
+    unittest.main()

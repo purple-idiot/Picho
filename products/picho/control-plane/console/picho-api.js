@@ -1,0 +1,434 @@
+/* Picho console integration for operator and customer APIs. */
+(() => {
+  const tokenKey = "picho.operator.token";
+  const roleKey = "picho.session.role";
+  const token = () => sessionStorage.getItem(tokenKey);
+  const role = () => sessionStorage.getItem(roleKey) || "operator";
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  async function api(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (token()) headers.set("Authorization", "Bearer " + token());
+    if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    const response = await fetch(path, {...options, headers});
+    const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = data?.detail;
+      let readable;
+      if (Array.isArray(detail)) {
+        readable = detail.map(item => {
+          if (item && typeof item === "object") {
+            const location = Array.isArray(item.loc) ? item.loc.join(".") : "";
+            return [location, item.msg || item.message || JSON.stringify(item)].filter(Boolean).join(": ");
+          }
+          return String(item);
+        }).join("; ");
+      } else if (detail && typeof detail === "object") {
+        readable = detail.message || detail.error || JSON.stringify(detail);
+      } else {
+        readable = detail;
+      }
+      throw new Error(readable || ("Request failed (" + response.status + ")"));
+    }
+    return data;
+  }
+  function showError(node, error) { if (node) node.textContent = error.message || String(error); }
+  function message(value, error = false) { if (typeof toast === "function") toast((error ? "Error: " : "") + String(value)); }
+  function loginView() {
+    document.getElementById("crumb").textContent = "Sign in";
+    document.getElementById("page-title").textContent = "Welcome to Picho";
+    document.getElementById("page-description").textContent = "Sign in to manage the hosting platform or create your customer workspace.";
+    document.getElementById("eyebrow").textContent = "SECURE ACCESS";
+    document.getElementById("navigation").innerHTML = "";
+    document.getElementById("heading-actions").innerHTML = "";
+    document.getElementById("page-content").innerHTML =
+      '<div class="two-col">' +
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Operator sign in</div><div class="panel-sub">Platform administration account.</div></div></div>' +
+      '<form id="picho-login-form" class="form-row" style="display:grid;grid-template-columns:1fr;gap:14px;padding:22px">' +
+      '<div class="field"><label for="picho-email">Email</label><input id="picho-email" type="email" autocomplete="username" required></div>' +
+      '<div class="field"><label for="picho-password">Password</label><input id="picho-password" type="password" autocomplete="current-password" required></div>' +
+      '<button class="btn primary" type="submit">Operator sign in</button><p id="picho-login-error" role="alert"></p></form></div>' +
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Customer workspace</div><div class="panel-sub">Create a workspace or sign in to an existing account.</div></div></div>' +
+      '<form id="picho-customer-login" class="form-row" style="display:grid;grid-template-columns:1fr;gap:12px;padding:22px">' +
+      '<b>Customer sign in</b><div class="field"><label for="customer-email">Email</label><input id="customer-email" type="email" required></div>' +
+      '<div class="field"><label for="customer-password">Password</label><input id="customer-password" type="password" required></div>' +
+      '<button class="btn primary" type="submit">Sign in to workspace</button><p id="customer-login-error" role="alert"></p></form>' +
+      '<form id="picho-resend-verification" class="form-row" style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:0 22px 18px">' +
+      '<div class="field"><label for="resend-email">Email verification resend</label><input id="resend-email" type="email" required placeholder="you@example.com"></div>' +
+      '<button class="btn" type="submit" style="align-self:end">Resend link</button><p id="resend-feedback" role="status" style="grid-column:1/-1"></p></form>' +
+      '<div class="divider"></div><form id="picho-customer-register" class="form-row" style="display:grid;grid-template-columns:1fr;gap:12px;padding:22px">' +
+      '<b>Create customer account</b><div class="field"><label for="register-email">Email</label><input id="register-email" type="email" required></div>' +
+      '<div class="field"><label for="register-password">Password (12+ characters)</label><input id="register-password" type="password" minlength="12" required></div>' +
+      '<div class="field"><label for="register-workspace-name">Workspace name</label><input id="register-workspace-name" required minlength="2"></div>' +
+      '<div class="field"><label for="workspace-slug">Workspace URL slug</label><input id="workspace-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>' +
+      '<button class="btn primary" type="submit">Create workspace</button><p id="customer-register-error" role="alert"></p></form></div></div>' +
+      '<div class="notice">Email verification is required before a customer can sign in. MFA, password recovery and additional account protections remain under development.</div>';
+  }
+  async function loadDeployments() {
+    const host = document.getElementById("picho-deployment-list");
+    if (!host) return;
+    host.innerHTML = '<p class="panel-sub">Loading deployments…</p>';
+    try {
+      const rows = await api(role()==="operator" ? "/api/v1/admin/deployments?limit=100" : "/api/v1/deployments?limit=100");
+      if (!rows.length) { host.innerHTML = '<div class="empty"><h3>No deployment intents yet</h3><p>Submit an intent below. It is recorded as queued; no code is built or published.</p></div>'; return; }
+      host.innerHTML = '<div class="table-wrap"><table><thead><tr><th>PROJECT</th><th>RUNTIME</th><th>PLAN</th><th>STATUS</th><th>CREATED</th><th>ID</th></tr></thead><tbody>' +
+        rows.map(row => { const req=row.request||{}; return '<tr><td>'+esc(req.name)+'</td><td>'+esc(req.runtime)+'</td><td>'+esc(req.plan)+'</td><td>'+esc(row.status)+'</td><td>'+esc(row.created_at?new Date(row.created_at).toLocaleString():"—")+'</td><td>'+esc(String(row.id||"").slice(0,8))+'</td></tr>'; }).join("") +
+        '</tbody></table></div>';
+    } catch(error) { host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>'; }
+  }
+  function deploymentView() {
+    document.getElementById("crumb").textContent="Deployments";
+    document.getElementById("page-title").textContent="Deployments";
+    document.getElementById("page-description").textContent="Deployment intents recorded by the Picho control plane.";
+    document.getElementById("eyebrow").textContent=role()==="operator"?"PLATFORM OPERATIONS":"CUSTOMER WORKSPACE";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("heading-actions").innerHTML='<button class="btn" id="picho-refresh-deployments" type="button">Refresh</button>';
+    document.getElementById("page-content").innerHTML =
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">New deployment intent</div><div class="panel-sub">Public HTTPS GitHub/GitLab repository; static, Python or Node runtime.</div></div></div>' +
+      '<form id="picho-deployment-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;padding:22px">' +
+      '<div class="field"><label for="picho-project-name">Project name</label><input id="picho-project-name" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="48" required></div>' +
+      '<div class="field" style="grid-column:span 2"><label for="picho-repository">Repository URL</label><input id="picho-repository" type="url" required></div>' +
+      '<div class="field"><label for="picho-branch">Branch</label><input id="picho-branch" value="main" required></div>' +
+      '<div class="field"><label for="picho-runtime">Runtime</label><select id="picho-runtime"><option value="static">Static</option><option value="python">Python</option><option value="node">Node</option></select></div>' +
+      '<div class="field"><label for="picho-plan">Plan</label><select id="picho-plan"><option value="shared">Shared</option><option value="dedicated">Dedicated</option></select></div>' +
+      '<button class="btn primary" type="submit">Record deployment intent</button><p id="picho-deployment-feedback" style="grid-column:1/-1" role="status"></p></form></div>' +
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Deployment history</div><div class="panel-sub">Tenant-scoped live records.</div></div></div><div id="picho-deployment-list" style="padding:0 20px 20px"></div></div>' +
+      '<div class="notice">Queued means the intent was saved. Build execution and website publishing are not enabled yet.</div>';
+    loadDeployments();
+  }
+  async function loadSites() {
+    const host=document.getElementById("picho-sites-list");
+    if(!host)return;
+    host.innerHTML='<p class="panel-sub">Loading websites…</p>';
+    try {
+      const rows=await api("/api/v1/customer/sites");
+      if(!rows.length){host.innerHTML='<div class="empty"><h3>No websites yet</h3><p>Create your first website project above. Publishing is a later milestone.</p></div>';return;}
+      host.innerHTML='<div class="table-wrap"><table><thead><tr><th>WEBSITE</th><th>SLUG</th><th>PLAN</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>'+
+        rows.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.slug)+'</td><td>'+esc(x.plan)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at?new Date(x.created_at).toLocaleString():"—")+'</td><td><button class="btn" data-open-site-releases="'+esc(x.id)+'">Manage releases</button></td></tr>').join("")+
+        '</tbody></table></div>';
+    }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
+  }
+  function customerSitesView() {
+    document.getElementById("crumb").textContent="Websites";
+    document.getElementById("page-title").textContent="Websites";
+    document.getElementById("page-description").textContent="Create and manage website projects in your workspace.";
+    document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("heading-actions").innerHTML="";
+    document.getElementById("page-content").innerHTML=
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Create a website</div><div class="panel-sub">Create a static website project, then upload and publish ZIP releases.</div></div></div>'+
+      '<form id="picho-site-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:22px">'+
+      '<div class="field"><label for="site-name">Website name</label><input id="site-name" minlength="2" required></div>'+
+      '<div class="field"><label for="site-slug">Project slug</label><input id="site-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>'+
+      '<div class="field"><label for="site-plan">Hosting plan</label><select id="site-plan"><option value="shared">Shared</option><option value="dedicated">Dedicated</option></select></div>'+
+      '<button class="btn primary" type="submit">Create website</button><p id="picho-site-feedback" style="grid-column:1/-1" role="status"></p></form></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Your websites</div><div class="panel-sub">Projects belonging to this tenant.</div></div></div><div id="picho-sites-list" style="padding:0 20px 20px"></div></div>'+
+      '<div class="notice">Upload and publish validated static ZIP releases from the Releases section. Custom-domain routing is a separate platform capability.</div>';
+    loadSites();
+  }
+  async function customerOverviewView() {
+    if (window.PICHO_CUSTOMER_HOME) return;
+    document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
+    document.getElementById("page-title").textContent="Your workspace";
+    document.getElementById("page-description").textContent="Manage your Picho website projects and deployment requests.";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("page-content").innerHTML=
+      '<div class="grid"><div class="stat"><div class="stat-head"><span>WEBSITES</span><span class="stat-icon">▣</span></div><div class="stat-value" id="customer-site-count">—</div><div class="stat-note">Projects in your workspace</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>HOSTING</span><span class="stat-icon">◉</span></div><div class="stat-value">Setup</div><div class="stat-note">Publishing not enabled</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>DOMAINS</span><span class="stat-icon">◎</span></div><div class="stat-value">—</div><div class="stat-note">Domain service is upcoming</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>RELEASES</span><span class="stat-icon">⇧</span></div><div class="stat-value">—</div><div class="stat-note">Artifact uploads are upcoming</div></div></div>'+
+      '<div class="two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Your websites</div><div class="panel-sub">Tenant-owned website projects</div></div><button class="btn primary" data-page="sites">Create website</button></div><div id="customer-overview-sites" style="padding:0 20px 20px"><p class="panel-sub">Loading…</p></div></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Quick actions</div><div class="panel-sub">Available workspace tasks</div></div></div><div class="quick-list">'+
+      '<button class="quick-row" data-page="sites"><div class="quick-icon">＋</div><div><b>Create a website</b><small>Start a project in your workspace</small></div><span class="arrow">→</span></button>'+
+      '<button class="quick-row" data-page="deployments"><div class="quick-icon">↗</div><div><b>Deployment intents</b><small>Submit and inspect a repository deployment request</small></div><span class="arrow">→</span></button>'+
+      '</div></div></div>'+
+      '<div class="notice">Website project management is available. Website publishing, domains, ZIP releases and rollback are not yet enabled.</div>';
+    try {
+      const rows=await api("/api/v1/customer/sites");
+      const count=document.getElementById("customer-site-count");
+      const host=document.getElementById("customer-overview-sites");
+      if(count)count.textContent=String(rows.length);
+      if(host)host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>WEBSITE</th><th>SLUG</th><th>STATUS</th></tr></thead><tbody>'+rows.slice(0,5).map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.slug)+'</td><td>'+esc(x.status)+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No websites yet</h3><p>Create your first website project to get started.</p></div>';
+    } catch(error) {
+      const host=document.getElementById("customer-overview-sites");
+      if(host)host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';
+    }
+  }
+  async function adminOverviewView() {
+    document.getElementById("eyebrow").textContent="PLATFORM OPERATIONS";
+    document.getElementById("page-title").textContent="Overview";
+    document.getElementById("page-description").textContent="Live customer, tenant, website and deployment records.";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("page-content").innerHTML=
+      '<div class="grid">'+
+      '<div class="stat"><div class="stat-head"><span>CUSTOMERS</span><span class="stat-icon">♙</span></div><div class="stat-value" id="admin-customer-count">—</div><div class="stat-note">Registered customer accounts</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>TENANTS</span><span class="stat-icon">▦</span></div><div class="stat-value" id="admin-tenant-count">—</div><div class="stat-note">Customer workspaces</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>WEBSITES</span><span class="stat-icon">▣</span></div><div class="stat-value" id="admin-site-count">—</div><div class="stat-note">Website project records</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>DEPLOYMENTS</span><span class="stat-icon">↗</span></div><div class="stat-value" id="admin-deployment-count">—</div><div class="stat-note">Recorded deployment intents</div></div></div>'+
+      '<div class="two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Recent customers</div><div class="panel-sub">New customer accounts</div></div><button class="btn" data-page="customers">View all</button></div><div id="admin-recent-customers" style="padding:0 20px 20px">Loading…</div></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Recent deployments</div><div class="panel-sub">Recorded deployment intents</div></div><button class="btn" data-page="deployments">View all</button></div><div id="admin-recent-deployments" style="padding:0 20px 20px">Loading…</div></div></div>'+
+      '<div class="notice">Platform operations data is live. Workload provisioning, DNS/domain operations and release delivery are not yet enabled.</div>';
+    try {
+      const [summary,customers,deployments]=await Promise.all([api("/api/v1/admin/summary"),api("/api/v1/admin/customers"),api("/api/v1/admin/deployments?limit=5")]);
+      [["admin-customer-count",summary.customers],["admin-tenant-count",summary.tenants],["admin-site-count",summary.sites],["admin-deployment-count",summary.deployments]].forEach(([id,value])=>{const n=document.getElementById(id);if(n)n.textContent=String(value);});
+      const ch=document.getElementById("admin-recent-customers");
+      if(ch)ch.innerHTML=customers.length?'<div class="table-wrap"><table><thead><tr><th>EMAIL</th><th>WORKSPACES</th></tr></thead><tbody>'+customers.slice(0,5).map(x=>'<tr><td>'+esc(x.email)+'</td><td>'+esc(x.tenant_count)+'</td></tr>').join("")+'</tbody></table></div>':'<p class="panel-sub">No customer accounts yet.</p>';
+      const dh=document.getElementById("admin-recent-deployments");
+      if(dh)dh.innerHTML=deployments.length?'<div class="table-wrap"><table><thead><tr><th>PROJECT</th><th>STATUS</th></tr></thead><tbody>'+deployments.map(x=>'<tr><td>'+esc((x.request||{}).name)+'</td><td>'+esc(x.status)+'</td></tr>').join("")+'</tbody></table></div>':'<p class="panel-sub">No deployment intents yet.</p>';
+    } catch(error) { const n=document.getElementById("page-content");n.insertAdjacentHTML("beforeend",'<p class="notice api-error">'+esc(error.message)+'</p>'); }
+  }
+  async function adminCollectionView(page) {
+    const config={
+      customers:{title:"Customers",desc:"Registered customer identities and workspace counts.",url:"/api/v1/admin/customers",heads:["EMAIL","WORKSPACES","CREATED"],cells:x=>[x.email,x.tenant_count,x.created_at]},
+      tenants:{title:"Tenants",desc:"Customer workspaces and owned website project counts.",url:"/api/v1/admin/tenants",heads:["WORKSPACE","SLUG","CUSTOMERS","WEBSITES","CREATED"],cells:x=>[x.name,x.slug,x.customer_count,x.site_count,x.created_at]},
+      projects:{title:"Projects",desc:"Website projects across customer workspaces.",url:"/api/v1/admin/sites",heads:["WEBSITE","SLUG","WORKSPACE","PLAN","STATUS"],cells:x=>[x.name,x.slug,x.tenant_name,x.plan,x.status]},
+      domains:{title:"Domains",desc:"Custom domains and DNS ownership verification status.",url:"/api/v1/admin/domains",heads:["DOMAIN","WEBSITE","WORKSPACE","STATUS","CREATED"],cells:x=>[x.hostname,x.site_name,x.tenant_name,x.status,x.created_at]}
+    }[page];
+    if(!config)return;
+    document.getElementById("eyebrow").textContent="PLATFORM MANAGEMENT";
+    document.getElementById("page-title").textContent=config.title;
+    document.getElementById("page-description").textContent=config.desc;
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("heading-actions").innerHTML='<button class="btn" id="picho-admin-refresh">Refresh</button>';
+    document.getElementById("page-content").innerHTML='<div class="panel"><div class="panel-head"><div><div class="panel-title">'+config.title+'</div><div class="panel-sub">Live records from the operator API.</div></div></div><div id="picho-admin-list" style="padding:0 20px 20px">Loading…</div></div>';
+    async function load(){const host=document.getElementById("picho-admin-list");try{const rows=await api(config.url);host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr>'+config.heads.map(h=>'<th>'+h+'</th>').join("")+(page==="domains"?"<th>ACTION</th>":"")+'</tr></thead><tbody>'+rows.map(x=>'<tr>'+config.cells(x).map(v=>'<td>'+esc(v??"—")+'</td>').join("")+(page==="domains"?'<td><button class="btn" data-admin-delete-domain="'+esc(x.id)+'" data-domain-status="'+esc(x.status)+'">Delete</button></td>':"")+'</tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No '+config.title.toLowerCase()+' yet</h3><p>New records will appear here when created.</p></div>';}catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}}
+    await load();
+    const refresh=document.getElementById("picho-admin-refresh");if(refresh)refresh.onclick=load;
+  }
+  async function customerReleasesView() {
+    document.getElementById("crumb").textContent="Releases";
+    document.getElementById("page-title").textContent="Releases";
+    document.getElementById("page-description").textContent="Upload ZIP archives and select a release version for a website project.";
+    document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("heading-actions").innerHTML='<button class="btn" id="picho-refresh-releases" type="button">Refresh history</button>';
+    document.getElementById("page-content").innerHTML=
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Upload a release archive</div><div class="panel-sub">ZIP only · maximum 50 MB · archives are validated and stored without execution.</div></div></div>'+
+      '<form id="picho-release-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;padding:22px">'+
+      '<div class="field"><label for="release-site">Website</label><select id="release-site" required><option value="">Loading websites…</option></select></div>'+
+      '<div class="field"><label for="release-archive">ZIP archive</label><input id="release-archive" type="file" accept=".zip,application/zip" required></div>'+
+      '<button class="btn primary" type="submit">Upload archive</button><p id="picho-release-feedback" style="grid-column:1/-1" role="status"></p></form></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Release history</div><div class="panel-sub">Publication state, current live version and rollback actions.</div></div></div><div id="picho-release-list" style="padding:0 20px 20px">Choose a website to view releases.</div></div>'+
+      '<div class="notice">Publishing extracts a validated static release to the configured Picho site storage. A custom domain is not a public website URL until domain routing and TLS are configured for that tenant.</div>';
+    const select=document.getElementById("release-site");
+    try {
+      const sites=await api("/api/v1/customer/sites");
+      select.innerHTML='<option value="">Select website</option>'+sites.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.name)+' ('+esc(s.slug)+')</option>').join("");
+      const preferredSite=sessionStorage.getItem("picho.release.site");
+      const initialSite=sites.find(s=>s.id===preferredSite)?.id||(sites.length===1?sites[0].id:"");
+      if(initialSite){select.value=initialSite;sessionStorage.setItem("picho.release.site",initialSite);await loadReleaseRows(initialSite);}
+    } catch(error) { select.innerHTML='<option value="">Unable to load websites</option>'; }
+    select.addEventListener("change",()=>{sessionStorage.setItem("picho.release.site",select.value);loadReleaseRows(select.value);});
+    document.getElementById("picho-refresh-releases")?.addEventListener("click",()=>loadReleaseRows(select.value));
+  }
+  async function loadReleaseRows(siteId) {
+    const host=document.getElementById("picho-release-list");
+    if(!host)return;
+    if(!siteId){host.textContent="Choose a website to view releases.";return;}
+    host.textContent="Loading releases…";
+    try {
+      const [rows,publications]=await Promise.all([
+        api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/releases"),
+        api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/publications")
+      ]);
+      const states=new Map(publications.map(p=>[p.id,p]));
+      const live=publications.find(p=>p.is_live);
+      const liveSummary=live
+        ? '<div class="notice" style="margin-bottom:14px"><b>Currently live:</b> '+esc(live.original_filename||live.id)+' · published '+esc(live.published_at?new Date(live.published_at).toLocaleString():"time unavailable")+'</div>'
+        : '<div class="notice" style="margin-bottom:14px">No release is currently marked live for this website.</div>';
+      host.innerHTML=liveSummary+(rows.length?'<div class="table-wrap"><table><thead><tr><th>ARCHIVE</th><th>SIZE</th><th>RELEASE</th><th>PUBLISH STATUS</th><th>PUBLISHED</th><th>UPLOADED</th><th>ACTIONS</th></tr></thead><tbody>'+
+        rows.map(r=>{
+          const p=states.get(r.id)||{};
+          const pending=["queued","processing"].includes(p.publish_status);
+          const action=p.is_live?'<span class="status">Live</span>':p.publish_status==="published"?'<button class="btn" data-rollback-release="'+esc(r.id)+'">Roll back to this</button>':pending?'<span class="status pending">'+esc(p.publish_status)+'</span>':'<button class="btn primary" data-publish-release="'+esc(r.id)+'">Publish</button>';
+          return '<tr><td><strong>'+esc(r.original_filename)+'</strong><br><small>'+esc(String(r.sha256||"").slice(0,16))+'</small></td><td>'+esc((Number(r.size_bytes)/1024/1024).toFixed(2))+' MB</td><td>'+esc(r.status)+'</td><td>'+esc(p.publish_status||"not published")+(p.publish_error_code?' · '+esc(p.publish_error_code):'')+'</td><td>'+esc(p.published_at?new Date(p.published_at).toLocaleString():"—")+'</td><td>'+esc(r.created_at?new Date(r.created_at).toLocaleString():"—")+'</td><td>'+action+'</td></tr>';
+        }).join("")+
+        '</tbody></table></div>':'<div class="empty"><h3>No releases uploaded</h3><p>Upload a ZIP archive to create the first release record.</p></div>');
+    }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
+  }
+  async function customerDomainsView() {
+    document.getElementById("crumb").textContent="Domains";
+    document.getElementById("page-title").textContent="Domains";
+    document.getElementById("page-description").textContent="Connect a custom hostname to one of your Picho website projects.";
+    document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("heading-actions").innerHTML="";
+    document.getElementById("page-content").innerHTML=
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Add a custom domain</div><div class="panel-sub">Picho will provide a DNS TXT challenge to verify ownership.</div></div></div>'+
+      '<form id="picho-domain-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;padding:22px">'+
+      '<div class="field"><label for="domain-site">Website</label><select id="domain-site" required><option value="">Loading websites…</option></select></div>'+
+      '<div class="field"><label for="domain-hostname">Domain name</label><input id="domain-hostname" placeholder="www.example.com" required></div>'+
+      '<button class="btn primary" type="submit">Add domain</button><p id="picho-domain-feedback" style="grid-column:1/-1" role="status"></p></form></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Your domains</div><div class="panel-sub">DNS ownership status for your workspace.</div></div></div><div id="picho-domain-list" style="padding:0 20px 20px">Loading…</div></div>'+
+      '<div class="notice">DNS ownership verification does not yet activate routing or issue TLS certificates. Verified domains are not live website addresses until the hosting origin is implemented.</div>';
+    try {
+      const sites=await api("/api/v1/customer/sites");
+      document.getElementById("domain-site").innerHTML='<option value="">Select website</option>'+sites.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.name)+'</option>').join("");
+      await loadCustomerDomains();
+    }catch(error){document.getElementById("picho-domain-list").textContent=error.message;}
+  }
+  async function loadCustomerDomains(){
+    const host=document.getElementById("picho-domain-list");if(!host)return;
+    try{
+      const rows=await api("/api/v1/customer/domains");
+      host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>WEBSITE</th><th>STATUS</th><th>DNS TXT RECORD</th><th></th></tr></thead><tbody>'+
+        rows.map(d=>'<tr><td>'+esc(d.hostname)+'</td><td>'+esc(d.site_name)+'</td><td>'+esc(d.status)+'</td><td><small>_picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code></td><td>'+(d.status==="verified"?"Verified":'<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+
+        '</tbody></table></div>':'<div class="empty"><h3>No domains connected</h3><p>Add a custom hostname to receive a DNS verification challenge.</p></div>';
+    }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
+  }
+  async function adminPlatformView() {
+    document.getElementById("eyebrow").textContent="PLATFORM OPERATIONS";
+    document.getElementById("page-title").textContent="Platform status";
+    document.getElementById("page-description").textContent="Live control-plane and database readiness checks.";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("page-content").innerHTML=
+      '<div class="grid"><div class="stat"><div class="stat-head"><span>CONTROL PLANE</span><span class="stat-icon">⌘</span></div><div class="stat-value" id="picho-live-status">Checking</div><div class="stat-note">Process liveness</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>DATABASE</span><span class="stat-icon">▤</span></div><div class="stat-value" id="picho-ready-status">Checking</div><div class="stat-note">PostgreSQL readiness</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>PROVISIONING</span><span class="stat-icon">⚙</span></div><div class="stat-value">Disabled</div><div class="stat-note">No customer workloads executed</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>DOMAIN ROUTING</span><span class="stat-icon">◎</span></div><div class="stat-value">HTTP active</div><div class="stat-note">Verified domains with published releases</div></div></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Platform capability boundary</div><div class="panel-sub">Implemented service capabilities and remaining work.</div></div><button class="btn" id="picho-refresh-platform">Refresh</button></div>'+
+      '<div class="quick-list"><div class="quick-row"><div class="quick-icon">✓</div><div><b>Operator/customer authentication</b><small>Role and tenant scoped API access</small></div></div>'+
+      '<div class="quick-row"><div class="quick-icon">✓</div><div><b>Customer website records</b><small>Tenant-owned website projects</small></div></div>'+
+      '<div class="quick-row"><div class="quick-icon">✓</div><div><b>Release archive registry</b><small>Validated ZIP archives and SHA-256 metadata</small></div></div>'+
+      '<div class="quick-row"><div class="quick-icon">✓</div><div><b>Domain ownership checks</b><small>DNS TXT verification only</small></div></div>'+
+      '<div class="quick-row"><div class="quick-icon">—</div><div><b>Static website origin</b><small>Verified custom domains route to published static releases; TLS remains future work</small></div></div></div></div>';
+    async function refresh(){
+      const live=document.getElementById("picho-live-status"),ready=document.getElementById("picho-ready-status");
+      if(live)live.textContent="Checking";
+      if(ready)ready.textContent="Checking";
+      try{await api("/health/live");if(live)live.textContent="Healthy";}catch(error){if(live)live.textContent="Unavailable";}
+      try{await api("/health/ready");if(ready)ready.textContent="Ready";}catch(error){if(ready)ready.textContent="Unavailable";}
+    }
+    await refresh();
+    document.getElementById("picho-refresh-platform")?.addEventListener("click",refresh);
+  }
+  async function customerSettingsView() {
+    document.getElementById("crumb").textContent="Settings";
+    document.getElementById("page-title").textContent="Workspace settings";
+    document.getElementById("page-description").textContent="Review your account and workspace details.";
+    document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("page-content").innerHTML='<div class="panel"><div class="panel-head"><div><div class="panel-title">Account and workspace</div><div class="panel-sub">Current identity and tenant information.</div></div></div><div id="picho-workspace-settings" style="padding:22px">Loading…</div></div>'+
+      '<div class="notice">Password changes, recovery, MFA, team invitations and billing settings are not yet available.</div>';
+    try{
+      const [identity,workspace]=await Promise.all([api("/api/v1/auth/me"),api("/api/v1/customer/workspace")]);
+      document.getElementById("picho-workspace-settings").innerHTML=
+        '<div class="quick-list"><div class="quick-row"><div><b>Account email</b><small>'+esc(identity.email)+'</small></div></div>'+
+        '<div class="quick-row"><div><b>Workspace name</b><small>'+esc(workspace.name)+'</small></div></div>'+
+        '<div class="quick-row"><div><b>Workspace slug</b><small>'+esc(workspace.slug)+'</small></div></div>'+
+        '<div class="quick-row"><div><b>Workspace ID</b><small>'+esc(workspace.id)+'</small></div></div>'+
+        '<div class="quick-row"><div><b>Account role</b><small>Customer workspace owner</small></div></div></div>';
+    }catch(error){document.getElementById("picho-workspace-settings").textContent=error.message;}
+  }
+  const originalRenderPage=window.renderPage;
+  window.renderPage=function(){
+    if(!token())return loginView();
+    originalRenderPage();
+    if(state.mode==="customer"&&state.page==="sites")customerSitesView();
+    else if(state.mode==="customer"&&state.page==="overview")customerOverviewView();
+    else if(state.mode==="customer"&&state.page==="releases")customerReleasesView();
+    else if(state.mode==="customer"&&state.page==="domains")customerDomainsView();
+    else if(state.mode==="customer"&&state.page==="settings")customerSettingsView();
+    else if(state.page==="deployments")deploymentView();
+    else if(state.mode==="admin"&&state.page==="overview")adminOverviewView();
+    else if(state.mode==="admin"&&state.page==="platform")adminPlatformView();
+    else if(state.mode==="admin"&&["customers","tenants","projects","domains"].includes(state.page))adminCollectionView(state.page);
+  };
+  function addSessionControls() {
+    const actions=document.querySelector(".top-actions");
+    if(!actions||document.getElementById("picho-logout"))return;
+    const button=document.createElement("button");
+    button.id="picho-logout";button.type="button";button.className="btn";button.textContent="Sign out";
+    actions.appendChild(button);
+  }
+  function enterSession(accessToken, accountRole) {
+    sessionStorage.setItem(tokenKey,accessToken);
+    sessionStorage.setItem(roleKey,accountRole);
+    state.mode=accountRole==="customer"?"customer":"admin";
+    state.page="overview";
+    document.getElementById("workspace-name").textContent=accountRole==="customer"?"My workspace":"Platform operations";
+    document.getElementById("workspace-subtitle").textContent=accountRole==="customer"?"Customer workspace":"Admin workspace";
+    document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("selected",b.dataset.mode===state.mode));
+    window.renderPage();
+  }
+  document.addEventListener("submit",async event=>{
+    if(event.target.id==="picho-login-form"){
+      event.preventDefault();const out=document.getElementById("picho-login-error");out.textContent="Signing in…";
+      try{const r=await api("/api/v1/auth/token",{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});enterSession(r.access_token,"operator");}
+      catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-customer-login"){
+      event.preventDefault();const out=document.getElementById("customer-login-error");out.textContent="Signing in…";
+      try{const r=await api("/api/v1/customers/token",{method:"POST",body:JSON.stringify({email:document.getElementById("customer-email").value,password:document.getElementById("customer-password").value})});enterSession(r.access_token,"customer");}
+      catch(error){out.textContent=error.message==="customer_email_verification_required"?"Verify your email first. Use the resend form below to request another link.":(error.message||String(error));if(error.message==="customer_email_verification_required")document.getElementById("resend-email").value=document.getElementById("customer-email").value;}
+    }
+    if(event.target.id==="picho-customer-register"){
+      event.preventDefault();const out=document.getElementById("customer-register-error");const email=document.getElementById("register-email").value;out.textContent="Creating workspace and sending verification email…";
+      try{await api("/api/v1/customers/register",{method:"POST",body:JSON.stringify({email:email,password:document.getElementById("register-password").value,workspace_name:document.getElementById("register-workspace-name").value,workspace_slug:document.getElementById("workspace-slug").value})});
+        out.textContent="Workspace created. Check your inbox and confirm your email before signing in.";
+        document.getElementById("picho-customer-register").reset();
+        document.getElementById("resend-email").value=email;
+      }catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-resend-verification"){
+      event.preventDefault();const out=document.getElementById("resend-feedback");out.textContent="Requesting a verification email…";
+      try{const r=await api("/api/v1/customers/resend-verification",{method:"POST",body:JSON.stringify({email:document.getElementById("resend-email").value})});
+        out.textContent=r.message||"If the account needs verification, an email will be sent.";
+      }catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-domain-form"){
+      event.preventDefault();const out=document.getElementById("picho-domain-feedback");out.textContent="Creating DNS challenge…";
+      try{const result=await api("/api/v1/customer/domains",{method:"POST",body:JSON.stringify({site_id:document.getElementById("domain-site").value,hostname:document.getElementById("domain-hostname").value})});out.textContent="Domain added. Create TXT record _picho-verification."+result.hostname+" with value "+result.verification_token;event.target.reset();await loadCustomerDomains();}
+      catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-release-form"){
+      event.preventDefault();const out=document.getElementById("picho-release-feedback");const file=document.getElementById("release-archive").files[0];const siteId=document.getElementById("release-site").value;
+      if(!file||!siteId){out.textContent="Choose a website and ZIP archive.";return;}
+      out.textContent="Uploading and validating archive…";
+      try{const form=new FormData();form.append("file",file);const result=await api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/releases",{method:"POST",body:form});out.textContent="Archive stored. SHA-256: "+result.sha256;await loadReleaseRows(siteId);}
+      catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-site-form"){
+      event.preventDefault();const out=document.getElementById("picho-site-feedback");out.textContent="Creating website…";
+      try{await api("/api/v1/customer/sites",{method:"POST",body:JSON.stringify({name:document.getElementById("site-name").value,slug:document.getElementById("site-slug").value,plan:document.getElementById("site-plan").value})});event.target.reset();out.textContent="Website project created.";await loadSites();}
+      catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-deployment-form"){
+      event.preventDefault();const out=document.getElementById("picho-deployment-feedback");out.textContent="Recording deployment intent…";
+      try{const key=crypto.randomUUID?crypto.randomUUID():"picho-"+Date.now()+"-"+Math.random().toString(16).slice(2);
+        const r=await api("/api/v1/deployments",{method:"POST",headers:{"Idempotency-Key":key},body:JSON.stringify({name:document.getElementById("picho-project-name").value,repository_url:document.getElementById("picho-repository").value,branch:document.getElementById("picho-branch").value,runtime:document.getElementById("picho-runtime").value,plan:document.getElementById("picho-plan").value})});
+        out.textContent="Intent "+r.deployment_id+" recorded ("+r.status+"). Workload execution is not enabled.";event.target.reset();document.getElementById("picho-branch").value="main";await loadDeployments();
+      }catch(error){showError(out,error);}
+    }
+  });
+  document.addEventListener("click",event=>{
+    if(event.target.closest("#picho-logout")){event.preventDefault();sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);state.mode="admin";state.page="overview";document.getElementById("picho-logout")?.remove();loginView();return;}
+    if(event.target.closest("#picho-refresh-deployments"))loadDeployments();
+    const openSiteReleases=event.target.closest("[data-open-site-releases]");
+    if(openSiteReleases){sessionStorage.setItem("picho.release.site",openSiteReleases.dataset.openSiteReleases);state.page="releases";window.renderPage();return;}
+    const adminDeleteDomain=event.target.closest("[data-admin-delete-domain]");
+    if(adminDeleteDomain){const verified=adminDeleteDomain.dataset.domainStatus==="verified";const warning=verified?"This is a VERIFIED domain. Force-delete its registration? This may affect live routing.":"Delete this pending domain registration?";if(!confirm(warning))return;const force=verified?"?force=true":"";api("/api/v1/admin/domains/"+encodeURIComponent(adminDeleteDomain.dataset.adminDeleteDomain)+force,{method:"DELETE"}).then(()=>{message("Domain registration deleted.");adminCollectionView("domains");}).catch(error=>message(error.message,true));return;}
+    const verifyDomain=event.target.closest("[data-verify-domain]");
+    if(verifyDomain){api("/api/v1/customer/domains/"+encodeURIComponent(verifyDomain.dataset.verifyDomain)+"/verify",{method:"POST"}).then(result=>{if(result.status==="verified")message("Domain ownership verified.");else message("TXT challenge not found yet. Check your DNS record and try again.",true);loadCustomerDomains();}).catch(error=>message(error.message,true));}
+    const regenerateDomain=event.target.closest("[data-regenerate-domain]");
+    if(regenerateDomain){if(!confirm("Generate a new TXT verification token? Replace the old TXT value in your DNS provider."))return;api("/api/v1/customer/domains/"+encodeURIComponent(regenerateDomain.dataset.regenerateDomain)+"/regenerate-token",{method:"POST"}).then(()=>{message("New TXT token generated. Update your DNS record.");loadCustomerDomains();}).catch(error=>message(error.message,true));}
+    const deleteDomain=event.target.closest("[data-delete-domain]");
+    if(deleteDomain){if(!confirm("Delete this pending domain registration? This cannot be undone."))return;api("/api/v1/customer/domains/"+encodeURIComponent(deleteDomain.dataset.deleteDomain),{method:"DELETE"}).then(()=>{message("Pending domain registration deleted.");loadCustomerDomains();}).catch(error=>message(error.message,true));}
+    const publishRelease=event.target.closest("[data-publish-release]");
+    if(publishRelease){const siteId=document.getElementById("release-site")?.value;const releaseId=publishRelease.dataset.publishRelease;if(siteId&&releaseId){publishRelease.disabled=true;api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/releases/"+encodeURIComponent(releaseId)+"/publish",{method:"POST"}).then(result=>{message(result.status==="queued"?"Publication queued. Your current live release remains active until publishing succeeds.":"Release activated.");loadReleaseRows(siteId);}).catch(error=>message(error.message,true));}}
+    const rollbackRelease=event.target.closest("[data-rollback-release]");
+    if(rollbackRelease){const siteId=document.getElementById("release-site")?.value;const releaseId=rollbackRelease.dataset.rollbackRelease;if(siteId&&releaseId){rollbackRelease.disabled=true;api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/releases/"+encodeURIComponent(releaseId)+"/rollback",{method:"POST"}).then(()=>{message("Previous release restored.");loadReleaseRows(siteId);}).catch(error=>message(error.message,true));}}
+    const selectRelease=event.target.closest("[data-select-release]");
+    if(selectRelease){const siteId=document.getElementById("release-site")?.value;const releaseId=selectRelease.dataset.selectRelease;if(siteId&&releaseId){api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/releases/"+encodeURIComponent(releaseId)+"/select",{method:"POST"}).then(()=>loadReleaseRows(siteId)).catch(error=>alert(error.message));}}
+    const mode=event.target.closest("[data-mode]");
+    if(!mode)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    if(mode.dataset.mode==="customer"&&role()==="customer"){state.mode="customer";state.page="overview";window.renderPage();}
+    else if(mode.dataset.mode==="admin"&&role()==="operator"){state.mode="admin";state.page="overview";window.renderPage();}
+    else if(mode.dataset.mode==="customer")message("Sign in with a customer account to open a customer workspace.",true);
+    else message("Operator access is required for platform administration.",true);
+  },true);
+  if(token()){
+    api("/api/v1/auth/me").then(identity=>{sessionStorage.setItem(roleKey,identity.role);state.mode=identity.role==="customer"?"customer":"admin";addSessionControls();document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("selected",b.dataset.mode===state.mode));window.renderPage();})
+      .catch(()=>{sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);loginView();});
+  }else loginView();
+})();

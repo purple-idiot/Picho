@@ -1,0 +1,82 @@
+name: Picho Hosting CI
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/**"
+      - ".github/workflows/picho-ph01.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "products/picho/**"
+      - ".github/workflows/picho-ph01.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  control-plane-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: picho_test
+          POSTGRES_USER: picho
+          POSTGRES_PASSWORD: picho-ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U picho -d picho_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGDATABASE: picho_test
+      PGUSER: picho
+      PGPASSWORD: picho-ci-only-password
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Picho test dependencies
+        working-directory: products/picho/control-plane
+        run: python -m pip install -r test-requirements.txt
+      - name: Run control-plane and schema tests
+        working-directory: products/picho/control-plane
+        run: python -m unittest discover -s tests -v
+      - name: Run isolated artifact worker tests
+        working-directory: products/picho/control-plane
+        run: python -m unittest discover -s ../worker -t .. -v
+      - name: Run publisher release-integrity tests
+        working-directory: products/picho/publisher
+        run: python -m unittest discover -s . -p 'test_*.py' -v
+      - name: Compile Picho Python modules
+        run: python -m compileall -q products/picho/control-plane/app products/picho/worker products/picho/publisher
+
+  compose-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Build isolated static publisher image
+        run: docker build -f products/picho/publisher/Dockerfile products/picho/publisher
+      - name: Validate Caddy TLS configuration
+        run: docker run --rm -e ACME_EMAIL=ci@example.invalid -e PICHO_PUBLIC_HTTPS_PORT=8443 -v "$PWD/products/picho/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Test backup and restore script safety gates
+        run: bash products/picho/deploy/ops/test-ops.sh
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: picho-ci-validation-only
+          PICHO_JWT_SECRET: picho-ci-signing-secret-placeholder-1234567890
+          ACME_EMAIL: ci@example.invalid
+        run: docker compose -f products/picho/deploy/compose.yaml config --quiet

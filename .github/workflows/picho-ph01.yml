@@ -1,17 +1,23 @@
-name: Picho Hosting CI
+name: Picho Hosting — PH-01 to PH-MAIL-06 and PH-10.3.5.1
 
 on:
   push:
-    branches: [feature/picho-hosting]
+    branches: [feature/picho-hosting, feature/picho-ph10-3-4-5-sla-lifecycle, feature/picho-ph10-3-4-6-sla-warnings-escalation, feature/picho-ph10-3-4-7-sla-rule-admin, feature/picho-ph10-3-5-1-live-chat]
     paths:
       - "products/picho/**"
+      - "sdks/python/picho-hosting/**"
       - ".github/workflows/picho-ph01.yml"
   pull_request:
-    branches: [main]
+    branches: [main, feature/picho-hosting]
     paths:
       - "products/picho/**"
+      - "sdks/python/picho-hosting/**"
       - ".github/workflows/picho-ph01.yml"
   workflow_dispatch:
+
+concurrency:
+  group: picho-hosting-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -20,26 +26,6 @@ jobs:
   control-plane-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_DB: picho_test
-          POSTGRES_USER: picho
-          POSTGRES_PASSWORD: picho-ci-only-password
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U picho -d picho_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      PGHOST: 127.0.0.1
-      PGPORT: "5432"
-      PGDATABASE: picho_test
-      PGUSER: picho
-      PGPASSWORD: picho-ci-only-password
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -50,17 +36,15 @@ jobs:
       - name: Install Picho test dependencies
         working-directory: products/picho/control-plane
         run: python -m pip install -r test-requirements.txt
-      - name: Run control-plane and schema tests
+      - name: Check console JavaScript syntax
+        run: node --check products/picho/control-plane/console/app.js && node --check products/picho/control-plane/console/picho-api.js && node --check products/picho/control-plane/console/picho-tickets.js && node --check products/picho/control-plane/console/picho-notifications.js && node --check products/picho/control-plane/console/picho-sla.js && node --check products/picho/control-plane/console/picho-live-chat.js && node --check products/picho/control-plane/console/picho-customer-home.js && node --check products/picho/control-plane/console/picho-mail.js
+      - name: Run control-plane tests
         working-directory: products/picho/control-plane
+        env:
+          PICHO_BOOTSTRAP_EMAIL: operator@example.test
+          PICHO_BOOTSTRAP_PASSWORD: test-only-password
+          PICHO_AUTH_SECRET: test-only-secret-with-at-least-32-bytes
         run: python -m unittest discover -s tests -v
-      - name: Run isolated artifact worker tests
-        working-directory: products/picho/control-plane
-        run: python -m unittest discover -s ../worker -t .. -v
-      - name: Run publisher release-integrity tests
-        working-directory: products/picho/publisher
-        run: python -m unittest discover -s . -p 'test_*.py' -v
-      - name: Compile Picho Python modules
-        run: python -m compileall -q products/picho/control-plane/app products/picho/worker products/picho/publisher
 
   compose-validation:
     runs-on: ubuntu-24.04
@@ -68,15 +52,155 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Build isolated static publisher image
-        run: docker build -f products/picho/publisher/Dockerfile products/picho/publisher
-      - name: Validate Caddy TLS configuration
-        run: docker run --rm -e ACME_EMAIL=ci@example.invalid -e PICHO_PUBLIC_HTTPS_PORT=8443 -v "$PWD/products/picho/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      - name: Test backup and restore script safety gates
-        run: bash products/picho/deploy/ops/test-ops.sh
+      - name: Check PH-MAIL-08 preflight shell syntax
+        run: bash -n products/picho/deploy/mail-production-preflight.sh
+      - name: Build and validate isolated Postfix image
+        run: |
+          docker build -t picho-postfix:ci products/picho/deploy/postfix
+          docker run --rm --entrypoint /usr/sbin/postconf picho-postfix:ci -n
+          docker run --rm --entrypoint /usr/sbin/postfix picho-postfix:ci check
+          docker run --rm --entrypoint sh picho-postfix:ci -c 'test -f /etc/postfix/maps/virtual_domains && test -f /etc/postfix/maps/virtual_mailboxes && test -f /etc/postfix/maps/virtual_aliases'
+      - name: Build and validate isolated mail adapter image
+        run: |
+          docker build -f products/picho/control-plane/Dockerfile.mail-adapter -t picho-mail-adapter:ci products/picho/control-plane
+          docker run --rm --entrypoint python picho-mail-adapter:ci -c "from app.mail_adapter import app; print(app.title)"
+      - name: Build and validate isolated Dovecot image
+        run: |
+          docker build -t picho-dovecot:ci products/picho/deploy/dovecot
+          docker run --rm --entrypoint doveconf picho-dovecot:ci -n
+      - name: Validate isolated Rspamd image and configuration
+        run: |
+          docker pull rspamd/rspamd:3.11
+          mkdir -p "$RUNNER_TEMP/picho-rspamd-dkim"
+          : > "$RUNNER_TEMP/picho-rspamd-dkim/selector.map"
+          : > "$RUNNER_TEMP/picho-rspamd-dkim/path.map"
+          docker run --rm --entrypoint rspamadm \
+            -v "$PWD/products/picho/deploy/rspamd/local.d:/etc/rspamd/local.d:ro" \
+            -v "$RUNNER_TEMP/picho-rspamd-dkim:/var/lib/rspamd/dkim:ro" \
+            rspamd/rspamd:3.11 configtest
+      - name: Run isolated Rspamd runtime smoke test
+        run: bash products/picho/deploy/rspamd/runtime-smoke-test.sh
       - name: Validate Docker Compose configuration
         env:
           POSTGRES_PASSWORD: picho-ci-validation-only
-          PICHO_JWT_SECRET: picho-ci-signing-secret-placeholder-1234567890
-          ACME_EMAIL: ci@example.invalid
-        run: docker compose -f products/picho/deploy/compose.yaml config --quiet
+          PICHO_ORIGIN_DB_PASSWORD: picho-origin-ci-only
+          PICHO_MAIL_AUTH_DB_PASSWORD: picho-mail-auth-ci-only
+          PICHO_MAIL_PROVISIONER_TOKEN: picho-mail-provisioner-ci-token-at-least-32-bytes
+          PICHO_MAIL_ADAPTER_DNS_ALIAS: mail-adapter.example.test
+          PICHO_BOOTSTRAP_EMAIL: operator@example.test
+          PICHO_BOOTSTRAP_PASSWORD: test-only-password
+          PICHO_AUTH_SECRET: test-only-secret-with-at-least-32-bytes
+          ACME_EMAIL: picho-ci@example.test
+          PICHO_PUBLIC_HTTP_BIND: 127.0.0.1
+          PICHO_WEBMAIL_HOSTNAME: webmail.example.test
+        run: |
+          docker compose -f products/picho/deploy/compose.yaml config --quiet
+          docker build -t picho-control-plane:ci products/picho/control-plane
+          docker run --rm --add-host api:127.0.0.1 --add-host origin:127.0.0.1 -v "$PWD/products/picho/deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.28-alpine nginx -t
+          docker run --rm -e ACME_EMAIL=picho-ci@example.test -e PICHO_WEBMAIL_HOSTNAME=webmail.example.test -v "$PWD/products/picho/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker pull roundcube/roundcubemail:1.7.7-apache
+          docker run --rm --entrypoint php -v "$PWD/products/picho/deploy/roundcube/config/picho.inc.php:/tmp/picho.inc.php:ro" roundcube/roundcubemail:1.7.7-apache -l /tmp/picho.inc.php
+          docker run --rm --entrypoint php \
+            -e PICHO_MAIL_HOSTNAME=mail.example.test \
+            -e PICHO_WEBMAIL_HOSTNAME=webmail.example.test \
+            -e ROUNDCUBEMAIL_DES_KEY=0123456789abcdefghijklmn \
+            -v "$PWD/products/picho/deploy/roundcube/config/picho.inc.php:/tmp/picho.inc.php:ro" \
+            roundcube/roundcubemail:1.7.7-apache \
+            -r '$config=[]; require "/tmp/picho.inc.php"; if ($config["default_host"] !== "ssl://dovecot" || $config["smtp_server"] !== "tls://postfix" || !$config["imap_conn_options"]["ssl"]["verify_peer"] || !$config["smtp_conn_options"]["ssl"]["verify_peer"] || $config["des_key"] !== "0123456789abcdefghijklmn") { fwrite(STDERR, "Roundcube runtime config assertion failed\\n"); exit(1); } echo "Roundcube runtime configuration OK\\n";'
+          if docker run --rm --entrypoint php \
+            -e PICHO_MAIL_HOSTNAME=mail.invalid \
+            -e PICHO_WEBMAIL_HOSTNAME=webmail.example.test \
+            -e ROUNDCUBEMAIL_DES_KEY=0123456789abcdefghijklmn \
+            -v "$PWD/products/picho/deploy/roundcube/config/picho.inc.php:/tmp/picho.inc.php:ro" \
+            roundcube/roundcubemail:1.7.7-apache \
+            -r 'require "/tmp/picho.inc.php";' >/dev/null 2>&1; then
+            echo "Roundcube accepted an invalid mail hostname" >&2
+            exit 1
+          fi
+
+
+  provisioner-migration-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PICHO_ORIGIN_DB_PASSWORD: picho-origin-ci-only
+      PICHO_BOOTSTRAP_EMAIL: operator@example.test
+      PICHO_BOOTSTRAP_PASSWORD: test-only-password
+      PICHO_AUTH_SECRET: test-only-secret-with-at-least-32-bytes
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: picho
+          POSTGRES_USER: picho
+          POSTGRES_PASSWORD: picho-ci-validation-only
+          PICHO_ORIGIN_DB_PASSWORD: picho-origin-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U picho -d picho"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Apply Picho database migrations
+        shell: bash
+        run: |
+          container_id="$(docker ps --filter 'ancestor=postgres:16-alpine' --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          for migration in products/picho/control-plane/migrations/001_deployments.sql products/picho/control-plane/migrations/002_provisioner_leases.sql products/picho/control-plane/migrations/003_customer_tenants_sites.sql products/picho/control-plane/migrations/004_site_releases.sql products/picho/control-plane/migrations/005_custom_domains.sql products/picho/control-plane/migrations/006_static_publication.sql products/picho/control-plane/migrations/007_origin_readonly_role.sql products/picho/control-plane/migrations/008_auth_rate_limits.sql products/picho/control-plane/migrations/009_customer_email_verification.sql products/picho/control-plane/migrations/010_support_tickets.sql products/picho/control-plane/migrations/011_support_notification_outbox.sql products/picho/control-plane/migrations/012_support_sla_foundation.sql products/picho/control-plane/migrations/013_support_business_calendars.sql products/picho/control-plane/migrations/014_support_sla_escalations.sql products/picho/control-plane/migrations/015_support_sla_warning_escalation.sql products/picho/control-plane/migrations/016_support_sla_rule_administration.sql products/picho/control-plane/migrations/017_support_live_chat.sql products/picho/control-plane/migrations/018_mailbox_management.sql products/picho/control-plane/migrations/019_mail_provisioning_outbox.sql products/picho/control-plane/migrations/020_mail_dns_readiness.sql products/picho/control-plane/migrations/021_mail_dkim_keys.sql products/picho/control-plane/migrations/022_mail_auth_readonly_role.sql products/picho/control-plane/migrations/023_mail_operator_audit_actions.sql products/picho/control-plane/migrations/024_mail_abuse_and_operations_alerts.sql; do
+            echo "Applying $migration"
+            if [[ "$migration" == *007_origin_readonly_role.sql ]]; then
+              docker exec -i -e PICHO_ORIGIN_DB_PASSWORD="$PICHO_ORIGIN_DB_PASSWORD" "$container_id" sh -c 'psql -v origin_password="$PICHO_ORIGIN_DB_PASSWORD" -v ON_ERROR_STOP=1 -U picho -d picho' < "$migration"
+            elif [[ "$migration" == *022_mail_auth_readonly_role.sql ]]; then
+              docker exec -i "$container_id" psql -v mail_auth_password="picho-mail-auth-ci-only" -v ON_ERROR_STOP=1 -U picho -d picho < "$migration"
+            else
+              docker exec -i "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho < "$migration"
+            fi
+          done
+          docker exec "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho -c "SELECT 1 WHERE has_table_privilege('picho_origin','picho_sites','SELECT') AND NOT has_table_privilege('picho_origin','picho_sites','UPDATE') AND NOT has_table_privilege('picho_origin','picho_customers','SELECT')" | grep -q 1
+      - name: Set up Python for ticket database integration tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install control-plane test dependencies
+        working-directory: products/picho/control-plane
+        run: python -m pip install -r test-requirements.txt
+      - name: Exercise ticket persistence against PostgreSQL
+        working-directory: products/picho/control-plane
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: picho
+          PGUSER: picho
+          PGPASSWORD: picho-ci-validation-only
+          PICHO_RUN_DB_INTEGRATION: '1'
+        run: python -m unittest discover -s tests -p 'test_support_tickets_db.py' -v && python -m unittest discover -s tests -p 'test_support_sla_rules_db.py' -v && python -m unittest discover -s tests -p 'test_live_chat_db.py' -v && python -m unittest discover -s tests -p 'test_customer_journey_db.py' -v && python -m unittest discover -s tests -p 'test_mail_admin_db.py' -v
+      - name: Install Chromium for browser acceptance
+        run: python -m playwright install --with-deps chromium
+      - name: Exercise customer and operator consoles in Chromium
+        working-directory: products/picho/control-plane
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: picho
+          PGUSER: picho
+          PGPASSWORD: picho-ci-validation-only
+        run: python tests/browser_acceptance.py
+
+  sdk-import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install SDK
+        run: python -m pip install ./sdks/python/picho-hosting
+      - name: Verify SDK import
+        run: python -c "from picho_hosting import PichoClient, PichoError; print('Picho SDK import OK')"

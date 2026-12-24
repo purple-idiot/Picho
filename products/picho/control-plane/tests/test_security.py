@@ -1,36 +1,41 @@
-"""Unit tests for Picho authentication security primitives."""
 import os
 import unittest
 from unittest.mock import patch
-from app.security import create_access_token,decode_access_token,hash_password,verify_password
 
-class PasswordSecurityTests(unittest.TestCase):
-    def test_hash_and_verify(self):
-        password="a-long-test-password-123"
-        encoded=hash_password(password)
-        self.assertNotEqual(encoded,password)
-        self.assertTrue(verify_password(password,encoded))
-        self.assertFalse(verify_password("incorrect-password",encoded))
-    def test_short_password_is_rejected(self):
-        with self.assertRaises(ValueError):
-            hash_password("too-short")
+from app.security import _key_hash
 
-class TokenSecurityTests(unittest.TestCase):
-    def test_access_token_round_trip(self):
-        with patch.dict(os.environ,{"PICHO_JWT_SECRET":"x"*48}):
-            token=create_access_token(subject="user-123",roles=["owner","admin"],customer_id="customer-456")
-            claims=decode_access_token(token)
-        self.assertEqual(claims["sub"],"user-123")
-        self.assertEqual(claims["customer_id"],"customer-456")
-        self.assertEqual(claims["roles"],["owner","admin"])
-    def test_weak_secret_fails_closed(self):
-        with patch.dict(os.environ,{"PICHO_JWT_SECRET":"short"}):
+
+class RateLimitKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.environment = patch.dict(os.environ, {
+            "PICHO_AUTH_SECRET": "test-only-secret-with-at-least-32-bytes"
+        })
+        self.environment.start()
+
+    def tearDown(self):
+        self.environment.stop()
+
+    def test_rate_limit_key_is_deterministic_and_case_normalized(self):
+        first = _key_hash("login_email", "User@Example.test")
+        second = _key_hash("login_email", "user@example.test")
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 64)
+
+    def test_rate_limit_key_does_not_contain_identity(self):
+        key = _key_hash("login_email", "private-user@example.test")
+        self.assertNotIn("private-user", key)
+        self.assertNotIn("@example.test", key)
+
+    def test_rate_limit_key_is_scoped(self):
+        email_key = _key_hash("login_email", "same-value")
+        ip_key = _key_hash("login_ip", "same-value")
+        self.assertNotEqual(email_key, ip_key)
+
+    def test_missing_signing_secret_fails_closed(self):
+        with patch.dict(os.environ, {"PICHO_AUTH_SECRET": ""}):
             with self.assertRaises(RuntimeError):
-                create_access_token(subject="user-123",roles=["owner"])
-    def test_unknown_role_is_rejected(self):
-        with patch.dict(os.environ,{"PICHO_JWT_SECRET":"x"*48}):
-            with self.assertRaises(ValueError):
-                create_access_token(subject="user-123",roles=["root"])
+                _key_hash("login_email", "user@example.test")
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     unittest.main()
