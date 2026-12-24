@@ -395,3 +395,8 @@ The product architecture supports two future service modes:
 - **Dedicated:** a customer receives a separately allocated workload boundary and dedicated resource allocation. The exact isolation level (container, VM, or dedicated VPS) will be stated in the plan and enforced by the provisioner.
 
 Neither dynamic customer workload mode is enabled by the current implementation. Shared/dedicated labels are recorded as plan metadata only; no application runtime is provisioned. Static HTML, CSS, JavaScript and assets can be served from verified custom domains.
+
+
+## Repository recovery and legacy architecture
+
+The consolidated standalone repository and the preserved v0.4 implementation are documented in [Repository Recovery and Reconciliation](docs/REPOSITORY-RECOVERY.md). The active codebase uses the modular control plane, customer/operator console, and the PH-01 through PH-MAIL migration sequence; older standalone implementation files are retained under `legacy/standalone-v0.4/` for reference.
