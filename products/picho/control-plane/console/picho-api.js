@@ -133,15 +133,15 @@
     document.getElementById("navigation").innerHTML=navMarkup();
     document.getElementById("page-content").innerHTML=
       '<div class="grid"><div class="stat"><div class="stat-head"><span>WEBSITES</span><span class="stat-icon">▣</span></div><div class="stat-value" id="customer-site-count">—</div><div class="stat-note">Projects in your workspace</div></div>'+
-      '<div class="stat"><div class="stat-head"><span>HOSTING</span><span class="stat-icon">◉</span></div><div class="stat-value">Setup</div><div class="stat-note">Publishing not enabled</div></div>'+
-      '<div class="stat"><div class="stat-head"><span>DOMAINS</span><span class="stat-icon">◎</span></div><div class="stat-value">—</div><div class="stat-note">Domain service is upcoming</div></div>'+
-      '<div class="stat"><div class="stat-head"><span>RELEASES</span><span class="stat-icon">⇧</span></div><div class="stat-value">—</div><div class="stat-note">Artifact uploads are upcoming</div></div></div>'+
+      '<div class="stat"><div class="stat-head"><span>HOSTING</span><span class="stat-icon">◉</span></div><div class="stat-value">Setup</div><div class="stat-note">Static release publishing</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>DOMAINS</span><span class="stat-icon">◎</span></div><div class="stat-value">—</div><div class="stat-note">DNS ownership and routing</div></div>'+
+      '<div class="stat"><div class="stat-head"><span>RELEASES</span><span class="stat-icon">⇧</span></div><div class="stat-value">—</div><div class="stat-note">Validated ZIP release archives</div></div></div>'+
       '<div class="two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Your websites</div><div class="panel-sub">Tenant-owned website projects</div></div><button class="btn primary" data-page="sites">Create website</button></div><div id="customer-overview-sites" style="padding:0 20px 20px"><p class="panel-sub">Loading…</p></div></div>'+
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Quick actions</div><div class="panel-sub">Available workspace tasks</div></div></div><div class="quick-list">'+
       '<button class="quick-row" data-page="sites"><div class="quick-icon">＋</div><div><b>Create a website</b><small>Start a project in your workspace</small></div><span class="arrow">→</span></button>'+
       '<button class="quick-row" data-page="deployments"><div class="quick-icon">↗</div><div><b>Deployment intents</b><small>Submit and inspect a repository deployment request</small></div><span class="arrow">→</span></button>'+
       '</div></div></div>'+
-      '<div class="notice">Website project management is available. Website publishing, domains, ZIP releases and rollback are not yet enabled.</div>';
+      '<div class="notice">Manage website projects, custom domains, validated static releases and rollback from your workspace.</div>';
     try {
       const rows=await api("/api/v1/customer/sites");
       const count=document.getElementById("customer-site-count");
@@ -166,7 +166,7 @@
       '<div class="stat"><div class="stat-head"><span>DEPLOYMENTS</span><span class="stat-icon">↗</span></div><div class="stat-value" id="admin-deployment-count">—</div><div class="stat-note">Recorded deployment intents</div></div></div>'+
       '<div class="two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Recent customers</div><div class="panel-sub">New customer accounts</div></div><button class="btn" data-page="customers">View all</button></div><div id="admin-recent-customers" style="padding:0 20px 20px">Loading…</div></div>'+
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Recent deployments</div><div class="panel-sub">Recorded deployment intents</div></div><button class="btn" data-page="deployments">View all</button></div><div id="admin-recent-deployments" style="padding:0 20px 20px">Loading…</div></div></div>'+
-      '<div class="notice">Platform operations data is live. Workload provisioning, DNS/domain operations and release delivery are not yet enabled.</div>';
+      '<div class="notice">Static publishing and verified-domain routing are available. Dynamic workload execution remains disabled; deployment requests are stored as intents only.</div>';
     try {
       const [summary,customers,deployments]=await Promise.all([api("/api/v1/admin/summary"),api("/api/v1/admin/customers"),api("/api/v1/admin/deployments?limit=5")]);
       [["admin-customer-count",summary.customers],["admin-tenant-count",summary.tenants],["admin-site-count",summary.sites],["admin-deployment-count",summary.deployments]].forEach(([id,value])=>{const n=document.getElementById(id);if(n)n.textContent=String(value);});
@@ -208,7 +208,7 @@
       '<div class="field"><label for="release-archive">ZIP archive</label><input id="release-archive" type="file" accept=".zip,application/zip" required></div>'+
       '<button class="btn primary" type="submit">Upload archive</button><p id="picho-release-feedback" style="grid-column:1/-1" role="status"></p></form></div>'+
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Release history</div><div class="panel-sub">Publication state, current live version and rollback actions.</div></div></div><div id="picho-release-list" style="padding:0 20px 20px">Choose a website to view releases.</div></div>'+
-      '<div class="notice">Publishing extracts a validated static release to the configured Picho site storage. A custom domain is not a public website URL until domain routing and TLS are configured for that tenant.</div>';
+      '<div class="notice">Verified domains route to the current published static release with managed TLS authorization. Release archives are immutable and retained; website deletion is blocked while domains, releases or publication jobs remain.</div>';
     const select=document.getElementById("release-site");
     try {
       const sites=await api("/api/v1/customer/sites");
