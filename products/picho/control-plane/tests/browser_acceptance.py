@@ -177,6 +177,30 @@ def main() -> int:
                 customer.locator("#picho-site-form button[type=submit]").click()
                 customer.locator("#picho-site-feedback").get_by_text("Website project created").wait_for()
 
+                # Exercise customer website metadata editing through the real panel.
+                customer.locator("[data-edit-site]").first.wait_for()
+                for value in ("Browser Acceptance Site Updated", site_slug + "-updated", "dedicated"):
+                    customer.once("dialog", lambda dialog, value=value: dialog.accept(value))
+                    customer.locator("[data-edit-site]").first.click()
+                customer.get_by_text("Browser Acceptance Site Updated", exact=True).wait_for()
+                site_slug = site_slug + "-updated"
+
+                # Verify the exact TXT challenge is visible, copyable, regenerable and removable while pending.
+                customer.locator('button[data-page="domains"]').first.click()
+                customer.locator("#domain-hostname").wait_for()
+                test_domain = "www." + workspace_slug + ".example.test"
+                customer.locator("#domain-hostname").fill(test_domain)
+                customer.locator("#domain-form button[type=submit]").click()
+                customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
+                customer.locator("#picho-domain-list").get_by_text("Type: TXT", exact=False).wait_for()
+                customer.locator("#picho-domain-list").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-regenerate-domain]").first.click()
+                customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-delete-domain]").first.click()
+                customer.locator("#toast").get_by_text("Pending domain registration deleted").wait_for()
+
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/sites") and response.request.method == "GET",
                     timeout=30000,
@@ -226,6 +250,20 @@ def main() -> int:
                 complete_publication(job)
                 customer.locator("#picho-refresh-releases").click()
                 customer.locator("#picho-release-list").get_by_text("Live", exact=True).first.wait_for()
+
+                # A website with an immutable release must not be deleted by the customer.
+                customer.locator('button[data-page="sites"]').first.click()
+                customer.locator("[data-delete-site]").first.wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/sites/" + customer.locator("[data-delete-site]").first.get_attribute("data-delete-site"))
+                    and response.request.method == "DELETE",
+                    timeout=30000,
+                ) as guarded_delete_info:
+                    customer.locator("[data-delete-site]").first.click()
+                if guarded_delete_info.value.status != 409:
+                    raise AssertionError("Website deletion did not reject a site with release dependencies")
+                customer.locator("#toast").get_by_text("site_has_domains_releases_or_publication_jobs").wait_for()
 
                 # Create a tenant mail domain through the customer mail UI. DNS activation
                 # is intentionally not performed in this browser test.
