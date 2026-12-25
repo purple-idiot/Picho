@@ -141,7 +141,6 @@ services:
       db:
         condition: service_healthy
       mail-adapter:
-    image: ghcr.io/purple-idiot/picho-mail-adapter:${PICHO_IMAGE_TAG:-latest}
         condition: service_healthy
     networks:
       - picho_data
@@ -232,6 +231,7 @@ services:
 
   mail-adapter:
     profiles: ["mail"]
+    image: ghcr.io/purple-idiot/picho-mail-adapter:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile.mail-adapter
