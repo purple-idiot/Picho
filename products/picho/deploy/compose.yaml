@@ -22,6 +22,7 @@ services:
       start_period: 10s
 
   api:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile
@@ -81,6 +82,7 @@ services:
       start_period: 10s
 
   publisher:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile
@@ -117,6 +119,7 @@ services:
       disable: true
 
   mail-provisioner-worker:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     profiles: ["mail"]
     build:
       context: ../control-plane
@@ -138,6 +141,7 @@ services:
       db:
         condition: service_healthy
       mail-adapter:
+    image: ghcr.io/purple-idiot/picho-mail-adapter:${PICHO_IMAGE_TAG:-latest}
         condition: service_healthy
     networks:
       - picho_data
@@ -184,6 +188,7 @@ services:
       start_period: 15s
 
   postfix:
+    image: ghcr.io/purple-idiot/picho-postfix:${PICHO_IMAGE_TAG:-latest}
     profiles: ["mail"]
     build:
       context: ./postfix
@@ -274,6 +279,7 @@ services:
       start_period: 10s
 
   dovecot:
+    image: ghcr.io/purple-idiot/picho-dovecot:${PICHO_IMAGE_TAG:-latest}
     profiles: ["mail"]
     build:
       context: ./dovecot
@@ -321,6 +327,7 @@ services:
       start_period: 15s
 
   mail-operations-worker:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     profiles: ["mail"]
     build:
       context: ../control-plane
@@ -404,6 +411,7 @@ services:
       start_period: 30s
 
   notification-worker:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile
@@ -442,6 +450,7 @@ services:
       disable: true
 
   sla-worker:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile
@@ -470,6 +479,7 @@ services:
       disable: true
 
   origin:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile
