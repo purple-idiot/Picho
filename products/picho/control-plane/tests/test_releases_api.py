@@ -59,6 +59,8 @@ class ReleaseArchiveTests(unittest.TestCase):
 
 class CustomerReleaseApiTests(unittest.TestCase):
     def setUp(self):
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         self.tenant_id = str(uuid4())
         token = issue_access_token("customer@example.test", "customer",
@@ -67,6 +69,7 @@ class CustomerReleaseApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
 
     @patch("app.main.store_release")
     def test_upload_is_scoped_to_customer_tenant(self, store):
