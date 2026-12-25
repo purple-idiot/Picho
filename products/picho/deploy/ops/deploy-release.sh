@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 DEPLOY_DIR="$REPO_DIR/products/picho/deploy"
 ENV_FILE="${PICHO_ENV_FILE:-$DEPLOY_DIR/.env}"
-BACKUP_DIR="${PICHO_BACKUP_DIR:-/var/backups/picho}"
+BACKUP_DIR="${PICHO_BACKUP_DIR:-${HOME}/.local/share/picho/backups}"
 BRANCH="feature/picho-hosting"
 COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
 
