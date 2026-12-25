@@ -17,6 +17,8 @@ class SupportTicketApiTests(unittest.TestCase):
             "PICHO_AUTH_SECRET": "test-only-secret-with-at-least-32-bytes",
         })
         self.env.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         self.tenant_id = str(uuid4())
         self.customer_token = issue_access_token(
@@ -28,6 +30,7 @@ class SupportTicketApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
         self.env.stop()
 
     def test_customer_can_create_ticket_in_own_tenant(self):
