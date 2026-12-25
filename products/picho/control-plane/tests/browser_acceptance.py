@@ -125,6 +125,7 @@ def main() -> int:
                     })();"""
                 )
                 customer.goto(BASE_URL, wait_until="networkidle")
+                customer.locator('[data-login-portal="customer"]').click()
                 customer.locator("#password-reset-email").fill(email)
                 customer.locator("#picho-password-reset-request button[type=submit]").click()
                 customer.wait_for_function("""() => {
@@ -170,20 +171,20 @@ def main() -> int:
                 customer.get_by_role("heading", name="Email verified").wait_for()
 
                 customer.goto(BASE_URL, wait_until="networkidle")
-                customer.locator("#customer-email").fill(email)
-                customer.locator("#customer-password").fill("browser-acceptance-password")
+                customer.locator("#picho-email").fill(email)
+                customer.locator("#picho-password").fill("browser-acceptance-password")
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customers/token") and response.request.method == "POST",
                     timeout=30000,
                 ) as login_response_info:
-                    customer.locator("#picho-customer-login button[type=submit]").click()
+                    customer.locator("#picho-login-form button[type=submit]").click()
                 login_response = login_response_info.value
                 try:
                     login_body = login_response.json()
                 except Exception:
                     login_body = login_response.text()
                 if login_response.status != 200:
-                    feedback = customer.locator("#customer-login-error").inner_text()
+                    feedback = customer.locator("#picho-login-error").inner_text()
                     raise AssertionError(
                         "Customer login API rejected verified account: HTTP "
                         + str(login_response.status) + " body=" + str(login_body)
