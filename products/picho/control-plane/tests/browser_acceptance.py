@@ -621,6 +621,40 @@ def main() -> int:
                 operator.get_by_role("heading", name="Overview").wait_for()
                 operator.get_by_text(email).wait_for()
 
+                # Exercise the restored operator customer provisioning workflow and account lifecycle.
+                provisioned_email = "operator-created-" + os.urandom(5).hex() + "@example.test"
+                provisioned_slug = "operator-created-" + os.urandom(5).hex()
+                operator.locator('button[data-page="customers"]').click()
+                operator.locator("#picho-show-customer-create").click()
+                operator.locator("#admin-customer-email").fill(provisioned_email)
+                operator.locator("#admin-customer-password").fill("operator-created-customer-password")
+                operator.locator("#admin-workspace-name").fill("Operator Created Workspace")
+                operator.locator("#admin-workspace-slug").fill(provisioned_slug)
+                with operator.expect_response(
+                    lambda response: response.url.endswith("/api/v1/admin/customers")
+                    and response.request.method == "POST",
+                    timeout=30000,
+                ) as provision_response_info:
+                    operator.locator("#picho-admin-customer-form button[type=submit]").click()
+                provision_response = provision_response_info.value
+                if provision_response.status != 202:
+                    raise AssertionError(
+                        "Operator customer provisioning failed: HTTP "
+                        + str(provision_response.status) + " body=" + provision_response.text()
+                    )
+                operator.locator("#admin-customer-feedback").get_by_text(
+                    "Verification email sent", exact=False
+                ).wait_for(timeout=15000)
+                provisioned_row = operator.locator("#picho-admin-list tr").filter(has_text=provisioned_email)
+                provisioned_row.wait_for(timeout=15000)
+                operator.once("dialog", lambda dialog: dialog.accept("Browser acceptance suspension test."))
+                provisioned_row.locator('[data-admin-customer-status][data-next-status="suspended"]').click()
+                operator.locator("#toast").get_by_text("Customer account suspended").wait_for()
+                provisioned_row = operator.locator("#picho-admin-list tr").filter(has_text=provisioned_email)
+                operator.once("dialog", lambda dialog: dialog.accept("Browser acceptance reactivation test."))
+                provisioned_row.locator('[data-admin-customer-status][data-next-status="active"]').click()
+                operator.locator("#toast").get_by_text("Customer account active").wait_for()
+
                 # Exercise the operator complaint and alert panels in a real browser.
                 operator.locator('button[data-page="mail"]').click()
                 operator.locator("#mail-complaint-form").wait_for()
@@ -705,7 +739,9 @@ def main() -> int:
                 alert_row = operator.locator("tr").filter(has_text=alert_title)
                 alert_row.get_by_text("pending", exact=False).wait_for()
 
-                print("Picho browser acceptance passed: customer registration, website edit/delete/suspend/reactivate, domain TXT copy/reassignment/regeneration/verification/disable/delete, publication failure/retry/rollback, deployment intent edit/cancel/retry, operator visibility, mail complaint triage, and alert lifecycle.")
+                operator.locator("#picho-logout").click()
+                operator.locator("#picho-login-form").wait_for(timeout=15000)
+                print("Picho browser acceptance passed: customer registration, operator customer provisioning and account lifecycle, login/logout, website edit/delete/suspend/reactivate, domain TXT copy/reassignment/regeneration/verification/disable/delete, publication failure/retry/rollback, deployment intent edit/cancel/retry, operator visibility, mail complaint triage, and alert lifecycle.")
                 browser.close()
         finally:
             try:
