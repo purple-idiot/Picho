@@ -388,7 +388,7 @@ def customer_rollback_release(
     site_id: UUID, release_id: UUID, identity: dict = Depends(customer_identity)
 ) -> dict[str, object]:
     try:
-        result = rollback_release(identity["tenant_id"], site_id, release_id)
+        result = rollback_release(identity["tenant_id"], site_id, release_id, identity["sub"])
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
