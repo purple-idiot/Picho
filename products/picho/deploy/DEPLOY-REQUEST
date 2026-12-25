@@ -2,3 +2,4 @@ Deploy requested. Run CI, publish images, and deploy this exact commit after app
 Retry after correcting known_hosts newline handling.
 Deployment retry after fast-forward checkout fix (a8441cf74444b9cfe93426a2a20df3ac87e0407e).
 Retry deployment with remote-side diagnostics enabled (ba09fdaf6e71db31a7e582dbb970a03f95710425).
+Retry after correcting known_hosts newline escaping (d32d82a05a669d50b0c2e0f7975cc1aa126302b8).
