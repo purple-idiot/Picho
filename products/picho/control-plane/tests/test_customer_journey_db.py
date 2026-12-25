@@ -79,20 +79,22 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         self.paths.stop()
         self.temp.cleanup()
 
-    @patch("app.main.send_verification_email")
-    def test_register_verify_login_publish_and_rollback_customer_site(self, send_email):
+    def test_operator_provision_login_publish_and_rollback_customer_site(self):
         email = "journey-" + self.id().split(".")[-1].replace("_", "-") + "@example.test"
         slug = "journey-" + os.urandom(5).hex()
-        registration = self.client.post("/api/v1/customers/register", json={
+        from app.auth import issue_access_token
+        operator_token = issue_access_token(
+            "operator-e2e@example.test", "operator", SECRET
+        )
+        provisioning = self.client.post("/api/v1/admin/customers", json={
             "email": email,
             "password": "a-strong-e2e-password",
             "workspace_name": "Picho E2E Workspace",
             "workspace_slug": slug,
-        })
-        self.assertEqual(registration.status_code, 202, registration.text)
-        self.assertEqual(registration.json()["status"], "verification_required")
-        send_email.assert_called_once()
-        verification_token = send_email.call_args.args[1]
+            "hosting_plan_slug": "picho-test-shared",
+        }, headers={"Authorization": "Bearer " + operator_token})
+        self.assertEqual(provisioning.status_code, 201, provisioning.text)
+        self.assertEqual(provisioning.json()["status"], "active")
 
         import psycopg
         with psycopg.connect(
@@ -105,11 +107,7 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             with connection.cursor() as cursor:
                 cursor.execute("SELECT id FROM picho_customers WHERE email=%s", (email,))
                 self.customer_id = str(cursor.fetchone()[0])
-        self.tenant_id = registration.json()["customer"]["tenant_id"]
-
-        verified = self.client.post("/api/v1/customers/verify-email",
-                                    data={"token": verification_token})
-        self.assertEqual(verified.status_code, 200, verified.text)
+        self.tenant_id = provisioning.json()["customer"]["tenant_id"]
         login = self.client.post("/api/v1/customers/token", json={
             "email": email, "password": "a-strong-e2e-password",
         })
