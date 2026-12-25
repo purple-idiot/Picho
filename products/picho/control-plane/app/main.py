@@ -27,7 +27,7 @@ from app.deployments import create_deployment, get_deployment, list_deployments,
 from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_site, update_site, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
 from app.schemas import DeploymentRequest
 from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
-from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, admin_delete_domain
+from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, disable_customer_domain, delete_disabled_domain, admin_delete_domain
 from app.publishing import enqueue_publication, publication_status, rollback_release
 from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit
 from app.email_delivery import send_verification_email
@@ -281,6 +281,20 @@ def customer_regenerate_domain_token(domain_id: UUID, identity: dict = Depends(c
 def customer_delete_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
     if not delete_pending_domain(identity["tenant_id"], domain_id, identity["sub"]):
         raise HTTPException(status_code=409, detail="domain_not_found_or_already_verified")
+    return {"deleted": True, "domain_id": str(domain_id)}
+
+@app.post("/api/v1/customer/domains/{domain_id}/disable", tags=["customer domains"])
+def customer_disable_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    result = disable_customer_domain(identity["tenant_id"], domain_id, identity["sub"])
+    if result is None:
+        raise HTTPException(status_code=409, detail="verified_domain_not_found_or_already_disabled")
+    return result
+
+
+@app.delete("/api/v1/customer/domains/{domain_id}/disabled", tags=["customer domains"])
+def customer_delete_disabled_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    if not delete_disabled_domain(identity["tenant_id"], domain_id, identity["sub"]):
+        raise HTTPException(status_code=409, detail="domain_must_be_disabled_before_deletion")
     return {"deleted": True, "domain_id": str(domain_id)}
 
 
