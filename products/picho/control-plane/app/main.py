@@ -23,7 +23,7 @@ from app.auth import (
     current_identity,
     issue_access_token,
 )
-from app.deployments import create_deployment, get_deployment, list_deployments, list_all_deployments, count_all_deployments
+from app.deployments import (create_deployment, get_deployment, list_deployments, list_all_deployments, count_all_deployments, update_deployment, cancel_deployment, retry_deployment, list_deployment_events)
 from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_site, update_site, delete_empty_site, transition_site_status, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
 from app.schemas import DeploymentRequest
 from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
@@ -915,6 +915,52 @@ def read_deployment(
     if record is None:
         raise HTTPException(status_code=404, detail="deployment_not_found")
     return record
+
+
+
+@app.patch("/api/v1/deployments/{deployment_id}", tags=["deployments"])
+def edit_deployment(deployment_id: UUID, request: DeploymentRequest, identity: dict = Depends(current_identity)) -> dict[str, object]:
+    tenant_id = identity.get("tenant_id", identity["sub"])
+    try:
+        record = update_deployment(tenant_id, deployment_id, request, identity["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    return {**record, "provisioning_enabled": False}
+
+
+@app.post("/api/v1/deployments/{deployment_id}/cancel", tags=["deployments"])
+def stop_deployment_intent(deployment_id: UUID, identity: dict = Depends(current_identity)) -> dict[str, object]:
+    tenant_id = identity.get("tenant_id", identity["sub"])
+    try:
+        record = cancel_deployment(tenant_id, deployment_id, identity["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    return {**record, "provisioning_enabled": False}
+
+
+@app.post("/api/v1/deployments/{deployment_id}/retry", tags=["deployments"])
+def retry_deployment_intent(deployment_id: UUID, identity: dict = Depends(current_identity)) -> dict[str, object]:
+    tenant_id = identity.get("tenant_id", identity["sub"])
+    try:
+        record = retry_deployment(tenant_id, deployment_id, identity["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    return {**record, "provisioning_enabled": False}
+
+
+@app.get("/api/v1/deployments/{deployment_id}/events", tags=["deployments"])
+def read_deployment_events(deployment_id: UUID, identity: dict = Depends(current_identity)) -> list[dict[str, object]]:
+    tenant_id = identity.get("tenant_id", identity["sub"])
+    events = list_deployment_events(tenant_id, deployment_id)
+    if events is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    return events
 
 
 app.include_router(mail_router)
