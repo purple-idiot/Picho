@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+TARGET_COMMIT="${1:-}"
+if [[ ! "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Usage: $0 <40-character-commit-sha>" >&2
+  exit 2
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+DEPLOY_DIR="$REPO_DIR/products/picho/deploy"
+ENV_FILE="${PICHO_ENV_FILE:-$DEPLOY_DIR/.env}"
+BACKUP_DIR="${PICHO_BACKUP_DIR:-/var/backups/picho}"
+BRANCH="feature/picho-hosting"
+COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
+
+if [[ ! -f "$ENV_FILE" || -L "$ENV_FILE" ]]; then
+  echo "Missing or unsafe deployment environment file: $ENV_FILE" >&2
+  exit 1
+fi
+if [[ "$(stat -c '%a' "$ENV_FILE")" != "600" ]]; then
+  echo "Deployment .env must have permissions 0600." >&2
+  exit 1
+fi
+if [[ "$(git -C "$REPO_DIR" branch --show-current)" != "$BRANCH" ]]; then
+  echo "Refusing deployment: repository is not on $BRANCH." >&2
+  exit 1
+fi
+if [[ -n "$(git -C "$REPO_DIR" status --porcelain)" ]]; then
+  echo "Refusing deployment: repository working tree is not clean." >&2
+  exit 1
+fi
+
+echo "Fetching the approved Picho branch."
+git -C "$REPO_DIR" fetch --no-tags origin "$BRANCH"
+REMOTE_COMMIT="$(git -C "$REPO_DIR" rev-parse FETCH_HEAD)"
+if [[ "$REMOTE_COMMIT" != "$TARGET_COMMIT" ]]; then
+  echo "Refusing deployment: requested commit is not the current remote branch head." >&2
+  echo "Requested: $TARGET_COMMIT" >&2
+  echo "Remote:    $REMOTE_COMMIT" >&2
+  exit 1
+fi
+git -C "$REPO_DIR" merge --ff-only "$REMOTE_COMMIT"
+if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$TARGET_COMMIT" ]]; then
+  echo "Repository did not advance to the requested commit." >&2
+  exit 1
+fi
+
+export PICHO_IMAGE_TAG="$TARGET_COMMIT"
+"${COMPOSE[@]}" config --quiet
+
+echo "Pulling commit-pinned Picho service images."
+"${COMPOSE[@]}" pull api publisher notification-worker sla-worker origin
+
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP="$BACKUP_DIR/picho-predeploy-$STAMP-$TARGET_COMMIT.dump"
+TEMP="$BACKUP.tmp.$$"
+trap 'rm -f "$TEMP"' EXIT
+
+echo "Creating a pre-deployment PostgreSQL backup."
+"${COMPOSE[@]}" exec -T db pg_dump -U picho -d picho --format=custom --no-owner --no-acl > "$TEMP"
+if [[ ! -s "$TEMP" ]]; then
+  echo "Database backup is empty; aborting deployment." >&2
+  exit 1
+fi
+mv "$TEMP" "$BACKUP"
+chmod 600 "$BACKUP"
+(
+  cd "$BACKUP_DIR"
+  sha256sum "$(basename "$BACKUP")" > "$BACKUP.sha256"
+)
+chmod 600 "$BACKUP.sha256"
+"${COMPOSE[@]}" exec -T db pg_restore --list < "$BACKUP" >/dev/null
+(
+  cd "$BACKUP_DIR"
+  sha256sum --check "$(basename "$BACKUP").sha256"
+)
+echo "Verified pre-deployment backup: $BACKUP"
+
+echo "Applying checksum-verified database migrations."
+"${COMPOSE[@]}" exec -T db sh /usr/local/bin/picho-migrate
+
+echo "Starting services with the exact published image tag."
+"${COMPOSE[@]}" up -d --no-build
+
+wait_for_health() {
+  local service="$1" id status attempt
+  id="$("${COMPOSE[@]}" ps -q "$service")"
+  if [[ -z "$id" ]]; then
+    echo "Service container not found: $service" >&2
+    return 1
+  fi
+  for attempt in $(seq 1 30); do
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")"
+    if [[ "$status" == "healthy" || "$status" == "running" ]]; then
+      echo "PASS: $service is $status"
+      return 0
+    fi
+    if [[ "$status" == "unhealthy" || "$status" == "exited" || "$status" == "dead" ]]; then
+      echo "FAIL: $service is $status" >&2
+      "${COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
+      return 1
+    fi
+    sleep 5
+    id="$("${COMPOSE[@]}" ps -q "$service")"
+  done
+  echo "Timed out waiting for $service health." >&2
+  "${COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
+  return 1
+}
+
+wait_for_health db
+wait_for_health api
+wait_for_health origin
+wait_for_health nginx
+curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/live >/dev/null
+
+echo "Deployment succeeded."
+echo "Commit: $TARGET_COMMIT"
+echo "Backup: $BACKUP"
+"${COMPOSE[@]}" ps
