@@ -1,6 +1,6 @@
 """Customer account and tenant-owned site persistence for PH-05."""
 from __future__ import annotations
-import hashlib, hmac, os, re, secrets
+import hashlib, hmac, json, os, re, secrets
 from typing import Any
 from uuid import uuid4
 import psycopg
@@ -108,7 +108,7 @@ def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str, a
                     (site_id,tenant_id,action,actor,details)
                     VALUES (%s,%s,'metadata_updated',%s,%s::jsonb)""",
                     (site_id, tenant_id, actor,
-                     __import__("json").dumps({"name": normalized_name, "slug": slug, "plan": plan})))
+                     json.dumps({"name": normalized_name, "slug": slug, "plan": plan})))
             return record
 
 
