@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 from psycopg.rows import dict_row
@@ -93,9 +94,9 @@ def set_customer_account_status(
 
             cursor.execute(
                 """INSERT INTO picho_customer_account_audit
-                    (customer_id, previous_status, new_status, actor, reason)
-                 VALUES (%s, %s, %s, %s, %s)""",
-                (customer_id, previous, target_status, actor.strip(), normalized_reason),
+                    (id, customer_id, previous_status, new_status, actor, reason)
+                 VALUES (%s, %s, %s, %s, %s, %s)""",
+                (str(uuid4()), customer_id, previous, target_status, actor.strip(), normalized_reason),
             )
 
     return {
