@@ -44,6 +44,7 @@ class PichoAuthenticationTests(unittest.TestCase):
         self.assertEqual(payload["token_type"], "bearer")
         self.assertEqual(payload["expires_in"], 3600)
         self.assertTrue(payload["access_token"])
+        self.assertTrue(payload["access_token"] and verify_access_token(payload["access_token"], "test-only-secret-with-at-least-32-bytes").get("sid"))
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.headers["pragma"], "no-cache")
 
@@ -54,6 +55,28 @@ class PichoAuthenticationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()["detail"], "invalid_credentials")
+
+    @patch("app.main.revoke_session", return_value=True)
+    def test_logout_revokes_current_session(self, revoke):
+        login = self.client.post("/api/v1/auth/token", json={
+            "email": "operator@example.test", "password": "a-long-test-password",
+        })
+        token = login.json()["access_token"]
+        response = self.client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "logged_out"})
+        revoke.assert_called_once()
+
+    @patch("app.main.revoke_all_sessions", return_value=3)
+    def test_logout_all_revokes_every_session(self, revoke):
+        login = self.client.post("/api/v1/auth/token", json={
+            "email": "operator@example.test", "password": "a-long-test-password",
+        })
+        token = login.json()["access_token"]
+        response = self.client.post("/api/v1/auth/logout-all", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "logged_out", "revoked_sessions": 3})
+        revoke.assert_called_once()
 
     def test_identity_endpoint_requires_bearer_token(self):
         response = self.client.get("/api/v1/auth/me")
