@@ -21,6 +21,8 @@ class DomainValidationTests(unittest.TestCase):
 
 class CustomerDomainApiTests(unittest.TestCase):
     def setUp(self):
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         tenant_id = str(uuid4())
         token = issue_access_token("customer@example.test", "customer",
@@ -30,6 +32,7 @@ class CustomerDomainApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
 
     @patch("app.main.create_domain")
     def test_create_domain_is_tenant_scoped(self, create):
