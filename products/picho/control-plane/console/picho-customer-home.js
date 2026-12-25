@@ -4,6 +4,7 @@
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c =>
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const date = value => value ? new Date(value).toLocaleDateString() : "—";
+  let customerHomeRenderSequence = 0;
   const api = async path => {
     const headers = new Headers();
     const token = sessionStorage.getItem("picho.operator.token");
@@ -14,8 +15,11 @@
     return data;
   };
   async function renderCustomerHome() {
+    if (state.mode !== "customer" || state.page !== "overview") { customerHomeRenderSequence += 1; return; }
+    const renderSequence = ++customerHomeRenderSequence;
+    const isCurrent = () => renderSequence === customerHomeRenderSequence && state.mode === "customer" && state.page === "overview";
     const host = document.getElementById("page-content");
-    if (!host || state.mode !== "customer" || state.page !== "overview") return;
+    if (!host) return;
     host.innerHTML = '<div class="panel"><div class="panel-head"><div class="panel-title">Loading your workspace…</div></div></div>';
     const results = await Promise.allSettled([
       api("/api/v1/customer/workspace"),
@@ -23,6 +27,7 @@
       api("/api/v1/customer/domains"),
       api("/api/v1/customer/tickets")
     ]);
+    if (!isCurrent()) return;
     const [workspaceResult, sitesResult, domainsResult, ticketsResult] = results;
     const workspace = workspaceResult.status === "fulfilled" ? workspaceResult.value : {};
     const sites = sitesResult.status === "fulfilled" ? sitesResult.value : [];
@@ -32,6 +37,7 @@
     const openTickets = tickets.filter(t => !["resolved","closed"].includes(t.status));
     const verifiedDomains = domains.filter(d => d.status === "verified");
     const publicationResults = await Promise.allSettled(sites.map(s => api("/api/v1/customer/sites/" + encodeURIComponent(s.id) + "/publications")));
+    if (!isCurrent()) return;
     const liveSites = publicationResults.filter(x => x.status === "fulfilled" && x.value.some(p => p.is_live)).length;
     const card = (label,value,note,icon) =>
       '<div class="stat"><div class="stat-head"><span>' + label + '</span><span class="stat-icon">' + icon +
@@ -72,6 +78,7 @@
   window.renderPage = function() {
     previousRender();
     if (state.mode === "customer" && state.page === "overview") renderCustomerHome();
+    else customerHomeRenderSequence += 1;
   };
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-customer-page]");

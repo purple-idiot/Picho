@@ -9,6 +9,10 @@
   let selectedTicket = "";
   let currentRules = [];
   let editingRule = "";
+  let slaRenderSequence = 0;
+  let slaRulesRenderSequence = 0;
+  let slaRuleAuditSequence = 0;
+  let slaTicketAuditSequence = 0;
   async function opsApi(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (opsToken()) headers.set("Authorization", "Bearer " + opsToken());
@@ -30,6 +34,9 @@
     return '<span class="status ' + tone + '">' + esc(label) + '</span>';
   };
   async function renderSla() {
+    if (state.page !== "sla" || state.mode !== "admin") { slaRenderSequence += 1; return; }
+    const renderSequence = ++slaRenderSequence;
+    const isCurrent = () => renderSequence === slaRenderSequence && state.page === "sla" && state.mode === "admin";
     document.getElementById("crumb").textContent = "SLA monitor";
     document.getElementById("page-title").textContent = "Support SLA monitor";
     document.getElementById("page-description").textContent =
@@ -47,6 +54,7 @@
         opsApi("/api/v1/admin/support/sla/tickets?bucket=" + encodeURIComponent(bucket) +
           "&limit=100&offset=0&approaching_minutes=" + approachingMinutes)
       ]);
+      if (!isCurrent()) return;
       const metrics = [
         ["ACTIVE", summary.active], ["PAUSED", summary.paused], ["BREACHED", summary.breached],
         ["APPROACHING", summary.approaching], ["ON TRACK", summary.on_track],
@@ -92,10 +100,13 @@
         '<div id="sla-audit-panel"></div><p id="sla-feedback" role="status" style="padding:12px"></p></div>';
       if (selectedTicket) loadAudit(selectedTicket);
     } catch (error) {
-      host.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
+      if (isCurrent()) host.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
     }
   }
   async function renderSlaRules() {
+    if (state.page !== "sla-rules" || state.mode !== "admin") { slaRulesRenderSequence += 1; return; }
+    const renderSequence = ++slaRulesRenderSequence;
+    const isCurrent = () => renderSequence === slaRulesRenderSequence && state.page === "sla-rules" && state.mode === "admin";
     document.getElementById("crumb").textContent = "SLA rules";
     document.getElementById("page-title").textContent = "SLA warning and escalation rules";
     document.getElementById("page-description").textContent =
@@ -108,6 +119,7 @@
     host.innerHTML = '<div class="panel"><div class="panel-title">Loading SLA rules…</div></div>';
     try {
       currentRules = await opsApi("/api/v1/admin/support/sla/rules");
+      if (!isCurrent()) return;
       const rows = currentRules.map(rule =>
         '<tr><td>' + esc(rule.priority) + '</td><td>' + esc(rule.metric) + '</td><td>' +
         esc(rule.trigger_type.replaceAll("_"," ")) + '</td><td>' +
@@ -150,21 +162,26 @@
       }
       loadRuleAudit();
     } catch (error) {
-      host.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
+      if (isCurrent()) host.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
     }
   }
   async function loadRuleAudit() {
+    if (state.page !== "sla-rules" || state.mode !== "admin") return;
+    const renderSequence = slaRulesRenderSequence;
+    const auditSequence = ++slaRuleAuditSequence;
+    const isCurrent = () => auditSequence === slaRuleAuditSequence && renderSequence === slaRulesRenderSequence && state.page === "sla-rules" && state.mode === "admin";
     const host = document.getElementById("sla-rule-audit");
     if (!host) return;
     try {
       const events = await opsApi("/api/v1/admin/support/sla/rules/audit?limit=50");
+      if (!isCurrent()) return;
       host.innerHTML = events.length ? '<div class="table-wrap"><table><thead><tr><th>CHANGE</th><th>RULE</th><th>OPERATOR</th><th>NEW VALUES</th><th>TIME</th></tr></thead><tbody>' +
         events.map(event => '<tr><td>' + esc(event.action) + '</td><td>' + esc(event.rule_id) +
           '</td><td>' + esc(event.actor_identifier) + '</td><td>' + esc(JSON.stringify(event.new_values || {})) +
           '</td><td>' + esc(date(event.occurred_at)) + '</td></tr>').join("") +
         '</tbody></table></div>' : '<p style="padding:14px">No rule changes recorded.</p>';
     } catch (error) {
-      host.innerHTML = '<p class="notice api-error">' + esc(error.message) + '</p>';
+      if (isCurrent()) host.innerHTML = '<p class="notice api-error">' + esc(error.message) + '</p>';
     }
   }
   async function saveRule(event) {
@@ -205,12 +222,17 @@
     }
   }
   async function loadAudit(ticketId) {
+    if (state.page !== "sla" || state.mode !== "admin") return;
+    const renderSequence = slaRenderSequence;
+    const auditSequence = ++slaTicketAuditSequence;
+    const isCurrent = () => auditSequence === slaTicketAuditSequence && renderSequence === slaRenderSequence && state.page === "sla" && state.mode === "admin";
     const panel = document.getElementById("sla-audit-panel");
     if (!panel) return;
     panel.innerHTML = '<div class="panel-sub" style="padding:14px">Loading escalation history…</div>';
     try {
       const events = await opsApi("/api/v1/admin/support/sla/tickets/" +
         encodeURIComponent(ticketId) + "/audit?limit=100");
+      if (!isCurrent()) return;
       panel.innerHTML = '<div style="padding:16px;border-top:1px solid #e6ebf1"><div class="panel-title">SLA audit and escalation history</div>' +
         '<div class="panel-sub">Ticket ' + esc(ticketId) + '</div>' +
         (events.length ? '<div class="table-wrap"><table><thead><tr><th>EVENT</th><th>ACTOR</th><th>DETAILS</th><th>TIME</th></tr></thead><tbody>' +
@@ -220,14 +242,16 @@
             esc(date(event.occurred_at)) + '</td></tr>').join("") +
           '</tbody></table></div>' : '<p>No SLA audit events recorded.</p>') + '</div>';
     } catch (error) {
-      panel.innerHTML = '<p class="notice api-error">' + esc(error.message) + '</p>';
+      if (isCurrent()) panel.innerHTML = '<p class="notice api-error">' + esc(error.message) + '</p>';
     }
   }
   const priorRender = window.renderPage;
   window.renderPage = function() {
     priorRender();
     if (state.page === "sla" && state.mode === "admin") renderSla();
+    else slaRenderSequence += 1;
     if (state.page === "sla-rules" && state.mode === "admin") renderSlaRules();
+    else slaRulesRenderSequence += 1;
   };
   addSlaNav();
   document.addEventListener("submit", event => {

@@ -5,6 +5,7 @@
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const ticketDate = value => value ? new Date(value).toLocaleString() : "—";
   let selectedTicket = null;
+  let ticketRenderSequence = 0;
   async function ticketApi(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (ticketToken()) headers.set("Authorization", "Bearer " + ticketToken());
@@ -41,7 +42,11 @@
     await renderTickets();
   }
   async function renderTickets() {
+    if (state.page !== "tickets") { ticketRenderSequence += 1; return; }
     const isAdmin = state.mode === "admin";
+    const renderSequence = ++ticketRenderSequence;
+    const isCurrent = () => renderSequence === ticketRenderSequence &&
+      state.page === "tickets" && state.mode === (isAdmin ? "admin" : "customer");
     document.getElementById("crumb").textContent = "Support tickets";
     document.getElementById("page-title").textContent = isAdmin ? "Support desk" : "Support";
     document.getElementById("page-description").textContent = isAdmin
@@ -54,6 +59,7 @@
     host.innerHTML = '<div class="panel"><div class="panel-head"><div><div class="panel-title">Loading support tickets…</div></div></div></div>';
     try {
       const rows = await ticketApi(isAdmin ? "/api/v1/admin/tickets" : "/api/v1/customer/tickets");
+      if (!isCurrent()) return;
       let list = '<div class="panel"><div class="panel-head"><div><div class="panel-title">' +
         (isAdmin ? "All customer tickets" : "Your support requests") +
         '</div><div class="panel-sub">' + rows.length + ' ticket(s)</div></div></div>';
@@ -82,6 +88,7 @@
         const endpoint = isAdmin ? "/api/v1/admin/tickets/" : "/api/v1/customer/tickets/";
         try {
           const t = await ticketApi(endpoint + encodeURIComponent(selectedTicket));
+          if (!isCurrent()) return;
           detail = '<div class="panel"><div class="panel-head"><div><div class="panel-title">' + ticketEsc(t.subject) +
             '</div><div class="panel-sub">Ticket ' + ticketEsc(t.id) + ' · ' + ticketEsc(t.created_by_email) +
             ' · ' + ticketEsc(t.category) + '</div></div><button class="btn" id="ticket-back">Back to list</button></div>' +
@@ -108,15 +115,17 @@
           detail = '<div class="notice api-error">' + ticketEsc(error.message) + '</div>';
         }
       }
+      if (!isCurrent()) return;
       host.innerHTML = detail + list + createForm;
     } catch (error) {
-      host.innerHTML = '<div class="notice api-error">' + ticketEsc(error.message) + '</div>';
+      if (isCurrent()) host.innerHTML = '<div class="notice api-error">' + ticketEsc(error.message) + '</div>';
     }
   }
   const priorRender = window.renderPage;
   window.renderPage = function() {
     priorRender();
     if (state.page === "tickets") renderTickets();
+    else ticketRenderSequence += 1;
   };
   ticketNav();
   document.addEventListener("click", event => {

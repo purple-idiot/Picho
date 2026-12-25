@@ -106,6 +106,24 @@ def main() -> int:
                 browser = playwright.chromium.launch(headless=True)
                 context = browser.new_context()
                 customer = context.new_page()
+                customer.add_init_script(
+                    """(() => {
+                      const originalFetch = window.fetch.bind(window);
+                      let mailDomainReads = 0;
+                      window.fetch = async (input, init = {}) => {
+                        const requestUrl = typeof input === "string" ? input : input.url;
+                        const requestMethod = String(init.method || input.method || "GET").toUpperCase();
+                        const url = new URL(requestUrl, window.location.href);
+                        if (url.pathname === "/api/v1/customer/mail/domains" && requestMethod === "GET") {
+                          mailDomainReads += 1;
+                          if (mailDomainReads === 2) {
+                            await new Promise(resolve => setTimeout(resolve, 2000));
+                          }
+                        }
+                        return originalFetch(input, init);
+                      };
+                    })();"""
+                )
                 customer.goto(BASE_URL, wait_until="networkidle")
 
                 customer.locator("#register-email").fill(email)
@@ -489,15 +507,95 @@ def main() -> int:
                 customer.locator('button[data-page="mail"]').click()
                 customer.locator("#mail-domain").wait_for()
                 customer.locator("#mail-domain").fill(mail_domain)
-                customer.locator("#mail-domain-form button[type=submit]").click()
-                customer.locator("#toast").get_by_text("Mail domain added.").wait_for()
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/mail/domains")
+                    and response.request.method == "GET",
+                    timeout=10000,
+                ) as delayed_mail_refresh:
+                    customer.locator("#mail-domain-form button[type=submit]").click()
+                    customer.locator("#toast").get_by_text("Mail domain added.").wait_for()
+                    customer.locator('button[data-page="deployments"]').click()
+                    customer.locator("#picho-deployment-form").wait_for()
+                    customer.locator("#picho-project-name").wait_for()
+                delayed_mail_refresh.value
+                customer.locator("#picho-project-name").wait_for()
+                customer.locator("#mail-domain-form").wait_for(state="detached")
 
+                # Exercise deployment intent edit/cancel/retry in the customer panel.
+                customer.locator("#picho-project-name").fill("browser-deploy-intent")
+                customer.locator("#picho-repository").fill("https://github.com/example/browser-deploy-intent")
+                customer.locator("#picho-branch").fill("main")
+                customer.locator("#picho-runtime").select_option("static")
+                customer.locator("#picho-plan").select_option("shared")
+                customer.locator("#picho-deployment-form button[type=submit]").click()
+                customer.locator("#picho-deployment-feedback").get_by_text("Workload execution is not enabled").wait_for()
+                deployment_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-deploy-intent")
+                deployment_row.wait_for()
+                deployment_id = deployment_row.locator("[data-edit-deployment]").get_attribute("data-edit-deployment")
+                edit_values = iter(("browser-deploy-intent-edited", "https://github.com/example/browser-deploy-intent", "release", "node", "dedicated"))
+                def accept_deployment_edit(dialog):
+                    dialog.accept(next(edit_values))
+                customer.on("dialog", accept_deployment_edit)
+                deployment_row.locator("[data-edit-deployment]").click()
+                customer.locator("#toast").get_by_text("Deployment intent updated").wait_for()
+                customer.remove_listener("dialog", accept_deployment_edit)
+                deployment_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-deploy-intent-edited")
+                deployment_row.wait_for()
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/deployments/" + deployment_id + "/cancel")
+                    and response.request.method == "POST"
+                ) as cancel_info:
+                    customer.once("dialog", lambda dialog: dialog.accept())
+                    deployment_row.locator("[data-cancel-deployment]").click()
+                if cancel_info.value.status != 200 or cancel_info.value.json().get("status") != "cancelled":
+                    raise AssertionError("Customer deployment intent cancellation did not complete")
+                customer.locator("#toast").get_by_text("Deployment intent cancelled").wait_for()
 
-                # Deployment-intent CRUD is not part of the current customer console contract.
-                # Assert the explicit not-yet-integrated state instead of testing obsolete selectors.
-                customer.locator('button[data-page="deployments"]').click()
-                customer.get_by_text("No deployment history loaded").wait_for()
-                customer.get_by_text("Deployment records and rollback actions will appear after connecting the deployment API.").wait_for()
+                # Retry is only offered for a failed intent; mark this synthetic intent failed as test setup.
+                customer.locator("#picho-project-name").fill("browser-retry-intent")
+                customer.locator("#picho-repository").fill("https://github.com/example/browser-retry-intent")
+                customer.locator("#picho-deployment-form button[type=submit]").click()
+                customer.locator("#picho-deployment-feedback").get_by_text("Workload execution is not enabled").wait_for()
+                retry_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-retry-intent")
+                retry_row.wait_for()
+                retry_id = retry_row.locator("[data-edit-deployment]").get_attribute("data-edit-deployment")
+                with psycopg.connect(row_factory=dict_row) as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            UPDATE picho_deployments
+                            SET status='failed', updated_at=NOW()
+                            WHERE id=%s AND request->>'name'='browser-retry-intent'
+                            RETURNING status
+                            """,
+                            (retry_id,),
+                        )
+                        forced_status = cursor.fetchone()
+                        if forced_status is None or forced_status["status"] != "failed":
+                            raise AssertionError(f"Could not prepare failed deployment retry fixture: {forced_status!r}")
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/deployments?limit=100")
+                    and response.request.method == "GET"
+                ) as refreshed_deployments:
+                    customer.locator("#picho-refresh-deployments").click()
+                refreshed_rows = refreshed_deployments.value.json()
+                refreshed_retry = next((row for row in refreshed_rows if str(row.get("id")) == retry_id), None)
+                if refreshed_retry is None or refreshed_retry.get("status") != "failed":
+                    raise AssertionError(
+                        "Deployment list API did not expose the failed retry fixture after refresh: "
+                        f"{refreshed_retry!r}"
+                    )
+                retry_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-retry-intent")
+                retry_row.locator("[data-retry-deployment]").wait_for()
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/deployments/" + retry_id + "/retry")
+                    and response.request.method == "POST"
+                ) as retry_info:
+                    customer.once("dialog", lambda dialog: dialog.accept())
+                    retry_row.locator("[data-retry-deployment]").click()
+                if retry_info.value.status != 200 or retry_info.value.json().get("status") != "queued":
+                    raise AssertionError("Failed deployment intent was not re-queued")
+                customer.locator("#toast").get_by_text("Deployment intent re-queued").wait_for()
 
                 # A separate browser session verifies the operator console independently.
                 operator = context.new_page()

@@ -15,15 +15,20 @@
   }
   const notify=(msg,error=false)=>typeof toast==="function"&&toast((error?"Error: ":"")+msg);
   const date=v=>v?new Date(v).toLocaleString():"—";
+  let mailRenderSequence=0;
   function panel(title,sub,body){return '<div class="panel"><div class="panel-head"><div><div class="panel-title">'+title+'</div><div class="panel-sub">'+sub+'</div></div></div>'+body+'</div>';}
   function field(label,id,type="text",placeholder="",required=true){return '<div class="field"><label for="'+id+'">'+label+'</label><input id="'+id+'" type="'+type+'" placeholder="'+placeholder+'" '+(required?"required":"")+'></div>';}
   async function customerMail() {
+    if(state.page!=="mail"||state.mode!=="customer"){mailRenderSequence+=1;return;}
+    const renderSequence=++mailRenderSequence;
+    const isCurrent=()=>renderSequence===mailRenderSequence&&state.page==="mail"&&state.mode==="customer";
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading Picho Mail…</div></div>';
     try{
       const [domains,boxes,aliases,settings]=await Promise.all([
         api("/api/v1/customer/mail/domains"),api("/api/v1/customer/mail/mailboxes"),
         api("/api/v1/customer/mail/aliases"),api("/api/v1/customer/mail/settings")]);
+      if(!isCurrent())return;
       const domainOptions=domains.filter(d=>["verified","active"].includes(d.status)&&d.dns_status==="verified").map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+'</option>').join("");
       const domainRows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>STATUS</th><th>DNS</th><th>DKIM</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td><span class="status '+(d.status==="verified"||d.status==="active"?"":"pending")+'">'+esc(d.status)+'</span></td><td>'+esc(d.dns_status||"unchecked")+'</td><td>'+esc(d.dkim_status||"not_configured")+'</td><td><button class="btn" data-mail-challenge="'+esc(d.id)+'">DNS setup</button> <button class="btn" data-mail-verify="'+esc(d.id)+'">Verify</button> <button class="btn" data-mail-dkim="'+esc(d.id)+'">Generate DKIM</button> <button class="btn" data-mail-dns-status="'+esc(d.id)+'">Check records</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No mail domains yet</h3><p>Add a domain you own, then publish its ownership TXT record before creating mailboxes.</p></div>';
@@ -41,9 +46,12 @@
         panel("Mail client settings","Use these settings in Outlook, Thunderbird or a mobile mail app.",
           '<div class="quick-list"><div class="quick-row"><div><b>IMAP</b><small>'+esc(settings.imap_host||"Not configured")+' · '+esc(settings.imap_port)+' · '+esc(settings.imap_security)+'</small></div></div><div class="quick-row"><div><b>SMTP submission</b><small>'+esc(settings.smtp_host||"Not configured")+' · '+esc(settings.smtp_port)+' · '+esc(settings.smtp_security)+'</small></div></div></div>'+
           (settings.webmail_url?'<div style="padding:0 18px 16px"><a class="btn primary" href="'+esc(settings.webmail_url)+'" target="_blank" rel="noopener noreferrer">Open webmail</a></div>':'<div class="notice">Webmail is not configured yet.</div>'));
-    }catch(e){host.innerHTML='<div class="notice">Could not load mail management: '+esc(e.message)+'</div>';}
+    }catch(e){if(isCurrent())host.innerHTML='<div class="notice">Could not load mail management: '+esc(e.message)+'</div>';}
   }
   async function adminMail(){
+    if(state.page!=="mail"||state.mode!=="admin"){mailRenderSequence+=1;return;}
+    const renderSequence=++mailRenderSequence;
+    const isCurrent=()=>renderSequence===mailRenderSequence&&state.page==="mail"&&state.mode==="admin";
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading mail operations…</div></div>';
     try{
@@ -52,6 +60,7 @@
         api("/api/v1/admin/mail/audit?limit=50"),api("/api/v1/admin/mail/domains?limit=100"),
         api("/api/v1/admin/mail/mailboxes?limit=100"),api("/api/v1/admin/mail/complaints?limit=50"),
         api("/api/v1/admin/mail/operations/alerts?limit=50")]);
+      if(!isCurrent())return;
       const stat=(label,value)=>'<div class="stat"><div class="stat-head"><span>'+label+'</span></div><div class="stat-value">'+esc(value)+'</div></div>';
       const jobRows=jobs.length?'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>ACTION</th><th>RESOURCE</th><th>STATUS</th><th>ATTEMPTS</th><th>ERROR</th></tr></thead><tbody>'+jobs.map(j=>'<tr><td>'+esc(date(j.created_at))+'</td><td>'+esc(j.action)+'</td><td><code>'+esc(j.resource_id)+'</code></td><td>'+esc(j.status)+'</td><td>'+esc(j.attempts)+'</td><td>'+esc(j.last_error_code||"—")+(j.status==="dead"?' <button class="btn" data-mail-retry="'+esc(j.id)+'">Retry</button>':'')+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No provisioning jobs have been queued.</p></div>';
       const auditRows=audit.length?'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>TENANT</th><th>ACTION</th><th>RESOURCE</th></tr></thead><tbody>'+audit.map(a=>'<tr><td>'+esc(date(a.occurred_at))+'</td><td><code>'+esc(a.tenant_id)+'</code></td><td>'+esc(a.action)+'</td><td><code>'+esc(a.resource_id)+'</code></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail audit events.</p></div>';
@@ -69,9 +78,10 @@
           '<form id="mail-complaint-form" class="form-row" style="flex-wrap:wrap"><div class="field"><label for="mail-complaint-target">Target domain or mailbox</label><select id="mail-complaint-target" required><option value="">Choose target</option>'+targetOptions+'</select></div><div class="field"><label for="mail-complaint-source">Source</label><select id="mail-complaint-source"><option value="provider_feedback_loop">Provider feedback loop</option><option value="customer_report">Customer report</option><option value="operator_report">Operator report</option><option value="external_provider">External provider</option></select></div><div class="field"><label for="mail-complaint-category">Category</label><select id="mail-complaint-category"><option>spam</option><option>phishing</option><option>malware</option><option>spoofing</option><option>abuse</option><option>delivery</option><option>other</option></select></div>'+field("Provider reference (optional)","mail-complaint-reference","text","Feedback ID",false)+field("Recipient address (optional)","mail-complaint-recipient","email","user@example.com",false)+'<div class="field" style="min-width:240px"><label for="mail-complaint-summary">Sanitized summary</label><textarea id="mail-complaint-summary" maxlength="1000" required></textarea></div><button class="btn primary" type="submit" style="align-self:end">Record complaint</button></form>'+complaintRows)+
         panel("Operations alerts","Provisioning backlog, dead-letter and expired-lease alerts. Email delivery is retried with backoff.",alertRows)+
         panel("Mail audit","Tenant-scoped lifecycle metadata. Credentials and message contents are excluded.",auditRows);
-    }catch(e){host.innerHTML='<div class="notice">Could not load mail operations: '+esc(e.message)+'</div>';}
+    }catch(e){if(isCurrent())host.innerHTML='<div class="notice">Could not load mail operations: '+esc(e.message)+'</div>';}
   }
   async function renderMail(){
+    if(state.page!=="mail"){mailRenderSequence+=1;return;}
     if(state.mode==="customer")await customerMail();
     else await adminMail();
   }
@@ -79,7 +89,7 @@
   adminNav.push({section:"OPERATIONS"},{page:"mail",icon:"✉",label:"Mail operations"});
   meta.mail=["Email","Manage hosted mail domains, mailboxes and aliases."];
   const prior=window.renderPage;
-  window.renderPage=function(){prior();if(state.page==="mail")renderMail();};
+  window.renderPage=function(){prior();if(state.page==="mail")renderMail();else mailRenderSequence+=1;};
   document.addEventListener("submit",async e=>{
     const f=e.target;
     try{

@@ -11,6 +11,7 @@
   let conversationStatus = "";
   let messageRows = [];
   let reconnecting = false;
+  let chatRenderSequence = 0;
 
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -75,27 +76,35 @@
       '<p id="live-chat-feedback" role="status" aria-live="polite"></p></div>';
   }
   async function openSession() {
+    if (state.page !== "live-chat") return;
+    const renderSequence = chatRenderSequence;
+    const mode = state.mode;
     disconnect();
     const path = state.mode === "admin"
       ? "/api/v1/admin/live-chat/conversations/" + encodeURIComponent(activeConversation.id) + "/connect"
       : "/api/v1/customer/live-chat/session";
     const result = await api(path, {method:"POST"});
+    if (renderSequence !== chatRenderSequence || state.page !== "live-chat" || state.mode !== mode) return;
     activeConversation = result.conversation;
     conversationStatus = activeConversation.status;
     messageRows = activeConversation.messages || [];
     lastSequence = Number(result.last_sequence || 0);
     renderChat();
+    const socketRenderSequence = chatRenderSequence;
+    const isCurrentSocket = () => socketRenderSequence === chatRenderSequence && state.page === "live-chat" && state.mode === mode;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     const url = scheme + "//" + location.host + "/api/v1/live-chat/ws?token=" +
       encodeURIComponent(result.socket_token) + "&after=" + lastSequence;
     socketState = "connecting";
     socket = new WebSocket(url);
     socket.onopen = () => {
+      if (!isCurrentSocket()) return;
       socketState = "connected";
       const node = document.getElementById("live-chat-feedback");
       if (node) node.textContent = "Live connection established.";
     };
     socket.onmessage = event => {
+      if (!isCurrentSocket()) return;
       let data;
       try { data = JSON.parse(event.data); } catch (_) { return; }
       if (data.type === "message" && data.message) {
@@ -115,10 +124,12 @@
       }
     };
     socket.onerror = () => {
+      if (!isCurrentSocket()) return;
       const node = document.getElementById("live-chat-feedback");
       if (node) node.textContent = "Live connection interrupted. Reconnect to continue.";
     };
     socket.onclose = event => {
+      if (!isCurrentSocket()) return;
       socketState = "disconnected";
       const node = document.getElementById("live-chat-feedback");
       if (node && event.code !== 1000) node.textContent =
@@ -126,7 +137,10 @@
     };
   }
   async function renderChat() {
+    if (state.page !== "live-chat") { chatRenderSequence += 1; return; }
+    const renderSequence = ++chatRenderSequence;
     const admin = state.mode === "admin";
+    const isCurrent = () => renderSequence === chatRenderSequence && state.page === "live-chat" && state.mode === (admin ? "admin" : "customer");
     document.getElementById("crumb").textContent = "Live chat";
     document.getElementById("page-title").textContent = admin ? "Live support" : "Live chat";
     document.getElementById("page-description").textContent = admin
@@ -155,6 +169,7 @@
       '<div id="live-chat-queue" class="table-wrap"><p style="padding:18px">Loading conversations…</p></div></div>';
     try {
       const rows = await api("/api/v1/admin/live-chat/conversations?limit=200");
+      if (!isCurrent()) return;
       const active = rows.filter(row => row.status !== "closed");
       const queue = document.getElementById("live-chat-queue");
       if (!queue) return;
@@ -167,6 +182,7 @@
           esc(row.id) + '">Open</button></td></tr>').join("") +
         '</tbody></table>' : '<div class="empty"><h3>No active conversations</h3><p>New customer chats will appear here.</p></div>';
     } catch (error) {
+      if (!isCurrent()) return;
       const queue = document.getElementById("live-chat-queue");
       if (queue) queue.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
     }
@@ -174,6 +190,7 @@
   const priorRender = window.renderPage;
   window.renderPage = function() {
     if (state.page !== "live-chat") {
+      chatRenderSequence += 1;
       disconnect();
       activeConversation = null;
       messageRows = [];

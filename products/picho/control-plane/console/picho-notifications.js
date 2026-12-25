@@ -5,6 +5,7 @@
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const date = value => value ? new Date(value).toLocaleString() : "—";
   let currentStatus = "";
+  let notificationRenderSequence = 0;
   async function opsApi(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (opsToken()) headers.set("Authorization", "Bearer " + opsToken());
@@ -19,6 +20,9 @@
     }
   }
   async function renderNotifications() {
+    if (state.page !== "notifications" || state.mode !== "admin") { notificationRenderSequence += 1; return; }
+    const renderSequence = ++notificationRenderSequence;
+    const isCurrent = () => renderSequence === notificationRenderSequence && state.page === "notifications" && state.mode === "admin";
     document.getElementById("crumb").textContent = "Email delivery";
     document.getElementById("page-title").textContent = "Support email delivery";
     document.getElementById("page-description").textContent =
@@ -34,6 +38,7 @@
         opsApi("/api/v1/admin/support/notifications/summary"),
         opsApi("/api/v1/admin/support/notifications?limit=50&offset=0" + (currentStatus ? "&status=" + encodeURIComponent(currentStatus) : ""))
       ]);
+      if (!isCurrent()) return;
       const cards = ["pending","processing","sent","dead"].map(key =>
         '<div class="panel"><div class="panel-sub">' + key.toUpperCase() +
         '</div><div style="font-size:28px;font-weight:700;margin-top:8px">' +
@@ -59,13 +64,14 @@
         '</select></div>' +
         table + '<p id="notification-feedback" role="status" style="padding:12px"></p></div>';
     } catch (error) {
-      host.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
+      if (isCurrent()) host.innerHTML = '<div class="notice api-error">' + esc(error.message) + '</div>';
     }
   }
   const priorRender = window.renderPage;
   window.renderPage = function() {
     priorRender();
     if (state.page === "notifications" && state.mode === "admin") renderNotifications();
+    else notificationRenderSequence += 1;
   };
   addOpsNav();
   document.addEventListener("change", event => {
