@@ -51,11 +51,15 @@ jobs:
           VM_USER: ${{ secrets.PICHO_VM_USER }}
           VM_KEY: ${{ secrets.PICHO_VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+          GHCR_USERNAME: ${{ secrets.PICHO_GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.PICHO_GHCR_READ_TOKEN }}
         run: |
           test -n "$VM_HOST"
           test -n "$VM_USER"
           test -n "$VM_KEY"
           test -n "$VM_KNOWN_HOSTS"
+          test -n "$GHCR_USERNAME"
+          test -n "$GHCR_TOKEN"
 
       - name: Configure SSH
         uses: webfactory/ssh-agent@v0.9.0
@@ -70,6 +74,21 @@ jobs:
           printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
+      - name: Authenticate VM to GitHub Container Registry
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+          GHCR_USERNAME: ${{ secrets.PICHO_GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.PICHO_GHCR_READ_TOKEN }}
+        run: |
+          port="${VM_PORT:-22}"
+          printf '%s' "$GHCR_TOKEN" | ssh -p "$port" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" \
+            "docker login ghcr.io --username '$GHCR_USERNAME' --password-stdin"
+
       - name: Deploy the exact tested commit with remote diagnostics
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
@@ -83,6 +102,7 @@ jobs:
             "$VM_USER@$VM_HOST" \
             "bash -s -- '$GITHUB_SHA'" <<'REMOTE'
           set -Eeuo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           target_sha="${1:?missing target commit}"
           trap 'rc=$?; echo "REMOTE_DEPLOY_ERROR line=$LINENO exit=$rc" >&2; exit "$rc"' ERR
 
