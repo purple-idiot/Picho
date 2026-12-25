@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 from typing import Any
 
 from app.sessions import validate_session
@@ -58,8 +59,7 @@ def issue_access_token(subject: str, role: str, secret: str, now: int | None = N
     if tenant_id is not None:
         payload["tenant_id"] = tenant_id
         payload["email_verified"] = True
-    if session_id is not None:
-        payload["sid"] = session_id
+    payload["sid"] = session_id or str(uuid.uuid4())
     body = _b64encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     signature = hmac.new(secret.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest()
     return body + "." + _b64encode(signature)
