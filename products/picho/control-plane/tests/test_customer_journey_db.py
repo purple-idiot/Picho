@@ -357,6 +357,27 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         suspended = self.client.post(f"/api/v1/customer/sites/{site_id}/suspend",
                                      headers=customer_headers)
         self.assertEqual(suspended.status_code, 200, suspended.text)
+        rollback_while_suspended = self.client.post(
+            f"/api/v1/customer/sites/{site_id}/releases/{release_ids[1]}/rollback",
+            headers=customer_headers,
+        )
+        self.assertEqual(rollback_while_suspended.status_code, 200,
+                         rollback_while_suspended.text)
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT selected_release_id,published_release_id,status
+                    FROM picho_sites WHERE tenant_id=%s AND id=%s""",
+                    (self.tenant_id, site_id))
+                rollback_state = cursor.fetchone()
+                self.assertEqual(str(rollback_state[0]), release_ids[1])
+                self.assertEqual(str(rollback_state[1]), release_ids[1])
+                self.assertEqual(rollback_state[2], "suspended")
         reactivated = self.client.post(f"/api/v1/customer/sites/{site_id}/reactivate",
                                        headers=customer_headers)
         self.assertEqual(reactivated.status_code, 200, reactivated.text)
@@ -373,6 +394,8 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                     (self.tenant_id, site_id))
                 actions = [row[0] for row in cursor.fetchall()]
         self.assertIn("metadata_updated", actions)
+        self.assertIn("release_rolled_back", actions)
+        self.assertEqual(actions.count("release_rolled_back"), 2)
         self.assertIn("suspended", actions)
         self.assertIn("reactivated", actions)
 
