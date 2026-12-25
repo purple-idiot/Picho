@@ -48,16 +48,17 @@ class CustomerIdentityTests(unittest.TestCase):
     @patch("app.main.update_site")
     def test_customer_can_update_site_metadata_with_tenant_scope(self, update):
         site_id = uuid4()
+        tenant_id = str(uuid4())
         update.return_value = {"id": str(site_id), "name": "Updated site", "slug": "updated-site",
                                "plan": "dedicated", "status": "active"}
         response = self.client.patch(f"/api/v1/customer/sites/{site_id}", json={
             "name": "Updated site", "slug": "updated-site", "plan": "dedicated"
         }, headers={"Authorization": "Bearer " + issue_access_token(
             "customer@example.test", "customer", "test-only-secret-with-at-least-32-bytes",
-            tenant_id=str(uuid4()))})
+            tenant_id=tenant_id)})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["name"], "Updated site")
-        self.assertEqual(update.call_args.args[0], update.call_args.args[0])
+        self.assertEqual(update.call_args.args[0], tenant_id)
         self.assertEqual(update.call_args.args[1], str(site_id))
 
     @patch("app.main.update_site", return_value=None)
