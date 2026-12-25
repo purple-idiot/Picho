@@ -465,7 +465,7 @@
       if(!confirm("Move this domain to the selected website? Verified routing will switch to that website."))return;
       api("/api/v1/customer/domains/"+encodeURIComponent(reassignDomain.dataset.reassignDomain),{
         method:"PATCH",body:JSON.stringify({site_id:select.value})
-      }).then(()=>{message("Domain association updated.");loadCustomerDomains();})
+      }).then(async()=>{await loadCustomerDomains();message("Domain association updated.");})
         .catch(error=>message(error.message,true));
       return;
     }
@@ -476,7 +476,7 @@
     const verifyDomain=event.target.closest("[data-verify-domain]");
     if(verifyDomain){api("/api/v1/customer/domains/"+encodeURIComponent(verifyDomain.dataset.verifyDomain)+"/verify",{method:"POST"}).then(result=>{if(result.status==="verified")message("Domain ownership verified.");else message("TXT challenge not found yet. Check your DNS record and try again.",true);loadCustomerDomains();}).catch(error=>message(error.message,true));}
     const regenerateDomain=event.target.closest("[data-regenerate-domain]");
-    if(regenerateDomain){if(!confirm("Generate a new TXT verification token? Replace the old TXT value in your DNS provider."))return;api("/api/v1/customer/domains/"+encodeURIComponent(regenerateDomain.dataset.regenerateDomain)+"/regenerate-token",{method:"POST"}).then(()=>{message("New TXT token generated. Update your DNS record.");loadCustomerDomains();}).catch(error=>message(error.message,true));}
+    if(regenerateDomain){if(!confirm("Generate a new TXT verification token? Replace the old TXT value in your DNS provider."))return;api("/api/v1/customer/domains/"+encodeURIComponent(regenerateDomain.dataset.regenerateDomain)+"/regenerate-token",{method:"POST"}).then(async()=>{await loadCustomerDomains();message("New TXT token generated. Update your DNS record.");}).catch(error=>message(error.message,true));}
     const deleteDomain=event.target.closest("[data-delete-domain]");
     if(deleteDomain){if(!confirm("Delete this pending domain registration? This cannot be undone."))return;api("/api/v1/customer/domains/"+encodeURIComponent(deleteDomain.dataset.deleteDomain),{method:"DELETE"}).then(()=>{message("Pending domain registration deleted.");loadCustomerDomains();}).catch(error=>message(error.message,true));}
     const publishRelease=event.target.closest("[data-publish-release]");
