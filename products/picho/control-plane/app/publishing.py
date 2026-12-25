@@ -181,9 +181,13 @@ def enqueue_publication(tenant_id: str, site_id: UUID, release_id: UUID) -> dict
             if release is None:
                 return None
             if release["publish_status"] == "published":
-                cursor.execute("""UPDATE picho_sites SET published_release_id=%s,status='active'
-                    WHERE id=%s AND tenant_id=%s""", (str(release_id), str(site_id), tenant_id))
-                return {"release_id": str(release_id), "status": "published", "activated": True}
+                # A previously published release may become live again only if it
+                # is still the customer's selected release and the site is active.
+                cursor.execute("""UPDATE picho_sites SET published_release_id=%s
+                    WHERE id=%s AND tenant_id=%s AND selected_release_id=%s AND status='active'""",
+                    (str(release_id), str(site_id), tenant_id, str(release_id)))
+                return {"release_id": str(release_id), "status": "published",
+                        "activated": cursor.rowcount == 1}
             cursor.execute("""SELECT id,status FROM picho_publication_jobs WHERE release_id=%s""",
                 (str(release_id),))
             existing_job = cursor.fetchone()
@@ -276,9 +280,14 @@ def complete_publication(job: dict[str, Any]) -> None:
             cursor.execute("""UPDATE picho_site_releases SET publish_status='published',
                 published_at=NOW(),publish_error_code=NULL WHERE id=%s AND tenant_id=%s""",
                 (str(job["release_id"]), str(job["tenant_id"])))
-            cursor.execute("""UPDATE picho_sites SET published_release_id=%s,status='active'
-                WHERE id=%s AND tenant_id=%s""",
-                (str(job["release_id"]), str(job["site_id"]), str(job["tenant_id"])))
+            # A late worker must not replace a newer selected release. The
+            # predicate is checked atomically with the pointer update so a
+            # concurrent selection wins regardless of worker completion order.
+            # Preserve suspension: publication must not silently reactivate a site.
+            cursor.execute("""UPDATE picho_sites SET published_release_id=%s
+                WHERE id=%s AND tenant_id=%s AND selected_release_id=%s AND status='active'""",
+                (str(job["release_id"]), str(job["site_id"]), str(job["tenant_id"]),
+                 str(job["release_id"])))
 
 
 def fail_publication(job: dict[str, Any], error_code: str) -> None:
