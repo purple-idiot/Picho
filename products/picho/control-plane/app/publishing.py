@@ -217,9 +217,19 @@ def enqueue_publication(tenant_id: str, site_id: UUID, release_id: UUID) -> dict
             return {"release_id": str(release_id), "status": "queued", "activated": False}
 
 
-def rollback_release(tenant_id: str, site_id: UUID, release_id: UUID) -> dict[str, Any] | None:
+def rollback_release(tenant_id: str, site_id: UUID, release_id: UUID, actor: str) -> dict[str, Any] | None:
+    """Atomically select and restore a published release without bypassing suspension."""
     with _connect() as connection:
         with connection.cursor() as cursor:
+            # Match the site-first lock order used by enqueue, selection and worker
+            # completion. This serializes rollback against publication transitions.
+            cursor.execute("""SELECT id,status FROM picho_sites
+                WHERE id=%s AND tenant_id=%s FOR UPDATE""", (str(site_id), tenant_id))
+            site = cursor.fetchone()
+            if site is None:
+                return None
+            if site["status"] not in {"active", "suspended"}:
+                raise ValueError("site_not_published")
             cursor.execute("""SELECT r.id,r.publish_status FROM picho_site_releases r
                 WHERE r.id=%s AND r.site_id=%s AND r.tenant_id=%s""",
                 (str(release_id), str(site_id), tenant_id))
@@ -228,9 +238,22 @@ def rollback_release(tenant_id: str, site_id: UUID, release_id: UUID) -> dict[st
                 return None
             if release["publish_status"] != "published":
                 raise ValueError("release_not_published")
-            cursor.execute("""UPDATE picho_sites SET published_release_id=%s,status='active'
-                WHERE id=%s AND tenant_id=%s""", (str(release_id), str(site_id), tenant_id))
-            return {"release_id": str(release_id), "status": "published", "rolled_back": True}
+            cursor.execute("""UPDATE picho_site_releases SET status='archived'
+                WHERE tenant_id=%s AND site_id=%s AND status='selected'""",
+                (tenant_id, str(site_id)))
+            cursor.execute("""UPDATE picho_site_releases SET status='selected'
+                WHERE tenant_id=%s AND site_id=%s AND id=%s""",
+                (tenant_id, str(site_id), str(release_id)))
+            cursor.execute("""UPDATE picho_sites SET selected_release_id=%s,published_release_id=%s
+                WHERE id=%s AND tenant_id=%s""",
+                (str(release_id), str(release_id), str(site_id), tenant_id))
+            cursor.execute("""INSERT INTO picho_site_audit
+                (site_id,tenant_id,action,actor,details)
+                VALUES (%s,%s,'release_rolled_back',%s,jsonb_build_object('release_id',%s::text))""",
+                (str(site_id), tenant_id, actor, str(release_id)))
+            return {"release_id": str(release_id), "status": "published", "rolled_back": True,
+                    "site_status": site["status"]}
+
 
 
 def publication_status(tenant_id: str, site_id: UUID) -> list[dict[str, Any]]:
@@ -281,6 +304,14 @@ def claim_publication(worker_id: str = "picho-static-publisher", lease_seconds: 
 def complete_publication(job: dict[str, Any]) -> None:
     with _connect() as connection:
         with connection.cursor() as cursor:
+            # Keep the parent-site lock first across all publication transitions.
+            # Rollback and enqueue use this same order, avoiding release/site lock
+            # inversions and ensuring a rollback wins over late worker completion.
+            cursor.execute("""SELECT id FROM picho_sites
+                WHERE id=%s AND tenant_id=%s FOR UPDATE""",
+                (str(job["site_id"]), str(job["tenant_id"])))
+            if cursor.fetchone() is None:
+                return
             cursor.execute("""UPDATE picho_publication_jobs SET status='published',
                 lease_expires_at=NULL,lease_token=NULL,error_code=NULL,updated_at=NOW()
                 WHERE id=%s AND lease_token=%s AND status='processing'""",
