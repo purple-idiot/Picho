@@ -8,6 +8,7 @@
   let pendingMfaRole = null;
   let pendingMfaSecret = null;
   let pendingMfaUri = null;
+  let loginPortal = "operator";
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -54,37 +55,32 @@
   }
 
   function loginView() {
+    document.body.classList.add("picho-auth-screen");
     document.getElementById("crumb").textContent = "Sign in";
     document.getElementById("page-title").textContent = "Welcome to Picho";
-    document.getElementById("page-description").textContent = "Sign in to manage the hosting platform or create your customer workspace.";
-    document.getElementById("eyebrow").textContent = "SECURE ACCESS";
+    document.getElementById("page-description").textContent = "";
+    document.getElementById("eyebrow").textContent = "";
     document.getElementById("navigation").innerHTML = "";
     document.getElementById("heading-actions").innerHTML = "";
     document.getElementById("page-content").innerHTML =
-      '<div class="two-col">' +
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Operator sign in</div><div class="panel-sub">Platform administration account.</div></div></div>' +
-      '<form id="picho-login-form" class="form-row" style="display:grid;grid-template-columns:1fr;gap:14px;padding:22px">' +
-      '<div class="field"><label for="picho-email">Email</label><input id="picho-email" type="email" autocomplete="username" required></div>' +
-      '<div class="field"><label for="picho-password">Password</label><input id="picho-password" type="password" autocomplete="current-password" required></div>' +
-      '<button class="btn primary" type="submit">Operator sign in</button><p id="picho-login-error" role="alert"></p></form></div>' +
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Customer workspace</div><div class="panel-sub">Create a workspace or sign in to an existing account.</div></div></div>' +
-      '<form id="picho-customer-login" class="form-row" style="display:grid;grid-template-columns:1fr;gap:12px;padding:22px">' +
-      '<b>Customer sign in</b><div class="field"><label for="customer-email">Email</label><input id="customer-email" type="email" required></div>' +
-      '<div class="field"><label for="customer-password">Password</label><input id="customer-password" type="password" required></div>' +
-      '<button class="btn primary" type="submit">Sign in to workspace</button><p id="customer-login-error" role="alert"></p></form>' +
-      '<form id="picho-resend-verification" class="form-row" style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:0 22px 18px">' +
-      '<div class="field"><label for="resend-email">Email verification resend</label><input id="resend-email" type="email" required placeholder="you@example.com"></div>' +
-      '<button class="btn" type="submit" style="align-self:end">Resend link</button><p id="resend-feedback" role="status" style="grid-column:1/-1"></p></form>' +
-      '<form id="picho-password-reset-request" class="form-row" style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:0 22px 18px">' +
-      '<div class="field"><label for="password-reset-email">Forgot password?</label><input id="password-reset-email" type="email" required placeholder="you@example.com"></div>' +
-      '<button class="btn" type="submit" style="align-self:end">Send reset link</button><p id="password-reset-request-feedback" role="status" style="grid-column:1/-1"></p></form>' +
-      '<div class="divider"></div><form id="picho-customer-register" class="form-row" style="display:grid;grid-template-columns:1fr;gap:12px;padding:22px">' +
-      '<b>Create customer account</b><div class="field"><label for="register-email">Email</label><input id="register-email" type="email" required></div>' +
-      '<div class="field"><label for="register-password">Password (12+ characters)</label><input id="register-password" type="password" minlength="12" required></div>' +
-      '<div class="field"><label for="register-workspace-name">Workspace name</label><input id="register-workspace-name" required minlength="2"></div>' +
-      '<div class="field"><label for="workspace-slug">Workspace URL slug</label><input id="workspace-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>' +
-      '<button class="btn primary" type="submit">Create workspace</button><p id="customer-register-error" role="alert"></p></form></div></div>' +
-      '<div class="notice">Email verification is required before a customer can sign in. Multi-factor authentication and additional account protections remain under development.</div>';
+      '<div class="picho-auth-wrap"><div class="picho-auth-card">' +
+      '<div class="picho-auth-brand"><span class="picho-auth-mark">p</span><span>picho<span>.</span><small>HOSTING PLATFORM</small></span></div>' +
+      '<div class="picho-auth-kicker">YOUR SPACE ON THE WEB</div><h1>Welcome back.</h1><p class="picho-auth-intro">Sign in to continue to your Picho workspace.</p>' +
+      '<div class="picho-portal-switch" role="tablist" aria-label="Choose portal">' +
+      '<button type="button" class="'+(loginPortal==="operator"?"active":"")+'" data-login-portal="operator" role="tab" aria-selected="'+(loginPortal==="operator")+'">Platform operator</button>' +
+      '<button type="button" class="'+(loginPortal==="customer"?"active":"")+'" data-login-portal="customer" role="tab" aria-selected="'+(loginPortal==="customer")+'">Customer</button></div>' +
+      '<div class="picho-auth-context" id="picho-auth-context">'+(loginPortal==="operator"?"Sign in to manage Picho Hosting.":"Sign in to manage your websites and domains.")+'</div>' +
+      '<form id="picho-login-form" class="picho-auth-form">' +
+      '<div class="field"><label for="picho-email">Email address</label><input id="picho-email" type="email" autocomplete="username" placeholder="you@example.com" required></div>' +
+      '<div class="field"><label for="picho-password">Password</label><input id="picho-password" type="password" autocomplete="current-password" placeholder="Your password" required></div>' +
+      '<button class="btn primary picho-auth-submit" type="submit" id="picho-login-submit">'+(loginPortal==="operator"?"Sign in to platform":"Sign in to workspace")+'</button>' +
+      '<p id="picho-login-error" class="picho-auth-feedback" role="alert"></p></form>' +
+      '<div class="picho-customer-tools" '+(loginPortal==="customer"?"":"hidden")+'>' +
+      '<div class="picho-auth-links"><button type="button" data-auth-panel="reset">Forgot password?</button><button type="button" data-auth-panel="resend">Resend verification</button><button type="button" data-auth-panel="register">Create account</button></div>' +
+      '<form id="picho-password-reset-request" class="picho-auth-subform" data-auth-panel-content="reset" hidden><label for="password-reset-email">Email address</label><input id="password-reset-email" type="email" placeholder="you@example.com" required><button class="btn" type="submit">Send reset link</button><p id="password-reset-request-feedback" role="status"></p></form>' +
+      '<form id="picho-resend-verification" class="picho-auth-subform" data-auth-panel-content="resend" hidden><label for="resend-email">Email address</label><input id="resend-email" type="email" placeholder="you@example.com" required><button class="btn" type="submit">Resend verification</button><p id="resend-feedback" role="status"></p></form>' +
+      '<form id="picho-customer-register" class="picho-auth-subform" data-auth-panel-content="register" hidden><label for="register-email">Email address</label><input id="register-email" type="email" placeholder="you@example.com" required><label for="register-password">Password (12+ characters)</label><input id="register-password" type="password" minlength="12" required><label for="register-workspace-name">Workspace name</label><input id="register-workspace-name" minlength="2" required><label for="workspace-slug">Workspace URL slug</label><input id="workspace-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required><button class="btn primary" type="submit">Create customer account</button><p id="customer-register-error" role="alert"></p></form></div>' +
+      '<div class="picho-auth-foot">Secure access to Picho Hosting</div></div></div>';
   }
   async function loadDeployments() {
     const host = document.getElementById("picho-deployment-list");
@@ -393,6 +389,7 @@
   const originalRenderPage=window.renderPage;
   window.renderPage=function(){
     if(!token())return loginView();
+    document.body.classList.remove("picho-auth-screen");
     originalRenderPage();
     if(state.mode==="customer"&&state.page==="sites")customerSitesView();
     else if(state.mode==="customer"&&state.page==="overview")customerOverviewView();
@@ -451,13 +448,18 @@
     }
     if(event.target.id==="picho-login-form"){
       event.preventDefault();const out=document.getElementById("picho-login-error");out.textContent="Signing in…";
-      try{const r=await api("/api/v1/auth/token",{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});if(r.mfa_required){showMfaChallenge("operator",r.challenge_token);return;}enterSession(r.access_token,"operator");}
-      catch(error){showError(out,error);}
-    }
-    if(event.target.id==="picho-customer-login"){
-      event.preventDefault();const out=document.getElementById("customer-login-error");out.textContent="Signing in…";
-      try{const r=await api("/api/v1/customers/token",{method:"POST",body:JSON.stringify({email:document.getElementById("customer-email").value,password:document.getElementById("customer-password").value})});if(r.mfa_required){showMfaChallenge("customer",r.challenge_token);return;}enterSession(r.access_token,"customer");}
-      catch(error){out.textContent=error.message==="customer_email_verification_required"?"Verify your email first. Use the resend form below to request another link.":(error.message||String(error));if(error.message==="customer_email_verification_required")document.getElementById("resend-email").value=document.getElementById("customer-email").value;}
+      const accountRole=loginPortal;
+      const endpoint=accountRole==="operator"?"/api/v1/auth/token":"/api/v1/customers/token";
+      try{
+        const r=await api(endpoint,{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});
+        if(r.mfa_required){showMfaChallenge(accountRole,r.challenge_token);return;}
+        enterSession(r.access_token,accountRole);
+      }catch(error){
+        if(accountRole==="customer"&&error.message==="customer_email_verification_required"){
+          out.textContent="Verify your email first. You can request another verification link below.";
+          const resend=document.getElementById("resend-email");if(resend)resend.value=document.getElementById("picho-email").value;
+        }else showError(out,error);
+      }
     }
     if(event.target.id==="picho-customer-register"){
       event.preventDefault();const out=document.getElementById("customer-register-error");const email=document.getElementById("register-email").value;out.textContent="Creating workspace and sending verification email…";
@@ -505,6 +507,19 @@
     }
   });
   document.addEventListener("click",event=>{
+    const portal=event.target.closest("[data-login-portal]");
+    if(portal){
+      loginPortal=portal.dataset.loginPortal;
+      loginView();
+      return;
+    }
+    const authPanel=event.target.closest("[data-auth-panel]");
+    if(authPanel){
+      const panel=authPanel.dataset.authPanel;
+      document.querySelectorAll("[data-auth-panel-content]").forEach(node=>node.hidden=node.dataset.authPanelContent!==panel);
+      document.querySelectorAll("[data-auth-panel]").forEach(node=>node.classList.toggle("active",node===authPanel));
+      return;
+    }
     const revokeSession=event.target.closest("[data-revoke-session]");
     if(revokeSession){
       api("/api/v1/auth/sessions/"+encodeURIComponent(revokeSession.dataset.revokeSession),{method:"DELETE"})
