@@ -42,7 +42,7 @@ def create_customer(email: str, password: str, workspace_name: str, workspace_sl
     customer_id, tenant_id = str(uuid4()), str(uuid4())
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO picho_customers (id,email,password_hash) VALUES (%s,%s,%s) RETURNING id,email",
+            cursor.execute("INSERT INTO picho_customers (id,email,password_hash,email_verified_at,account_status) VALUES (%s,%s,%s,NOW(),'active') RETURNING id,email",
                 (customer_id, email.strip().lower(), hash_password(password)))
             customer = cursor.fetchone()
             cursor.execute("INSERT INTO picho_tenants (id,name,slug) VALUES (%s,%s,%s) RETURNING id,name,slug",
