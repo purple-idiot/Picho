@@ -123,6 +123,12 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         })
         self.assertEqual(created.status_code, 201, created.text)
         site_id = created.json()["id"]
+        updated_site = self.client.patch(f"/api/v1/customer/sites/{site_id}",
+            headers=customer_headers, json={
+                "name": "Journey Website Updated", "slug": "journey-website-updated", "plan": "dedicated",
+            })
+        self.assertEqual(updated_site.status_code, 200, updated_site.text)
+        self.assertEqual(updated_site.json()["name"], "Journey Website Updated")
 
         # Exercise domain reassignment and safe verified-domain disable/delete against PostgreSQL.
         second_site = self.client.post("/api/v1/customer/sites", headers=customer_headers, json={
@@ -236,6 +242,28 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         self.assertEqual(publications.status_code, 200, publications.text)
         live = [item["id"] for item in publications.json() if item["is_live"]]
         self.assertEqual(live, [release_ids[0]])
+
+        suspended = self.client.post(f"/api/v1/customer/sites/{site_id}/suspend",
+                                     headers=customer_headers)
+        self.assertEqual(suspended.status_code, 200, suspended.text)
+        reactivated = self.client.post(f"/api/v1/customer/sites/{site_id}/reactivate",
+                                       headers=customer_headers)
+        self.assertEqual(reactivated.status_code, 200, reactivated.text)
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT action FROM picho_site_audit
+                    WHERE tenant_id=%s AND site_id=%s ORDER BY created_at""",
+                    (self.tenant_id, site_id))
+                actions = [row[0] for row in cursor.fetchall()]
+        self.assertIn("metadata_updated", actions)
+        self.assertIn("suspended", actions)
+        self.assertIn("reactivated", actions)
 
 
 if __name__ == "__main__":
