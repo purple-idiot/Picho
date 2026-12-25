@@ -26,11 +26,23 @@ class MailboxDatabaseTests(unittest.TestCase):
         self.client = TestClient(app)
         self.headers = {"Authorization":"Bearer "+token}
 
+    def operator_headers(self):
+        secret = os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes")
+        identity = {"sub": "operator@example.test", "role": "operator"}
+        session_id = create_session(identity, 3600)
+        token = issue_access_token(
+            identity["sub"], identity["role"], secret, session_id=session_id
+        )
+        return {"Authorization": "Bearer " + token}
+
     def tearDown(self):
         self.client.close()
         with connect() as db:
             with db.cursor() as c:
-                c.execute("DELETE FROM picho_auth_sessions WHERE subject=%s AND tenant_id=%s", ("mail-owner@example.test", self.tenant))
+                c.execute(
+                    "DELETE FROM picho_auth_sessions WHERE (subject=%s AND tenant_id=%s) OR (subject=%s AND role='operator')",
+                    ("mail-owner@example.test", self.tenant, "operator@example.test"),
+                )
                 c.execute("DELETE FROM picho_tenants WHERE id=%s",(self.tenant,))
 
     def test_domain_mailbox_alias_lifecycle_and_tenant_isolation(self):
@@ -71,12 +83,32 @@ class MailboxDatabaseTests(unittest.TestCase):
         self.assertEqual(alias.status_code,201,alias.text)
         self.assertEqual(self.client.get("/api/v1/customer/mail/aliases",headers=self.headers).json()[0]["local_part"],"sales")
         other = uuid4()
-        other_token = issue_access_token("other@example.test","customer",
-            os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes"),tenant_id=str(other))
-        hidden = self.client.get("/api/v1/customer/mail/mailboxes",
-            headers={"Authorization":"Bearer "+other_token})
-        self.assertEqual(hidden.status_code,200)
-        self.assertEqual(hidden.json(),[])
+        other_slug = "other-mail-" + other.hex[:12]
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    "INSERT INTO picho_tenants(id,name,slug) VALUES(%s,%s,%s)",
+                    (other, "Other mail workspace", other_slug),
+                )
+        other_identity = {
+            "sub": "other-mail@example.test", "role": "customer", "tenant_id": str(other)
+        }
+        other_session_id = create_session(other_identity, 3600)
+        other_token = issue_access_token(
+            "other-mail@example.test", "customer",
+            os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes"),
+            tenant_id=str(other), session_id=other_session_id,
+        )
+        try:
+            hidden = self.client.get("/api/v1/customer/mail/mailboxes",
+                headers={"Authorization":"Bearer "+other_token})
+            self.assertEqual(hidden.status_code,200)
+            self.assertEqual(hidden.json(),[])
+        finally:
+            with connect() as db:
+                with db.cursor() as c:
+                    c.execute("DELETE FROM picho_auth_sessions WHERE tenant_id=%s", (other,))
+                    c.execute("DELETE FROM picho_tenants WHERE id=%s", (other,))
 
 
     def test_operator_domain_lifecycle_and_dead_job_retry_are_audited(self):
@@ -88,9 +120,7 @@ class MailboxDatabaseTests(unittest.TestCase):
             with db.cursor() as c:
                 c.execute("UPDATE picho_mail_domains SET status='verified',dns_status='verified' WHERE id=%s",(domain_id,))
 
-        secret = os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes")
-        operator_token = issue_access_token("operator@example.test","operator",secret)
-        operator_headers = {"Authorization":"Bearer "+operator_token}
+        operator_headers = self.operator_headers()
 
         suspended = self.client.post(f"/api/v1/admin/mail/domains/{domain_id}/suspend",headers=operator_headers)
         self.assertEqual(suspended.status_code,200,suspended.text)
@@ -126,9 +156,7 @@ class MailboxDatabaseTests(unittest.TestCase):
             json={"domain_name":"abuse-"+self.tenant.hex[:8]+".test"})
         self.assertEqual(domain.status_code,201,domain.text)
         domain_id = domain.json()["id"]
-        secret = os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes")
-        operator_token = issue_access_token("operator@example.test","operator",secret)
-        operator_headers = {"Authorization":"Bearer "+operator_token}
+        operator_headers = self.operator_headers()
 
         customer_forbidden = self.client.get(
             "/api/v1/admin/mail/complaints", headers=self.headers
