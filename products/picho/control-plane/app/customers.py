@@ -7,6 +7,11 @@ import psycopg
 from psycopg.rows import dict_row
 
 _ITERATIONS = 310_000
+_DUMMY_SALT = bytes.fromhex("00112233445566778899aabbccddeeff")
+_DUMMY_PASSWORD_HASH = chr(36).join([
+    "pbkdf2_sha256", str(_ITERATIONS), _DUMMY_SALT.hex(),
+    hashlib.pbkdf2_hmac("sha256", b"picho-dummy-password", _DUMMY_SALT, _ITERATIONS).hex(),
+])
 _SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
 
 def _connect():
@@ -23,8 +28,13 @@ def verify_password(password: str, encoded: str) -> bool:
     try:
         algorithm, rounds, salt_hex, digest_hex = encoded.split(chr(36), 3)
         if algorithm != "pbkdf2_sha256": return False
-        calculated = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(rounds)).hex()
-        return hmac.compare_digest(calculated, digest_hex)
+        iteration_count = int(rounds)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(digest_hex)
+        if not 100_000 <= iteration_count <= 1_000_000 or len(salt) != 16 or len(expected) != 32:
+            return False
+        calculated = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iteration_count)
+        return hmac.compare_digest(calculated, expected)
     except (ValueError, TypeError): return False
 
 def create_customer(email: str, password: str, workspace_name: str, workspace_slug: str) -> dict[str, Any]:
@@ -52,7 +62,13 @@ def authenticate_customer(email: str, password: str) -> dict[str, Any] | None:
                 JOIN picho_tenants t ON t.id=m.tenant_id WHERE LOWER(c.email)=LOWER(%s)
                 ORDER BY m.created_at ASC LIMIT 1""", (email.strip(),))
             record = cursor.fetchone()
-    if record is None or not verify_password(password, record["password_hash"]): return None
+    if record is None:
+        # Match the normal PBKDF2 work so unknown accounts are not immediately
+        # distinguishable from accounts with an incorrect password.
+        verify_password(password, _DUMMY_PASSWORD_HASH)
+        return None
+    if not verify_password(password, record["password_hash"]):
+        return None
     return {"sub":record["email"], "role":"customer", "tenant_id":str(record["tenant_id"]),
         "customer_id":str(record["customer_id"]), "email_verified":record["email_verified_at"] is not None}
 

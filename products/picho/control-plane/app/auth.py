@@ -28,7 +28,8 @@ def _b64encode(value: bytes) -> str:
 
 
 def _b64decode(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    padded = value + "=" * (-len(value) % 4)
+    return base64.b64decode(padded, altchars=b"-_", validate=True)
 
 
 def auth_config() -> tuple[str, str, str]:
@@ -62,7 +63,11 @@ def issue_access_token(subject: str, role: str, secret: str, now: int | None = N
 
 def verify_access_token(token: str, secret: str, now: int | None = None) -> dict[str, Any]:
     try:
+        if not isinstance(token, str) or len(token) > 8192:
+            raise ValueError("token_size")
         body, supplied_signature = token.split(".", 1)
+        if not body or not supplied_signature or "." in supplied_signature:
+            raise ValueError("token_format")
         expected_signature = hmac.new(
             secret.encode("utf-8"), body.encode("ascii"), hashlib.sha256
         ).digest()
@@ -76,10 +81,14 @@ def verify_access_token(token: str, secret: str, now: int | None = None) -> dict
             raise ValueError("issuer")
         if not isinstance(payload.get("sub"), str) or not payload["sub"]:
             raise ValueError("subject")
-        if not isinstance(payload.get("exp"), int) or payload["exp"] <= current_time:
+        if (not isinstance(payload.get("exp"), int) or isinstance(payload.get("exp"), bool)
+                or payload["exp"] <= current_time):
             raise ValueError("expiry")
-        if not isinstance(payload.get("iat"), int) or payload["iat"] > current_time + 60:
+        if (not isinstance(payload.get("iat"), int) or isinstance(payload.get("iat"), bool)
+                or payload["iat"] > current_time + 60):
             raise ValueError("issued_at")
+        if payload["exp"] <= payload["iat"] or payload["exp"] - payload["iat"] > TOKEN_TTL_SECONDS:
+            raise ValueError("token_lifetime")
         if payload.get("role") not in {"operator", "customer"}:
             raise ValueError("role")
         if payload.get("role") == "customer":

@@ -33,6 +33,11 @@ class CustomerIdentityTests(unittest.TestCase):
         self.resend_limit.stop()
         self.env.stop()
 
+    def test_password_verifier_rejects_unbounded_or_malformed_parameters(self):
+        from app.customers import verify_password
+        self.assertFalse(verify_password("password", "pbkdf2_sha256$999999999999$00112233445566778899aabbccddeeff$" + "00" * 32))
+        self.assertFalse(verify_password("password", "pbkdf2_sha256$310000$00$" + "00" * 32))
+
     def test_password_hash_is_salted_and_verifiable(self):
         first = hash_password("long-customer-password")
         second = hash_password("long-customer-password")
@@ -88,6 +93,8 @@ class CustomerIdentityTests(unittest.TestCase):
         payload = verify_access_token(response.json()["access_token"],
             "test-only-secret-with-at-least-32-bytes")
         self.assertTrue(payload["email_verified"])
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.headers["pragma"], "no-cache")
 
     @patch("app.main.create_pending_customer_verification_for_email", return_value=None)
     def test_resend_verification_does_not_disclose_unknown_email(self, create_token):

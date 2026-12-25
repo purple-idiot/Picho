@@ -38,6 +38,8 @@ class PichoAuthenticationTests(unittest.TestCase):
         self.assertEqual(payload["token_type"], "bearer")
         self.assertEqual(payload["expires_in"], 3600)
         self.assertTrue(payload["access_token"])
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.headers["pragma"], "no-cache")
 
     def test_invalid_credentials_are_rejected(self):
         response = self.client.post(
@@ -69,6 +71,32 @@ class PichoAuthenticationTests(unittest.TestCase):
         )
         with self.assertRaises(Exception):
             verify_access_token(token + "x", "test-only-secret-with-at-least-32-bytes")
+
+    def test_token_with_extended_lifetime_is_rejected(self):
+        import base64
+        import hashlib
+        import hmac
+        import json
+        secret = "test-only-secret-with-at-least-32-bytes"
+        payload = {
+            "iss": "picho-control-plane", "sub": "operator@example.test",
+            "role": "operator", "iat": 100, "exp": 7300,
+        }
+        body = base64.urlsafe_b64encode(
+            json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+        ).rstrip(b"=").decode()
+        signature = hmac.new(secret.encode(), body.encode("ascii"), hashlib.sha256).digest()
+        token = body + "." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode()
+        with self.assertRaises(Exception):
+            verify_access_token(token, secret, now=101)
+
+    def test_malformed_base64_token_is_rejected(self):
+        with self.assertRaises(Exception):
+            verify_access_token("not-valid-base64!.signature", "test-only-secret-with-at-least-32-bytes")
+
+    def test_oversized_token_is_rejected(self):
+        with self.assertRaises(Exception):
+            verify_access_token("a" * 8193, "test-only-secret-with-at-least-32-bytes")
 
     def test_expired_token_is_rejected(self):
         token = issue_access_token(

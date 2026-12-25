@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 import psycopg
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -199,8 +199,10 @@ def platform_info() -> dict[str, object]:
 
 
 @app.post("/api/v1/auth/token", tags=["authentication"])
-def create_token(request: TokenRequest, http_request: Request) -> dict[str, object]:
+def create_token(request: TokenRequest, http_request: Request, response: Response) -> dict[str, object]:
     """Exchange the configured bootstrap operator credentials for a short-lived token."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     enforce_login_rate_limit(http_request, request.email)
     identity = authenticate_bootstrap_user(request.email, request.password)
     _, _, secret = auth_config()
@@ -451,8 +453,10 @@ def resend_customer_verification(request: CustomerEmailRequest, http_request: Re
 
 
 @app.post("/api/v1/customers/token", tags=["customers"])
-def customer_token(request: TokenRequest, http_request: Request) -> dict[str, object]:
+def customer_token(request: TokenRequest, http_request: Request, response: Response) -> dict[str, object]:
     """Exchange verified customer credentials for a tenant-scoped access token."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     enforce_login_rate_limit(http_request, request.email)
     _, _, secret = auth_config()
     customer = authenticate_customer(request.email, request.password)
