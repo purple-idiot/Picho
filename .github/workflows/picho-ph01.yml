@@ -52,8 +52,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Check PH-MAIL-08 preflight shell syntax
-        run: bash -n products/picho/deploy/mail-production-preflight.sh
+      - name: Check deployment and migration shell syntax
+        run: bash -n products/picho/deploy/mail-production-preflight.sh products/picho/deploy/migrate.sh
       - name: Build and validate isolated Postfix image
         run: |
           docker build -t picho-postfix:ci products/picho/deploy/postfix
@@ -145,22 +145,31 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Apply Picho database migrations
+      - name: Apply and re-run Picho database migrations
         shell: bash
+        env:
+          PICHO_MAIL_AUTH_DB_PASSWORD: picho-mail-auth-ci-only
         run: |
           container_id="$(docker ps --filter 'ancestor=postgres:16-alpine' --format '{{.ID}}' | head -n 1)"
           test -n "$container_id"
-          for migration in products/picho/control-plane/migrations/001_deployments.sql products/picho/control-plane/migrations/002_provisioner_leases.sql products/picho/control-plane/migrations/003_customer_tenants_sites.sql products/picho/control-plane/migrations/004_site_releases.sql products/picho/control-plane/migrations/005_custom_domains.sql products/picho/control-plane/migrations/006_static_publication.sql products/picho/control-plane/migrations/007_origin_readonly_role.sql products/picho/control-plane/migrations/008_auth_rate_limits.sql products/picho/control-plane/migrations/009_customer_email_verification.sql products/picho/control-plane/migrations/010_support_tickets.sql products/picho/control-plane/migrations/011_support_notification_outbox.sql products/picho/control-plane/migrations/012_support_sla_foundation.sql products/picho/control-plane/migrations/013_support_business_calendars.sql products/picho/control-plane/migrations/014_support_sla_escalations.sql products/picho/control-plane/migrations/015_support_sla_warning_escalation.sql products/picho/control-plane/migrations/016_support_sla_rule_administration.sql products/picho/control-plane/migrations/017_support_live_chat.sql products/picho/control-plane/migrations/018_mailbox_management.sql products/picho/control-plane/migrations/019_mail_provisioning_outbox.sql products/picho/control-plane/migrations/020_mail_dns_readiness.sql products/picho/control-plane/migrations/021_mail_dkim_keys.sql products/picho/control-plane/migrations/022_mail_auth_readonly_role.sql products/picho/control-plane/migrations/023_mail_operator_audit_actions.sql products/picho/control-plane/migrations/024_mail_abuse_and_operations_alerts.sql products/picho/control-plane/migrations/025_domain_recovery_audit.sql; do
-            echo "Applying $migration"
-            if [[ "$migration" == *007_origin_readonly_role.sql ]]; then
-              docker exec -i -e PICHO_ORIGIN_DB_PASSWORD="$PICHO_ORIGIN_DB_PASSWORD" "$container_id" sh -c 'psql -v origin_password="$PICHO_ORIGIN_DB_PASSWORD" -v ON_ERROR_STOP=1 -U picho -d picho' < "$migration"
-            elif [[ "$migration" == *022_mail_auth_readonly_role.sql ]]; then
-              docker exec -i "$container_id" psql -v mail_auth_password="picho-mail-auth-ci-only" -v ON_ERROR_STOP=1 -U picho -d picho < "$migration"
-            else
-              docker exec -i "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho < "$migration"
-            fi
-          done
-          docker exec "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho -c "SELECT 1 WHERE has_table_privilege('picho_origin','picho_sites','SELECT') AND NOT has_table_privilege('picho_origin','picho_sites','UPDATE') AND NOT has_table_privilege('picho_origin','picho_customers','SELECT')" | grep -q 1
+          docker cp products/picho/control-plane/migrations "$container_id:/migrations"
+          docker cp products/picho/deploy/migrate.sh "$container_id:/migrate.sh"
+          docker exec -e PGHOST=127.0.0.1 -e PGDATABASE=picho -e PGUSER=picho \
+            -e PGPASSWORD=picho-ci-validation-only \
+            -e POSTGRES_PASSWORD=picho-ci-validation-only \
+            -e PICHO_ORIGIN_DB_PASSWORD="$PICHO_ORIGIN_DB_PASSWORD" \
+            -e PICHO_MAIL_AUTH_DB_PASSWORD="$PICHO_MAIL_AUTH_DB_PASSWORD" \
+            "$container_id" sh /migrate.sh
+          docker exec -e PGHOST=127.0.0.1 -e PGDATABASE=picho -e PGUSER=picho \
+            -e PGPASSWORD=picho-ci-validation-only \
+            -e POSTGRES_PASSWORD=picho-ci-validation-only \
+            -e PICHO_ORIGIN_DB_PASSWORD="$PICHO_ORIGIN_DB_PASSWORD" \
+            -e PICHO_MAIL_AUTH_DB_PASSWORD="$PICHO_MAIL_AUTH_DB_PASSWORD" \
+            "$container_id" sh /migrate.sh
+          docker exec "$container_id" psql -At -U picho -d picho \
+            -c "SELECT count(*) FROM picho_schema_migrations" | grep -qx 25
+          docker exec "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho \
+            -c "SELECT 1 WHERE has_table_privilege('picho_origin','picho_sites','SELECT') AND NOT has_table_privilege('picho_origin','picho_sites','UPDATE') AND NOT has_table_privilege('picho_origin','picho_customers','SELECT')" | grep -q 1
       - name: Set up Python for ticket database integration tests
         uses: actions/setup-python@v5
         with:

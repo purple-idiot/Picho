@@ -10,6 +10,8 @@ services:
       PICHO_MAIL_AUTH_DB_PASSWORD: ${PICHO_MAIL_AUTH_DB_PASSWORD:?Set PICHO_MAIL_AUTH_DB_PASSWORD in deploy/.env}
     volumes:
       - picho_pgdata:/var/lib/postgresql/data
+      - ../control-plane/migrations:/migrations:ro
+      - ./migrate.sh:/usr/local/bin/picho-migrate:ro
     networks:
       - picho_data
     healthcheck:

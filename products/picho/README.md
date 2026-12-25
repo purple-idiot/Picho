@@ -368,25 +368,15 @@ Persistent PostgreSQL data is kept in the named `picho_pgdata` volume. `docker c
 
 ## Database migrations
 
-Before using deployment endpoints, apply the SQL migration through the controlled operator migration process:
+The API does not run schema migrations automatically. Run the explicit migration command from `products/picho/deploy` after the database is healthy and before enabling customer-facing operations:
 
 ```bash
-for migration in ../control-plane/migrations/001_deployments.sql ../control-plane/migrations/002_provisioner_leases.sql ../control-plane/migrations/003_customer_tenants_sites.sql ../control-plane/migrations/004_site_releases.sql ../control-plane/migrations/005_custom_domains.sql ../control-plane/migrations/006_static_publication.sql ../control-plane/migrations/007_origin_readonly_role.sql ../control-plane/migrations/008_auth_rate_limits.sql ../control-plane/migrations/009_customer_email_verification.sql ../control-plane/migrations/010_support_tickets.sql ../control-plane/migrations/011_support_notification_outbox.sql ../control-plane/migrations/012_support_sla_foundation.sql ../control-plane/migrations/013_support_business_calendars.sql ../control-plane/migrations/014_support_sla_escalations.sql ../control-plane/migrations/015_support_sla_warning_escalation.sql ../control-plane/migrations/016_support_sla_rule_administration.sql ../control-plane/migrations/017_support_live_chat.sql ../control-plane/migrations/018_mailbox_management.sql ../control-plane/migrations/019_mail_provisioning_outbox.sql ../control-plane/migrations/020_mail_dns_readiness.sql ../control-plane/migrations/021_mail_dkim_keys.sql ../control-plane/migrations/022_mail_auth_readonly_role.sql ../control-plane/migrations/023_mail_operator_audit_actions.sql ../control-plane/migrations/024_mail_abuse_and_operations_alerts.sql ../control-plane/migrations/025_domain_recovery_audit.sql; do
-  case "$migration" in
-    */007_origin_readonly_role.sql)
-      docker compose exec -T db sh -c 'exec psql -v origin_password="$PICHO_ORIGIN_DB_PASSWORD" -v ON_ERROR_STOP=1 -U picho -d picho' < "$migration"
-      ;;
-    */022_mail_auth_readonly_role.sql)
-      docker compose exec -T db sh -c 'exec psql -v mail_auth_password="$PICHO_MAIL_AUTH_DB_PASSWORD" -v ON_ERROR_STOP=1 -U picho -d picho' < "$migration"
-      ;;
-    *)
-      docker compose exec -T db psql -v ON_ERROR_STOP=1 -U picho -d picho < "$migration"
-      ;;
-  esac
-done
+docker compose exec -T db sh /usr/local/bin/picho-migrate
 ```
 
-Run the command from `products/picho/deploy`. These migrations create deployment intent, worker lease, customer identity, tenant, membership, website project, release registry, custom domain and publication job tables, plus a read-only database identity for the static origin, persistent authentication rate-limit counters, customer email-verification state/tokens, and customer support ticket/conversation records, durable support notification outbox records, and support SLA policies, per-ticket state and audit history, plus timezone-aware support business calendars, weekly working intervals and holiday dates, and configurable SLA warning/escalation rules with per-ticket calendar snapshots, plus tenant-scoped live chat conversations, persistent messages and single-use WebSocket connection tickets, read-only mail authentication access, operator mail audit actions, abuse complaint records and durable mail operations alerts, plus custom-domain recovery and deletion audit events. The API does not run schema migrations automatically.
+The runner applies numbered migrations in order and records each successful migration in `picho_schema_migrations` with its SHA-256 checksum. It holds a PostgreSQL advisory lock while checking and applying each migration, skips migrations already recorded with the same checksum, and stops if an applied migration's contents have changed. Each migration and its ledger insert run in one transaction; a failed migration is rolled back and can be retried after the underlying issue is corrected. Migrations 007 and 022 receive their role passwords through psql variables, not interpolated shell SQL.
+
+The migration directory and runner are mounted read-only into the PostgreSQL container. Do not edit an already-applied migration; add a new numbered migration instead. The ledger protects migration history but does not replace database backups before upgrades.
 
 ## Deployment boundary
 
