@@ -167,7 +167,7 @@ jobs:
             -e PICHO_MAIL_AUTH_DB_PASSWORD="$PICHO_MAIL_AUTH_DB_PASSWORD" \
             "$container_id" sh /migrate.sh
           docker exec "$container_id" psql -At -U picho -d picho \
-            -c "SELECT count(*) FROM picho_schema_migrations" | grep -qx 26
+            -c "SELECT count(*) FROM picho_schema_migrations" | grep -qx 27
           docker exec "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho \
             -c "SELECT 1 WHERE has_table_privilege('picho_origin','picho_sites','SELECT') AND NOT has_table_privilege('picho_origin','picho_sites','UPDATE') AND NOT has_table_privilege('picho_origin','picho_customers','SELECT')" | grep -q 1
       - name: Set up Python for ticket database integration tests
