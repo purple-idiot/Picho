@@ -103,7 +103,7 @@
       const rows=await api("/api/v1/customer/sites");
       if(!rows.length){host.innerHTML='<div class="empty"><h3>No websites yet</h3><p>Create your first website project above. Publishing is a later milestone.</p></div>';return;}
       host.innerHTML='<div class="table-wrap"><table><thead><tr><th>WEBSITE</th><th>SLUG</th><th>PLAN</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>'+
-        rows.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.slug)+'</td><td>'+esc(x.plan)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at?new Date(x.created_at).toLocaleString():"—")+'</td><td><button class="btn" data-edit-site="'+esc(x.id)+'" data-site-name="'+esc(x.name)+'" data-site-slug="'+esc(x.slug)+'" data-site-plan="'+esc(x.plan)+'">Edit</button> <button class="btn" data-open-site-releases="'+esc(x.id)+'">Manage releases</button> <button class="btn" data-delete-site="'+esc(x.id)+'">Delete</button></td></tr>').join("")+
+        rows.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.slug)+'</td><td>'+esc(x.plan)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at?new Date(x.created_at).toLocaleString():"—")+'</td><td><button class="btn" data-edit-site="'+esc(x.id)+'" data-site-name="'+esc(x.name)+'" data-site-slug="'+esc(x.slug)+'" data-site-plan="'+esc(x.plan)+'">Edit</button> <button class="btn" data-open-site-releases="'+esc(x.id)+'">Manage releases</button> '+(x.status==="active"?'<button class="btn" data-suspend-site="'+esc(x.id)+'">Suspend</button>':x.status==="suspended"?'<button class="btn" data-reactivate-site="'+esc(x.id)+'">Reactivate</button>':'')+' <button class="btn" data-delete-site="'+esc(x.id)+'">Delete</button></td></tr>').join("")+
         '</tbody></table></div>';
     }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
   }
@@ -405,6 +405,10 @@
     if(event.target.closest("#picho-refresh-deployments"))loadDeployments();
     const openSiteReleases=event.target.closest("[data-open-site-releases]");
     if(openSiteReleases){sessionStorage.setItem("picho.release.site",openSiteReleases.dataset.openSiteReleases);state.page="releases";window.renderPage();return;}
+    const suspendSite=event.target.closest("[data-suspend-site]");
+    if(suspendSite){if(!confirm("Suspend this website? Its public domain routing will stop until you reactivate it."))return;api("/api/v1/customer/sites/"+encodeURIComponent(suspendSite.dataset.suspendSite)+"/suspend",{method:"POST"}).then(()=>{message("Website suspended.");loadSites();}).catch(error=>message(error.message,true));return;}
+    const reactivateSite=event.target.closest("[data-reactivate-site]");
+    if(reactivateSite){if(!confirm("Reactivate this website and restore its published release?"))return;api("/api/v1/customer/sites/"+encodeURIComponent(reactivateSite.dataset.reactivateSite)+"/reactivate",{method:"POST"}).then(()=>{message("Website reactivated.");loadSites();}).catch(error=>message(error.message,true));return;}
     const deleteSite=event.target.closest("[data-delete-site]");
     if(deleteSite){
       if(!confirm("Delete this website project? Picho permits deletion only when it has no domains, releases or publication jobs."))return;
