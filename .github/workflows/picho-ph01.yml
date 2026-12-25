@@ -167,7 +167,7 @@ jobs:
             -e PICHO_MAIL_AUTH_DB_PASSWORD="$PICHO_MAIL_AUTH_DB_PASSWORD" \
             "$container_id" sh /migrate.sh
           docker exec "$container_id" psql -At -U picho -d picho \
-            -c "SELECT count(*) FROM picho_schema_migrations" | grep -qx 31
+            -c "SELECT count(*) FROM picho_schema_migrations" | grep -qx 32
           docker exec "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho \
             -c "SELECT 1 WHERE has_table_privilege('picho_origin','picho_sites','SELECT') AND NOT has_table_privilege('picho_origin','picho_sites','UPDATE') AND NOT has_table_privilege('picho_origin','picho_customers','SELECT')" | grep -q 1
       - name: Set up Python for ticket database integration tests
@@ -186,7 +186,7 @@ jobs:
           PGUSER: picho
           PGPASSWORD: picho-ci-validation-only
           PICHO_RUN_DB_INTEGRATION: '1'
-        run: python -m unittest discover -s tests -p 'test_support_tickets_db.py' -v && python -m unittest discover -s tests -p 'test_support_sla_rules_db.py' -v && python -m unittest discover -s tests -p 'test_live_chat_db.py' -v && python -m unittest discover -s tests -p 'test_customer_journey_db.py' -v && python -m unittest discover -s tests -p 'test_mail_admin_db.py' -v && python -m unittest discover -s tests -p 'test_sessions_db.py' -v && python -m unittest discover -s tests -p 'test_account_lifecycle_db.py' -v
+        run: python -m unittest discover -s tests -p 'test_support_tickets_db.py' -v && python -m unittest discover -s tests -p 'test_support_sla_rules_db.py' -v && python -m unittest discover -s tests -p 'test_live_chat_db.py' -v && python -m unittest discover -s tests -p 'test_customer_journey_db.py' -v && python -m unittest discover -s tests -p 'test_mail_admin_db.py' -v && python -m unittest discover -s tests -p 'test_sessions_db.py' -v && python -m unittest discover -s tests -p 'test_account_lifecycle_db.py' -v && python -m unittest discover -s tests -p 'test_password_reset_db.py' -v
       - name: Install Chromium for browser acceptance
         run: python -m playwright install --with-deps chromium
       - name: Exercise customer and operator consoles in Chromium

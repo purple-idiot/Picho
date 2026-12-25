@@ -125,6 +125,12 @@ def main() -> int:
                     })();"""
                 )
                 customer.goto(BASE_URL, wait_until="networkidle")
+                customer.locator("#password-reset-email").fill(email)
+                customer.locator("#picho-password-reset-request button[type=submit]").click()
+                customer.wait_for_function("""() => {
+                    const node=document.querySelector('#password-reset-request-feedback');
+                    return node && node.textContent.includes('If an eligible account exists');
+                }""", timeout=30000)
 
                 customer.locator("#register-email").fill(email)
                 customer.locator("#register-password").fill("browser-acceptance-password")

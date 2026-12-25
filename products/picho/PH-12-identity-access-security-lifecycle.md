@@ -98,3 +98,17 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 
 
 **Account-state semantics:** account suspension/closure disables customer authentication and revokes sessions. It does not delete customer data or silently remove published website content, DNS records or mail resources. Resource/service suspension and retention must be handled through their own audited operational workflows and policy; account closure is not a destructive data purge.
+
+
+### Slice 3 — Customer password recovery
+
+**Implementation pushed to `feature/picho-hosting`:**
+- Migration `032_customer_password_reset_tokens.sql` stores one-way SHA-256 token digests, 30-minute expiry and single-use consumption state.
+- Reset requests are rate-limited by source IP, normalized email and IP/email pair. Responses are identical for known, unknown, unverified, suspended and closed accounts.
+- Only verified, active customers receive reset tokens. New requests invalidate previous unused tokens.
+- The reset link carries its token in the URL fragment, not the HTTP request URL. The reset page reads the fragment client-side and submits the token in a POST body; responses are non-cacheable.
+- Password changes require 12–256 characters, consume all outstanding reset tokens and revoke all existing customer sessions in the same database transaction.
+- SMTP failure is not reflected in the public response, avoiding a mail-configuration account-enumeration oracle. Failure is logged without the address or token.
+- Customer sign-in UI includes a password-reset request form. PostgreSQL integration coverage exercises token hashing, expiry, single-use semantics, password replacement and session invalidation.
+
+**Qualification:** pending CI run. PH-12 remains IN PROGRESS.

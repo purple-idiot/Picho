@@ -55,13 +55,16 @@
       '<form id="picho-resend-verification" class="form-row" style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:0 22px 18px">' +
       '<div class="field"><label for="resend-email">Email verification resend</label><input id="resend-email" type="email" required placeholder="you@example.com"></div>' +
       '<button class="btn" type="submit" style="align-self:end">Resend link</button><p id="resend-feedback" role="status" style="grid-column:1/-1"></p></form>' +
+      '<form id="picho-password-reset-request" class="form-row" style="display:grid;grid-template-columns:1fr auto;gap:10px;padding:0 22px 18px">' +
+      '<div class="field"><label for="password-reset-email">Forgot password?</label><input id="password-reset-email" type="email" required placeholder="you@example.com"></div>' +
+      '<button class="btn" type="submit" style="align-self:end">Send reset link</button><p id="password-reset-request-feedback" role="status" style="grid-column:1/-1"></p></form>' +
       '<div class="divider"></div><form id="picho-customer-register" class="form-row" style="display:grid;grid-template-columns:1fr;gap:12px;padding:22px">' +
       '<b>Create customer account</b><div class="field"><label for="register-email">Email</label><input id="register-email" type="email" required></div>' +
       '<div class="field"><label for="register-password">Password (12+ characters)</label><input id="register-password" type="password" minlength="12" required></div>' +
       '<div class="field"><label for="register-workspace-name">Workspace name</label><input id="register-workspace-name" required minlength="2"></div>' +
       '<div class="field"><label for="workspace-slug">Workspace URL slug</label><input id="workspace-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>' +
       '<button class="btn primary" type="submit">Create workspace</button><p id="customer-register-error" role="alert"></p></form></div></div>' +
-      '<div class="notice">Email verification is required before a customer can sign in. MFA, password recovery and additional account protections remain under development.</div>';
+      '<div class="notice">Email verification is required before a customer can sign in. Multi-factor authentication and additional account protections remain under development.</div>';
   }
   async function loadDeployments() {
     const host = document.getElementById("picho-deployment-list");
@@ -367,6 +370,12 @@
         out.textContent="Workspace created. Check your inbox and confirm your email before signing in.";
         document.getElementById("picho-customer-register").reset();
         document.getElementById("resend-email").value=email;
+      }catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-password-reset-request"){
+      event.preventDefault();const out=document.getElementById("password-reset-request-feedback");out.textContent="Requesting a password reset…";
+      try{const r=await api("/api/v1/customers/password-reset/request",{method:"POST",body:JSON.stringify({email:document.getElementById("password-reset-email").value})});
+        out.textContent=r.message||"If an eligible account exists, a password reset email will be sent.";event.target.reset();
       }catch(error){showError(out,error);}
     }
     if(event.target.id==="picho-resend-verification"){

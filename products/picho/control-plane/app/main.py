@@ -1,6 +1,7 @@
 """Picho Hosting control-plane service for PH-01, PH-02 and PH-03."""
 
 import asyncio
+import logging
 import os
 import smtplib
 import time
@@ -8,7 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 import psycopg
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -24,20 +25,22 @@ from app.auth import (
     issue_access_token,
 )
 from app.deployments import (create_deployment, get_deployment, list_deployments, list_all_deployments, count_all_deployments, update_deployment, cancel_deployment, retry_deployment, list_deployment_events)
-from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_site, update_site, delete_empty_site, transition_site_status, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
+from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_password_reset_for_email, reset_customer_password, create_site, update_site, delete_empty_site, transition_site_status, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
 from app.schemas import DeploymentRequest
 from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
 from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, reassign_customer_domain, disable_customer_domain, delete_disabled_domain, admin_delete_domain
 from app.publishing import enqueue_publication, publication_status, rollback_release
-from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit
+from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit, enforce_password_reset_rate_limit
 from app.sessions import create_session, revoke_session, revoke_all_sessions
 from app.account_lifecycle import set_customer_account_status
-from app.email_delivery import send_verification_email
+from app.email_delivery import send_verification_email, send_password_reset_email
 from app.tickets import (create_ticket, list_customer_tickets, list_admin_tickets, get_ticket, add_ticket_reply, update_ticket)
 from app.support_operations import notification_summary, list_notifications, retry_dead_notification
 from app.support_sla_dashboard import sla_dashboard_summary, list_sla_tickets, sla_ticket_audit
 from app.support_sla_rules import list_sla_rules, save_sla_rule, list_sla_rule_audit
 from app.live_chat import (create_or_get_customer_conversation, get_live_chat_conversation, list_live_chat_conversations, issue_live_chat_socket_ticket, consume_live_chat_socket_ticket, list_live_chat_messages_after, add_live_chat_message, update_live_chat_conversation)
+
+logger = logging.getLogger("picho.auth")
 
 app = FastAPI(
     title="Picho Hosting Control Plane",
@@ -56,6 +59,11 @@ class TokenRequest(BaseModel):
 
 class CustomerEmailRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordResetComplete(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    password: str = Field(min_length=12, max_length=256)
 
 
 class CustomerAccountStatusRequest(BaseModel):
@@ -538,6 +546,65 @@ def resend_customer_verification(request: CustomerEmailRequest, http_request: Re
         except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
             raise HTTPException(status_code=503, detail="verification_email_delivery_unavailable") from exc
     return {"status": "accepted", "message": "If the account needs verification, an email will be sent."}
+
+
+@app.get("/api/v1/customers/password-reset", response_class=HTMLResponse, tags=["customers"])
+def password_reset_page(response: Response) -> str:
+    """Serve reset form; the bearer-like token is read only from the URL fragment."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return (
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Reset Picho password</title></head><body style='font-family:system-ui;max-width:34rem;margin:4rem auto;padding:1rem'>"
+        "<h1>Reset your Picho password</h1><p>Choose a password with at least 12 characters. This link expires in 30 minutes and can be used once.</p>"
+        "<form id='password-reset-form'><input id='password-reset-token' type='hidden'>"
+        "<label for='password-reset-password'>New password</label><input id='password-reset-password' type='password' minlength='12' maxlength='256' autocomplete='new-password' required>"
+        "<label for='password-reset-confirm'>Confirm new password</label><input id='password-reset-confirm' type='password' minlength='12' maxlength='256' autocomplete='new-password' required>"
+        "<button type='submit'>Reset password</button><p id='password-reset-feedback' role='status'></p></form><script>"
+        "const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';"
+        "document.getElementById('password-reset-token').value=token;"
+        "if(!token){document.getElementById('password-reset-feedback').textContent='Reset token missing. Request a new link.';document.getElementById('password-reset-form').hidden=true;}"
+        "document.getElementById('password-reset-form').addEventListener('submit',async event=>{event.preventDefault();"
+        "const out=document.getElementById('password-reset-feedback');const password=document.getElementById('password-reset-password').value;"
+        "if(password!==document.getElementById('password-reset-confirm').value){out.textContent='Passwords do not match.';return;}"
+        "out.textContent='Updating password…';try{const response=await fetch('/api/v1/customers/password-reset/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,password})});"
+        "const data=await response.json();if(!response.ok)throw new Error(data.detail||'password_reset_failed');"
+        "out.textContent='Password updated. All sessions have been signed out. Return to Picho to sign in.';"
+        "document.getElementById('password-reset-form').hidden=true;history.replaceState(null,'',location.pathname);"
+        "}catch(error){out.textContent=error.message==='password_reset_invalid_or_expired'?'This reset link is invalid or expired. Request a new one.':error.message;}});"
+        "</script></body></html>"
+    )
+
+
+def _deliver_password_reset_email_safely(recipient: str, reset_token: str) -> None:
+    try:
+        send_password_reset_email(recipient, reset_token)
+    except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
+        # Do not expose delivery state or recipient details to the requesting client.
+        logger.warning("Password reset email delivery failed")
+
+
+@app.post("/api/v1/customers/password-reset/request", status_code=202, tags=["customers"])
+def request_customer_password_reset(
+    request: CustomerEmailRequest, http_request: Request, background_tasks: BackgroundTasks
+) -> dict[str, str]:
+    """Return the same response whether or not an eligible customer exists."""
+    enforce_password_reset_rate_limit(http_request, request.email)
+    pending = create_password_reset_for_email(request.email)
+    if pending is not None:
+        recipient, reset_token = pending
+        # Queue SMTP work after the response so delivery latency cannot reveal account existence.
+        background_tasks.add_task(_deliver_password_reset_email_safely, recipient, reset_token)
+    return {"status":"accepted",
+            "message":"If an eligible account exists, a password reset email will be sent."}
+
+
+@app.post("/api/v1/customers/password-reset/complete", tags=["customers"])
+def complete_customer_password_reset(request: PasswordResetComplete, response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    if not reset_customer_password(request.token, request.password):
+        raise HTTPException(status_code=400, detail="password_reset_invalid_or_expired")
+    return {"status":"password_updated","message":"Password updated. All sessions have been signed out."}
 
 
 @app.post("/api/v1/customers/token", tags=["customers"])

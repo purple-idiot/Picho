@@ -37,5 +37,39 @@ class RateLimitKeyTests(unittest.TestCase):
                 _key_hash("login_email", "user@example.test")
 
 
+
+    def test_password_reset_rate_limit_is_scoped_by_ip_email_and_pair(self):
+        from app.security import enforce_password_reset_rate_limit
+        from fastapi import Request
+        request = Request({
+            "type":"http", "method":"POST", "path":"/",
+            "headers":[], "client":("203.0.113.20", 4567),
+        })
+        with patch("app.security.consume_rate_limit", return_value=(1, None)) as consume:
+            enforce_password_reset_rate_limit(request, "Person@Example.test")
+        self.assertEqual(
+            [call.args[:2] for call in consume.call_args_list],
+            [
+                ("password_reset_ip", "203.0.113.20"),
+                ("password_reset_email", "person@example.test"),
+                ("password_reset_pair", "203.0.113.20|person@example.test"),
+            ],
+        )
+
+    def test_password_reset_rate_limit_returns_retry_after(self):
+        from datetime import datetime, timedelta, timezone
+        from fastapi import HTTPException, Request
+        from app.security import enforce_password_reset_rate_limit
+        request = Request({
+            "type":"http", "method":"POST", "path":"/",
+            "headers":[], "client":("203.0.113.20", 4567),
+        })
+        reset_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+        with patch("app.security.consume_rate_limit", return_value=(6, reset_at)):
+            with self.assertRaises(HTTPException) as caught:
+                enforce_password_reset_rate_limit(request, "person@example.test")
+        self.assertEqual(caught.exception.status_code, 429)
+        self.assertIn("Retry-After", caught.exception.headers)
+
 if __name__ == "__main__":
     unittest.main()

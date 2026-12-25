@@ -21,6 +21,8 @@ class CustomerIdentityTests(unittest.TestCase):
         self.login_limit = patch("app.main.enforce_login_rate_limit")
         self.registration_limit = patch("app.main.enforce_registration_rate_limit")
         self.resend_limit = patch("app.main.enforce_verification_resend_rate_limit")
+        self.password_reset_limit = patch("app.main.enforce_password_reset_rate_limit")
+        self.password_reset_limit.start()
         self.login_limit.start()
         self.registration_limit.start()
         self.resend_limit.start()
@@ -40,6 +42,7 @@ class CustomerIdentityTests(unittest.TestCase):
         self.login_limit.stop()
         self.registration_limit.stop()
         self.resend_limit.stop()
+        self.password_reset_limit.stop()
         self.session_validation.stop()
         self.session_creation.stop()
         self.account_status_patch.stop()
@@ -218,6 +221,64 @@ class CustomerIdentityTests(unittest.TestCase):
             "email":"customer@example.test","password":"long-customer-password"})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["detail"], "customer_account_inactive")
+
+    @patch("app.main.create_password_reset_for_email", return_value=None)
+    def test_password_reset_request_does_not_disclose_unknown_email(self, create_token):
+        response = self.client.post("/api/v1/customers/password-reset/request", json={"email":"unknown@example.test"})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "accepted")
+        self.assertIn("If an eligible account exists", response.json()["message"])
+        create_token.assert_called_once_with("unknown@example.test")
+
+    @patch("app.main.send_password_reset_email")
+    @patch("app.main.create_password_reset_for_email", return_value=("customer@example.test", "one-time-reset-token-12345678901234567890"))
+    def test_password_reset_request_sends_email_for_eligible_customer(self, create_token, send_email):
+        response = self.client.post("/api/v1/customers/password-reset/request", json={"email":"customer@example.test"})
+        self.assertEqual(response.status_code, 202)
+        send_email.assert_called_once_with("customer@example.test", "one-time-reset-token-12345678901234567890")
+
+    @patch("app.main.send_password_reset_email", side_effect=RuntimeError("SMTP unavailable"))
+    @patch("app.main.create_password_reset_for_email", return_value=("customer@example.test", "one-time-reset-token-12345678901234567890"))
+    def test_password_reset_request_does_not_disclose_delivery_failure(self, create_token, send_email):
+        response = self.client.post("/api/v1/customers/password-reset/request", json={"email":"customer@example.test"})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "accepted")
+
+    @patch("app.main.enforce_password_reset_rate_limit", side_effect=HTTPException(
+        status_code=429, detail="too_many_password_reset_attempts", headers={"Retry-After":"90"}))
+    def test_password_reset_request_rate_limit_returns_retry_after(self, rate_limit):
+        response = self.client.post("/api/v1/customers/password-reset/request",
+            json={"email":"customer@example.test"})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["retry-after"], "90")
+
+    @patch("app.main.reset_customer_password", return_value=True)
+    def test_password_reset_completion_accepts_valid_token(self, reset):
+        response = self.client.post("/api/v1/customers/password-reset/complete", json={
+            "token":"one-time-reset-token-12345678901234567890","password":"a-new-strong-password-2026"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "password_updated")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        reset.assert_called_once_with("one-time-reset-token-12345678901234567890", "a-new-strong-password-2026")
+
+    @patch("app.main.reset_customer_password", return_value=False)
+    def test_password_reset_completion_rejects_invalid_token(self, reset):
+        response = self.client.post("/api/v1/customers/password-reset/complete", json={
+            "token":"one-time-reset-token-12345678901234567890","password":"a-new-strong-password-2026"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "password_reset_invalid_or_expired")
+
+    def test_password_reset_completion_rejects_short_password(self):
+        response = self.client.post("/api/v1/customers/password-reset/complete", json={
+            "token":"one-time-reset-token-12345678901234567890","password":"too-short"})
+        self.assertEqual(response.status_code, 422)
+
+    def test_password_reset_page_uses_fragment_token_and_no_store(self):
+        response = self.client.get("/api/v1/customers/password-reset")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertIn("location.hash", response.text)
+        self.assertIn("password-reset/complete", response.text)
 
     @patch("app.main.create_pending_customer_verification_for_email", return_value=None)
     def test_resend_verification_does_not_disclose_unknown_email(self, create_token):

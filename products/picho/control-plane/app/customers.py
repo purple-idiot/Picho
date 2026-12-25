@@ -274,3 +274,82 @@ def verify_customer_email_token(raw_token: str) -> bool:
             cursor.execute("""UPDATE picho_customers SET email_verified_at=NOW()
                 WHERE id=%s AND email_verified_at IS NULL""", (row["customer_id"],))
             return cursor.rowcount == 1
+
+
+# PH-12 password recovery. Only token digests are persisted.
+_PASSWORD_RESET_TTL_MINUTES = 30
+
+
+def create_password_reset_for_email(email: str) -> tuple[str, str] | None:
+    """Issue a single reset token for a verified, active customer."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id, email FROM picho_customers
+                    WHERE LOWER(email)=LOWER(%s)
+                      AND email_verified_at IS NOT NULL
+                      AND account_status='active'
+                    FOR UPDATE""", (email.strip(),)
+            )
+            customer = cursor.fetchone()
+            if customer is None:
+                return None
+            cursor.execute(
+                """UPDATE picho_customer_password_reset_tokens
+                      SET consumed_at=NOW()
+                    WHERE customer_id=%s AND consumed_at IS NULL""",
+                (customer["id"],),
+            )
+            raw = secrets.token_urlsafe(32)
+            digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+            cursor.execute(
+                """INSERT INTO picho_customer_password_reset_tokens
+                    (id,customer_id,token_hash,expires_at)
+                   VALUES (%s,%s,%s,NOW() + (%s * INTERVAL '1 minute'))""",
+                (str(uuid4()), customer["id"], digest, _PASSWORD_RESET_TTL_MINUTES),
+            )
+    return customer["email"], raw
+
+
+def reset_customer_password(raw_token: str, new_password: str) -> bool:
+    """Change credentials, consume all reset tokens and revoke sessions atomically."""
+    if not 12 <= len(new_password) <= 256:
+        raise ValueError("invalid_customer_password_length")
+    digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,customer_id FROM picho_customer_password_reset_tokens
+                    WHERE token_hash=%s AND consumed_at IS NULL AND expires_at>NOW()
+                    FOR UPDATE""", (digest,)
+            )
+            token = cursor.fetchone()
+            if token is None:
+                return False
+            cursor.execute(
+                """SELECT email,account_status,email_verified_at FROM picho_customers
+                    WHERE id=%s FOR UPDATE""", (token["customer_id"],)
+            )
+            customer = cursor.fetchone()
+            if (customer is None or customer["account_status"] != "active"
+                    or customer["email_verified_at"] is None):
+                cursor.execute(
+                    "UPDATE picho_customer_password_reset_tokens SET consumed_at=NOW() WHERE id=%s",
+                    (token["id"],),
+                )
+                return False
+            encoded = hash_password(new_password)
+            cursor.execute("UPDATE picho_customers SET password_hash=%s WHERE id=%s",
+                           (encoded, token["customer_id"]))
+            cursor.execute(
+                """UPDATE picho_customer_password_reset_tokens SET consumed_at=NOW()
+                    WHERE customer_id=%s AND consumed_at IS NULL""", (token["customer_id"],)
+            )
+            cursor.execute(
+                """UPDATE picho_auth_sessions
+                      SET revoked_at=NOW(),revoke_reason='customer_password_reset'
+                    WHERE subject=%s AND role='customer'
+                      AND revoked_at IS NULL AND expires_at>NOW()""",
+                (customer["email"],),
+            )
+    return True

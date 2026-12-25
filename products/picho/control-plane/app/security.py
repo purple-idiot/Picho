@@ -111,3 +111,19 @@ def enforce_verification_resend_rate_limit(request: Request, email: str) -> None
                 detail="too_many_verification_resend_attempts",
                 headers={"Retry-After": str(retry_after)},
             )
+
+
+def enforce_password_reset_rate_limit(request: Request, email: str) -> None:
+    """Limit reset-email abuse by IP, normalized address and IP/address pair."""
+    normalized = email.strip().lower()
+    ip = _client_ip(request)
+    for scope, identity, limit, window in (
+        ("password_reset_ip", ip, 5, 3600),
+        ("password_reset_email", normalized, 3, 3600),
+        ("password_reset_pair", ip + "|" + normalized, 3, 3600),
+    ):
+        attempts, reset_at = consume_rate_limit(scope, identity, limit, window)
+        if attempts > limit:
+            retry_after = max(1, int((reset_at.timestamp() - time.time()) + 0.999))
+            raise HTTPException(status_code=429, detail="too_many_password_reset_attempts",
+                                headers={"Retry-After": str(retry_after)})

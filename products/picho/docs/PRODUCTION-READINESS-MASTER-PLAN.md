@@ -396,3 +396,12 @@ For each milestone, append:
 - PostgreSQL tests passed for immediate session invalidation on suspension, blocked subsequent login, audit attribution, reactivation requiring fresh login, and terminal account closure.
 - API permission tests, control-plane suite, Chromium acceptance, SDK import and Compose/mail validation passed.
 - This qualifies the customer account-state slice only. PH-12 remains IN PROGRESS; password recovery, MFA, operator identity lifecycle, complete permissions matrix and security runbook are outstanding.
+
+
+#### PH-12 execution update — customer password recovery
+- Added migration 032 and one-time, hashed, 30-minute reset tokens for verified active customer accounts.
+- Reset request responses do not disclose account existence; rate limits cover IP, email and IP/email pair.
+- Reset links carry the secret only in the URL fragment; the reset form submits it in a POST body.
+- Successful reset changes the password, consumes all outstanding reset tokens and revokes all customer sessions atomically.
+- SMTP delivery failure is logged without sensitive identifiers and does not alter the generic public response.
+- Qualification pending CI. PH-12 remains IN PROGRESS.
