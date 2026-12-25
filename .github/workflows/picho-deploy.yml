@@ -67,7 +67,7 @@ jobs:
           VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Deploy the exact tested commit
