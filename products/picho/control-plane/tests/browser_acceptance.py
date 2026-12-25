@@ -478,6 +478,7 @@ def main() -> int:
                         cursor.execute("UPDATE picho_deployments SET status='failed' WHERE tenant_id=%s AND id=%s", (tenant_id, retry_id))
                 customer.locator("#picho-refresh-deployments").click()
                 retry_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-retry-intent")
+                retry_row.get_by_text("failed", exact=True).wait_for()
                 retry_row.locator("[data-retry-deployment]").wait_for()
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/deployments/" + retry_id + "/retry")
