@@ -258,6 +258,17 @@ def main() -> int:
                 customer.locator("#picho-refresh-releases").click()
                 customer.locator("#picho-release-list").get_by_text("Live", exact=True).first.wait_for()
 
+                # Suspend and reactivate a live website through the customer panel.
+                customer.locator('button[data-page="sites"]').first.click()
+                customer.locator("[data-suspend-site]").first.wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-suspend-site]").first.click()
+                customer.locator("#toast").get_by_text("Website suspended").wait_for()
+                customer.locator("[data-reactivate-site]").first.wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-reactivate-site]").first.click()
+                customer.locator("#toast").get_by_text("Website reactivated").wait_for()
+
                 # A website with an immutable release must not be deleted by the customer.
                 customer.locator('button[data-page="sites"]').first.click()
                 customer.locator("[data-delete-site]").first.wait_for()
