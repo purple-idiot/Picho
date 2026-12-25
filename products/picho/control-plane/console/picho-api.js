@@ -269,9 +269,9 @@
   async function loadCustomerDomains(){
     const host=document.getElementById("picho-domain-list");if(!host)return;
     try{
-      const rows=await api("/api/v1/customer/domains");
+      const [rows,sites]=await Promise.all([api("/api/v1/customer/domains"),api("/api/v1/customer/sites")]);
       host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>WEBSITE</th><th>STATUS</th><th>DNS TXT RECORD</th><th></th></tr></thead><tbody>'+
-        rows.map(d=>'<tr><td>'+esc(d.hostname)+'</td><td>'+esc(d.site_name)+'</td><td>'+esc(d.status)+'</td><td>'+(d.status==="verified"?'Routing enabled':d.status==="disabled"?'Routing disabled':'Pending verification')+'<br><small>Type: TXT<br>Name: _picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code><br><button class="btn" data-copy-domain-txt="'+esc(d.id)+'" data-txt-value="'+esc(d.verification_token)+'">Copy TXT value</button></td><td>'+(d.status==="verified"?'<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable routing</button>':d.status==="disabled"?'<button class="btn" data-verify-domain="'+esc(d.id)+'">Re-verify and enable</button> <button class="btn" data-delete-disabled-domain="'+esc(d.id)+'">Delete disabled domain</button>':'<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+
+        rows.map(d=>'<tr><td>'+esc(d.hostname)+'</td><td><select id="domain-site-'+esc(d.id)+'">'+sites.map(site=>'<option value="'+esc(site.id)+'" '+(site.id===d.site_id?'selected':'')+'>'+esc(site.name)+'</option>').join("")+'</select> <button class="btn" data-reassign-domain="'+esc(d.id)+'">Move</button></td><td>'+esc(d.status)+'</td><td>'+(d.status==="verified"?'Routing enabled':d.status==="disabled"?'Routing disabled':'Pending verification')+'<br><small>Type: TXT<br>Name: _picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code><br><button class="btn" data-copy-domain-txt="'+esc(d.id)+'" data-txt-value="'+esc(d.verification_token)+'">Copy TXT value</button></td><td>'+(d.status==="verified"?'<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable routing</button>':d.status==="disabled"?'<button class="btn" data-verify-domain="'+esc(d.id)+'">Re-verify and enable</button> <button class="btn" data-delete-disabled-domain="'+esc(d.id)+'">Delete disabled domain</button>':'<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+
         '</tbody></table></div>':'<div class="empty"><h3>No domains connected</h3><p>Add a custom hostname to receive a DNS verification challenge.</p></div>';
     }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
   }
@@ -438,6 +438,17 @@
       navigator.clipboard.writeText(copyDomainTxt.dataset.txtValue)
         .then(()=>message("TXT verification value copied."))
         .catch(()=>message("Clipboard access was unavailable. Select and copy the displayed TXT value.",true));
+      return;
+    }
+    const reassignDomain=event.target.closest("[data-reassign-domain]");
+    if(reassignDomain){
+      const select=document.getElementById("domain-site-"+reassignDomain.dataset.reassignDomain);
+      if(!select)return;
+      if(!confirm("Move this domain to the selected website? Verified routing will switch to that website."))return;
+      api("/api/v1/customer/domains/"+encodeURIComponent(reassignDomain.dataset.reassignDomain),{
+        method:"PATCH",body:JSON.stringify({site_id:select.value})
+      }).then(()=>{message("Domain association updated.");loadCustomerDomains();})
+        .catch(error=>message(error.message,true));
       return;
     }
     const disableDomain=event.target.closest("[data-disable-domain]");
