@@ -190,7 +190,8 @@ def main() -> int:
                 customer.locator("#domain-hostname").wait_for()
                 test_domain = "www." + workspace_slug + ".example.test"
                 customer.locator("#domain-hostname").fill(test_domain)
-                customer.locator("#domain-form button[type=submit]").click()
+                customer.locator("#domain-site").select_option(index=1)
+                customer.locator("#picho-domain-form button[type=submit]").click()
                 customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("Type: TXT", exact=False).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
