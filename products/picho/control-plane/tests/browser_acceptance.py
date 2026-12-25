@@ -544,7 +544,7 @@ def main() -> int:
                             (retry_id,),
                         )
                         forced_status = cursor.fetchone()
-                        if forced_status is None or forced_status["status"] != "failed":
+                        if forced_status is None or forced_status[0] != "failed":
                             raise AssertionError(f"Could not prepare failed deployment retry fixture: {forced_status!r}")
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/deployments?limit=100")
