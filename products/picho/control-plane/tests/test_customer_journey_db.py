@@ -241,6 +241,11 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             publication_jobs.append(job)
 
         complete_publication(publication_jobs[1])
+        suspended_during_publication = self.client.post(
+            f"/api/v1/customer/sites/{site_id}/suspend", headers=customer_headers,
+        )
+        self.assertEqual(suspended_during_publication.status_code, 200,
+                         suspended_during_publication.text)
         complete_publication(publication_jobs[0])
         with psycopg.connect(
             host=os.getenv("PGHOST", "127.0.0.1"),
@@ -250,9 +255,15 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             password=os.getenv("PGPASSWORD", ""),
         ) as connection:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT published_release_id FROM picho_sites WHERE tenant_id=%s AND id=%s",
+                cursor.execute("SELECT published_release_id,status FROM picho_sites WHERE tenant_id=%s AND id=%s",
                                (self.tenant_id, site_id))
-                self.assertEqual(str(cursor.fetchone()[0]), release_ids[1])
+                publication_state = cursor.fetchone()
+                self.assertEqual(str(publication_state[0]), release_ids[1])
+                self.assertEqual(publication_state[1], "suspended")
+        reactivated_after_race = self.client.post(
+            f"/api/v1/customer/sites/{site_id}/reactivate", headers=customer_headers,
+        )
+        self.assertEqual(reactivated_after_race.status_code, 200, reactivated_after_race.text)
 
         from app.auth import issue_access_token
         other_tenant = str(UUID(int=int.from_bytes(os.urandom(16), "big")))
