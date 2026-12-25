@@ -368,10 +368,10 @@ def main() -> int:
                         retry_job_state = cursor.fetchone()
                 if (
                     retry_job_state is None
-                    or retry_job_state["job_status"] != "queued"
-                    or retry_job_state["attempts"] != 0
-                    or retry_job_state["lease_token"] is not None
-                    or retry_job_state["publish_status"] != "queued"
+                    or retry_job_state[0] != "queued"
+                    or retry_job_state[1] != 0
+                    or retry_job_state[2] is not None
+                    or retry_job_state[3] != "queued"
                 ):
                     raise AssertionError(
                         "Customer retry API response was queued but persisted publication state is not claimable: "
