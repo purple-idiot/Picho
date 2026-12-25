@@ -21,6 +21,10 @@ class CustomerIdentityTests(unittest.TestCase):
         self.login_limit = patch("app.main.enforce_login_rate_limit")
         self.registration_limit = patch("app.main.enforce_registration_rate_limit")
         self.resend_limit = patch("app.main.enforce_verification_resend_rate_limit")
+        self.mfa_check = patch("app.main.mfa_is_enabled", return_value=False)
+        self.mfa_check.start()
+        self.mfa_challenge_registration = patch("app.main.register_mfa_challenge")
+        self.mfa_challenge_registration.start()
         self.password_reset_limit = patch("app.main.enforce_password_reset_rate_limit")
         self.password_reset_limit.start()
         self.login_limit.start()
@@ -43,6 +47,8 @@ class CustomerIdentityTests(unittest.TestCase):
         self.registration_limit.stop()
         self.resend_limit.stop()
         self.password_reset_limit.stop()
+        self.mfa_check.stop()
+        self.mfa_challenge_registration.stop()
         self.session_validation.stop()
         self.session_creation.stop()
         self.account_status_patch.stop()
@@ -221,6 +227,18 @@ class CustomerIdentityTests(unittest.TestCase):
             "email":"customer@example.test","password":"long-customer-password"})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["detail"], "customer_account_inactive")
+
+    @patch("app.main.authenticate_customer", return_value={
+        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":True,
+        "account_status":"active"})
+    @patch("app.main.mfa_is_enabled", return_value=True)
+    def test_customer_login_requires_second_factor_when_enabled(self, mfa_enabled, authenticate):
+        response = self.client.post("/api/v1/customers/token", json={
+            "email":"customer@example.test","password":"long-customer-password"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["mfa_required"])
+        self.assertNotIn("access_token", response.json())
+        self.session_creation.assert_not_called()
 
     @patch("app.main.create_password_reset_for_email", return_value=None)
     def test_password_reset_request_does_not_disclose_unknown_email(self, create_token):

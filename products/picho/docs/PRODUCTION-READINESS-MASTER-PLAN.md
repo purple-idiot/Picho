@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement and customer password recovery qualified; MFA, operator identity lifecycle, complete permission matrix, session inventory UX and security runbook remain open |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement and customer password recovery qualified; MFA implementation pending CI qualification; operator identity lifecycle, complete permission matrix, session inventory UX and security runbook remain open |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -413,3 +413,12 @@ For each milestone, append:
 - PostgreSQL integration tests passed for expired-token rejection and successful reset, single-use consumption, password replacement and immediate session revocation.
 - The control-plane suite passed 269 tests; password-reset API, email-fragment and rate-limit tests passed. Chromium acceptance, SDK import and Compose/mail validation passed.
 - Customer password-recovery slice is qualified. PH-12 remains IN PROGRESS; MFA, operator identity lifecycle, full permission matrix, session inventory UX and security runbook remain open.
+
+
+#### PH-12 execution update — multi-factor authentication
+- Added migration 033 for per-identity TOTP configuration, encrypted secret storage, recovery codes, audit events and one-use login challenge nonces.
+- Added RFC 6238 TOTP, replay prevention, one-time recovery codes, password reauthentication for enrollment/disable and MFA-required login for customer and bootstrap-operator identities.
+- Added Security page and second-factor challenge UI for both account roles.
+- Added separate `PICHO_MFA_ENCRYPTION_SECRET` to deployment configuration. Operators must preserve and back up this key; loss of the key makes enrolled TOTP secrets unrecoverable.
+- PostgreSQL integration tests cover customer and operator MFA lifecycles, recovery and replay prevention. Qualification pending CI.
+- PH-12 remains IN PROGRESS; the break-glass recovery runbook, persistent operator identity lifecycle, full permission matrix and session inventory UX remain open.

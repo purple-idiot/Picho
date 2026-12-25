@@ -196,6 +196,10 @@ def main() -> int:
                         "Customer login returned HTTP 200 but the authenticated workspace data did not render; "
                         + "body=" + str(login_body)
                     ) from exc
+                customer.locator('button[data-page="security"]').click()
+                customer.get_by_text("Multi-factor authentication", exact=True).wait_for(timeout=15000)
+                customer.locator("#picho-mfa-panel").get_by_text("Not enabled", exact=False).wait_for(timeout=15000)
+
                 # Capture the authenticated workspace tenant before lifecycle assertions.
                 # The cleanup block also queries this value, but it runs only after the browser flow.
                 with psycopg.connect(row_factory=dict_row) as connection:

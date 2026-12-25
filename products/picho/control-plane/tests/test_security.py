@@ -71,5 +71,38 @@ class RateLimitKeyTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 429)
         self.assertIn("Retry-After", caught.exception.headers)
 
+
+    def test_mfa_challenge_rate_limit_is_scoped_by_ip_and_identity(self):
+        from app.security import enforce_mfa_challenge_rate_limit
+        from fastapi import Request
+        request = Request({
+            "type":"http", "method":"POST", "path":"/",
+            "headers":[], "client":("203.0.113.25", 1234),
+        })
+        with patch("app.security.consume_rate_limit", return_value=(1, None)) as consume:
+            enforce_mfa_challenge_rate_limit(request, "Operator@Example.test")
+        self.assertEqual(
+            [call.args[:2] for call in consume.call_args_list],
+            [
+                ("mfa_challenge_ip", "203.0.113.25"),
+                ("mfa_challenge_identity", "operator@example.test"),
+            ],
+        )
+
+    def test_mfa_challenge_rate_limit_rejects_excessive_guesses(self):
+        from datetime import datetime, timedelta, timezone
+        from fastapi import HTTPException, Request
+        from app.security import enforce_mfa_challenge_rate_limit
+        request = Request({
+            "type":"http", "method":"POST", "path":"/",
+            "headers":[], "client":("203.0.113.25", 1234),
+        })
+        reset_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+        with patch("app.security.consume_rate_limit", return_value=(9, reset_at)):
+            with self.assertRaises(HTTPException) as caught:
+                enforce_mfa_challenge_rate_limit(request, "operator@example.test")
+        self.assertEqual(caught.exception.status_code, 429)
+        self.assertEqual(caught.exception.detail, "too_many_mfa_attempts")
+
 if __name__ == "__main__":
     unittest.main()

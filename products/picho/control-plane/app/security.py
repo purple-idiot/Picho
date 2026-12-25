@@ -127,3 +127,21 @@ def enforce_password_reset_rate_limit(request: Request, email: str) -> None:
             retry_after = max(1, int((reset_at.timestamp() - time.time()) + 0.999))
             raise HTTPException(status_code=429, detail="too_many_password_reset_attempts",
                                 headers={"Retry-After": str(retry_after)})
+
+
+
+def enforce_mfa_challenge_rate_limit(request: Request, identity: str) -> None:
+    """Limit second-factor guesses by source IP and account identity."""
+    checks = (
+        ("mfa_challenge_ip", _client_ip(request), 20, 900),
+        ("mfa_challenge_identity", identity.strip().lower(), 8, 900),
+    )
+    for scope, key, limit, window in checks:
+        attempts, reset_at = consume_rate_limit(scope, key, limit, window)
+        if attempts > limit:
+            retry_after = max(1, int((reset_at.timestamp() - time.time()) + 0.999))
+            raise HTTPException(
+                status_code=429,
+                detail="too_many_mfa_attempts",
+                headers={"Retry-After": str(retry_after)},
+            )

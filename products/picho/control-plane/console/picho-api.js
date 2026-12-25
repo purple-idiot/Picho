@@ -4,6 +4,10 @@
   const roleKey = "picho.session.role";
   const token = () => sessionStorage.getItem(tokenKey);
   const role = () => sessionStorage.getItem(roleKey) || "operator";
+  let pendingMfaChallengeToken = null;
+  let pendingMfaRole = null;
+  let pendingMfaSecret = null;
+  let pendingMfaUri = null;
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -33,6 +37,22 @@
   }
   function showError(node, error) { if (node) node.textContent = error.message || String(error); }
   function message(value, error = false) { if (typeof toast === "function") toast((error ? "Error: " : "") + String(value)); }
+  function showMfaChallenge(accountRole, challengeToken) {
+    pendingMfaRole = accountRole;
+    pendingMfaChallengeToken = challengeToken;
+    document.getElementById("crumb").textContent = "Second-factor verification";
+    document.getElementById("page-title").textContent = "Verify your identity";
+    document.getElementById("page-description").textContent = "Enter the six-digit code from your authenticator app, or use one unused recovery code.";
+    document.getElementById("eyebrow").textContent = "MULTI-FACTOR AUTHENTICATION";
+    document.getElementById("navigation").innerHTML = "";
+    document.getElementById("heading-actions").innerHTML = "";
+    document.getElementById("page-content").innerHTML =
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Second factor required</div><div class="panel-sub">'+(accountRole==="customer"?"Customer workspace":"Platform operator")+'</div></div></div>' +
+      '<form id="picho-mfa-challenge-form" style="display:grid;gap:14px;padding:22px;max-width:28rem">' +
+      '<div class="field"><label for="picho-mfa-challenge-code">Authenticator or recovery code</label><input id="picho-mfa-challenge-code" type="text" autocomplete="one-time-code" required></div>' +
+      '<button class="btn primary" type="submit">Verify and sign in</button><button class="btn" id="picho-mfa-cancel" type="button">Back to sign in</button><p id="picho-mfa-challenge-feedback" role="alert"></p></form></div>';
+  }
+
   function loginView() {
     document.getElementById("crumb").textContent = "Sign in";
     document.getElementById("page-title").textContent = "Welcome to Picho";
@@ -311,7 +331,7 @@
     document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
     document.getElementById("navigation").innerHTML=navMarkup();
     document.getElementById("page-content").innerHTML='<div class="panel"><div class="panel-head"><div><div class="panel-title">Account and workspace</div><div class="panel-sub">Current identity and tenant information.</div></div></div><div id="picho-workspace-settings" style="padding:22px">Loading…</div></div>'+
-      '<div class="notice">Password changes, recovery, MFA, team invitations and billing settings are not yet available.</div>';
+      '<div class="notice">Multi-factor authentication and account recovery are available in the Security section.</div>';
     try{
       const [identity,workspace]=await Promise.all([api("/api/v1/auth/me"),api("/api/v1/customer/workspace")]);
       document.getElementById("picho-workspace-settings").innerHTML=
@@ -322,6 +342,37 @@
         '<div class="quick-row"><div><b>Account role</b><small>Customer workspace owner</small></div></div></div>';
     }catch(error){document.getElementById("picho-workspace-settings").textContent=error.message;}
   }
+  async function securityView() {
+    document.getElementById("crumb").textContent="Security";
+    document.getElementById("page-title").textContent="Account security";
+    document.getElementById("page-description").textContent="Manage authenticator-based multi-factor authentication and recovery codes.";
+    document.getElementById("eyebrow").textContent="ACCOUNT PROTECTION";
+    document.getElementById("navigation").innerHTML=navMarkup();
+    document.getElementById("heading-actions").innerHTML="";
+    document.getElementById("page-content").innerHTML=
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Multi-factor authentication</div><div class="panel-sub">TOTP authenticator app plus single-use recovery codes.</div></div></div><div id="picho-mfa-panel" style="padding:22px">Loading security status…</div></div>';
+    const host=document.getElementById("picho-mfa-panel");
+    try{
+      const status=await api("/api/v1/auth/mfa/status");
+      if(status.enabled){
+        host.innerHTML='<p><b>Status:</b> Enabled</p><p>Sign-in requires your authenticator code or one unused recovery code.</p><p><b>Unused recovery codes:</b> '+esc(status.recovery_codes_remaining)+'</p>'+
+          '<form id="picho-mfa-disable-form" style="display:grid;gap:12px;max-width:28rem"><div class="field"><label for="picho-mfa-disable-password">Current password</label><input id="picho-mfa-disable-password" type="password" autocomplete="current-password" required></div>'+
+          '<div class="field"><label for="picho-mfa-disable-code">Authenticator or recovery code</label><input id="picho-mfa-disable-code" type="text" autocomplete="one-time-code" required></div>'+
+          '<button class="btn" type="submit">Disable MFA</button><p id="picho-mfa-disable-feedback" role="alert"></p></form>';
+      }else if(pendingMfaSecret){
+        host.innerHTML='<p><b>Status:</b> Setup pending. Add this account to your authenticator app, then confirm a current code.</p>'+
+          '<p><b>Manual setup key</b></p><p><code>'+esc(pendingMfaSecret)+'</code></p>'+
+          '<p><b>Authenticator URI</b></p><p style="overflow-wrap:anywhere"><code>'+esc(pendingMfaUri)+'</code></p>'+
+          '<form id="picho-mfa-confirm-form" style="display:grid;gap:12px;max-width:28rem"><div class="field"><label for="picho-mfa-confirm-code">Six-digit authenticator code</label><input id="picho-mfa-confirm-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required></div>'+
+          '<button class="btn primary" type="submit">Confirm and enable MFA</button><p id="picho-mfa-confirm-feedback" role="alert"></p></form>';
+      }else{
+        host.innerHTML='<p><b>Status:</b> Not enabled</p><p>Use an authenticator app that supports standard TOTP codes. If a previous setup was interrupted, starting again replaces it.</p>'+
+          '<form id="picho-mfa-enroll-form" style="display:grid;gap:12px;max-width:28rem"><div class="field"><label for="picho-mfa-enroll-password">Confirm your current password</label><input id="picho-mfa-enroll-password" type="password" autocomplete="current-password" required></div>'+
+          '<button class="btn primary" type="submit">Start authenticator setup</button><p id="picho-mfa-enroll-feedback" role="alert"></p></form>';
+      }
+    }catch(error){host.textContent=error.message||String(error);}
+  }
+
   const originalRenderPage=window.renderPage;
   window.renderPage=function(){
     if(!token())return loginView();
@@ -331,6 +382,7 @@
     else if(state.mode==="customer"&&state.page==="releases")customerReleasesView();
     else if(state.mode==="customer"&&state.page==="domains")customerDomainsView();
     else if(state.mode==="customer"&&state.page==="settings")customerSettingsView();
+    else if(state.page==="security")securityView();
     else if(state.page==="deployments")deploymentView();
     else if(state.mode==="admin"&&state.page==="overview")adminOverviewView();
     else if(state.mode==="admin"&&state.page==="platform")adminPlatformView();
@@ -354,14 +406,40 @@
     window.renderPage();
   }
   document.addEventListener("submit",async event=>{
+    if(event.target.id==="picho-mfa-challenge-form"){
+      event.preventDefault();const out=document.getElementById("picho-mfa-challenge-feedback");out.textContent="Verifying second factor…";
+      try{const r=await api("/api/v1/auth/mfa/challenge",{method:"POST",body:JSON.stringify({challenge_token:pendingMfaChallengeToken,code:document.getElementById("picho-mfa-challenge-code").value})});
+        const accountRole=pendingMfaRole;pendingMfaChallengeToken=null;pendingMfaRole=null;enterSession(r.access_token,accountRole);
+      }catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-mfa-enroll-form"){
+      event.preventDefault();const out=document.getElementById("picho-mfa-enroll-feedback");out.textContent="Starting secure authenticator setup…";
+      try{const r=await api("/api/v1/auth/mfa/enroll",{method:"POST",body:JSON.stringify({current_password:document.getElementById("picho-mfa-enroll-password").value})});
+        pendingMfaSecret=r.secret;pendingMfaUri=r.provisioning_uri;await securityView();
+      }catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-mfa-confirm-form"){
+      event.preventDefault();const out=document.getElementById("picho-mfa-confirm-feedback");out.textContent="Confirming authenticator…";
+      try{const r=await api("/api/v1/auth/mfa/confirm",{method:"POST",body:JSON.stringify({code:document.getElementById("picho-mfa-confirm-code").value})});
+        pendingMfaSecret=null;pendingMfaUri=null;
+        document.getElementById("picho-mfa-panel").innerHTML='<h3>MFA enabled</h3><p>Save these recovery codes somewhere secure. Each code works once. They will not be shown again.</p><pre style="white-space:pre-wrap;padding:16px;background:var(--surface-muted)">'+esc(r.recovery_codes.join("\n"))+'</pre><p>You have been signed out of all sessions. Sign in again using your authenticator.</p><button class="btn" id="picho-mfa-return-login" type="button">Return to sign in</button>';
+        sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);document.getElementById("picho-logout")?.remove();
+      }catch(error){showError(out,error);}
+    }
+    if(event.target.id==="picho-mfa-disable-form"){
+      event.preventDefault();const out=document.getElementById("picho-mfa-disable-feedback");out.textContent="Verifying and disabling MFA…";
+      try{const r=await api("/api/v1/auth/mfa/disable",{method:"POST",body:JSON.stringify({current_password:document.getElementById("picho-mfa-disable-password").value,code:document.getElementById("picho-mfa-disable-code").value})});
+        sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);document.getElementById("picho-logout")?.remove();pendingMfaSecret=null;pendingMfaUri=null;loginView();message(r.message||"MFA disabled.");
+      }catch(error){showError(out,error);}
+    }
     if(event.target.id==="picho-login-form"){
       event.preventDefault();const out=document.getElementById("picho-login-error");out.textContent="Signing in…";
-      try{const r=await api("/api/v1/auth/token",{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});enterSession(r.access_token,"operator");}
+      try{const r=await api("/api/v1/auth/token",{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});if(r.mfa_required){showMfaChallenge("operator",r.challenge_token);return;}enterSession(r.access_token,"operator");}
       catch(error){showError(out,error);}
     }
     if(event.target.id==="picho-customer-login"){
       event.preventDefault();const out=document.getElementById("customer-login-error");out.textContent="Signing in…";
-      try{const r=await api("/api/v1/customers/token",{method:"POST",body:JSON.stringify({email:document.getElementById("customer-email").value,password:document.getElementById("customer-password").value})});enterSession(r.access_token,"customer");}
+      try{const r=await api("/api/v1/customers/token",{method:"POST",body:JSON.stringify({email:document.getElementById("customer-email").value,password:document.getElementById("customer-password").value})});if(r.mfa_required){showMfaChallenge("customer",r.challenge_token);return;}enterSession(r.access_token,"customer");}
       catch(error){out.textContent=error.message==="customer_email_verification_required"?"Verify your email first. Use the resend form below to request another link.":(error.message||String(error));if(error.message==="customer_email_verification_required")document.getElementById("resend-email").value=document.getElementById("customer-email").value;}
     }
     if(event.target.id==="picho-customer-register"){
@@ -410,6 +488,8 @@
     }
   });
   document.addEventListener("click",event=>{
+    if(event.target.closest("#picho-mfa-cancel")){pendingMfaChallengeToken=null;pendingMfaRole=null;loginView();return;}
+    if(event.target.closest("#picho-mfa-return-login")){loginView();return;}
     if(event.target.closest("#picho-logout")){event.preventDefault();sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);state.mode="admin";state.page="overview";document.getElementById("picho-logout")?.remove();loginView();return;}
     if(event.target.closest("#picho-refresh-deployments"))loadDeployments();
 

@@ -23,6 +23,7 @@ from app.auth import (
     authenticate_bootstrap_user,
     current_identity,
     issue_access_token,
+    verify_access_token,
 )
 from app.deployments import (create_deployment, get_deployment, list_deployments, list_all_deployments, count_all_deployments, update_deployment, cancel_deployment, retry_deployment, list_deployment_events)
 from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_password_reset_for_email, reset_customer_password, create_site, update_site, delete_empty_site, transition_site_status, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
@@ -30,10 +31,18 @@ from app.schemas import DeploymentRequest
 from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
 from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, reassign_customer_domain, disable_customer_domain, delete_disabled_domain, admin_delete_domain
 from app.publishing import enqueue_publication, publication_status, rollback_release
-from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit, enforce_password_reset_rate_limit
+from app.security import (
+    enforce_login_rate_limit, enforce_registration_rate_limit,
+    enforce_verification_resend_rate_limit, enforce_password_reset_rate_limit,
+    enforce_mfa_challenge_rate_limit,
+)
 from app.sessions import create_session, revoke_session, revoke_all_sessions
 from app.account_lifecycle import set_customer_account_status
 from app.email_delivery import send_verification_email, send_password_reset_email
+from app.mfa import (
+    begin_mfa_enrollment, confirm_mfa_enrollment, disable_mfa,
+    mfa_is_enabled, mfa_status, register_mfa_challenge, verify_mfa_factor,
+)
 from app.tickets import (create_ticket, list_customer_tickets, list_admin_tickets, get_ticket, add_ticket_reply, update_ticket)
 from app.support_operations import notification_summary, list_notifications, retry_dead_notification
 from app.support_sla_dashboard import sla_dashboard_summary, list_sla_tickets, sla_ticket_audit
@@ -64,6 +73,24 @@ class CustomerEmailRequest(BaseModel):
 class PasswordResetComplete(BaseModel):
     token: str = Field(min_length=32, max_length=256)
     password: str = Field(min_length=12, max_length=256)
+
+
+class MfaChallengeRequest(BaseModel):
+    challenge_token: str = Field(min_length=32, max_length=8192)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaEnrollmentRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisableRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    code: str = Field(min_length=6, max_length=32)
 
 
 class CustomerAccountStatusRequest(BaseModel):
@@ -212,13 +239,50 @@ def platform_info() -> dict[str, object]:
         "support_sla_dashboard_enabled": True,
         "support_sla_lifecycle_integration_enabled": True,
         "live_support_chat_enabled": True,
-        "mfa": "not_enabled",
+        "mfa": "available_per_identity",
         "customer_workspaces_enabled": True,
         "release_archive_registry_enabled": True,
         "domain_ownership_verification_enabled": True,
         "static_website_publication_enabled": True,
         "dynamic_workload_execution_enabled": False,
     }
+
+
+def _issue_login_response(identity: dict, secret: str) -> dict[str, object]:
+    """Require a second factor before creating a persistent session when MFA is enabled."""
+    if mfa_is_enabled(identity):
+        challenge = issue_access_token(
+            identity["sub"], identity["role"], secret,
+            tenant_id=identity.get("tenant_id"),
+            ttl_seconds=300,
+            purpose="mfa_challenge",
+        )
+        challenge_identity = verify_access_token(challenge, secret)
+        register_mfa_challenge(identity, challenge_identity["sid"], ttl_seconds=300)
+        return {
+            "mfa_required": True,
+            "challenge_token": challenge,
+            "expires_in": 300,
+        }
+    session_id = create_session(identity, TOKEN_TTL_SECONDS)
+    token = issue_access_token(
+        identity["sub"], identity["role"], secret,
+        tenant_id=identity.get("tenant_id"), session_id=session_id,
+    )
+    return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL_SECONDS}
+
+
+def _verify_mfa_reauthentication(identity: dict, password: str) -> None:
+    if identity.get("role") == "operator":
+        authenticate_bootstrap_user(identity["sub"], password)
+        return
+    customer = authenticate_customer(identity["sub"], password)
+    if customer is None:
+        raise HTTPException(status_code=401, detail="invalid_credentials")
+    if not customer.get("email_verified"):
+        raise HTTPException(status_code=403, detail="customer_email_verification_required")
+    if customer.get("account_status") != "active":
+        raise HTTPException(status_code=403, detail="customer_account_inactive")
 
 
 @app.post("/api/v1/auth/token", tags=["authentication"])
@@ -229,13 +293,87 @@ def create_token(request: TokenRequest, http_request: Request, response: Respons
     enforce_login_rate_limit(http_request, request.email)
     identity = authenticate_bootstrap_user(request.email, request.password)
     _, _, secret = auth_config()
-    session_id = create_session(identity, TOKEN_TTL_SECONDS)
-    token = issue_access_token(identity["sub"], identity["role"], secret, session_id=session_id)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "expires_in": TOKEN_TTL_SECONDS,
+    return _issue_login_response(identity, secret)
+
+
+@app.post("/api/v1/auth/mfa/challenge", tags=["authentication"])
+def complete_mfa_login(
+    request: MfaChallengeRequest, http_request: Request, response: Response
+) -> dict[str, object]:
+    """Complete a short-lived password-authenticated challenge with TOTP or recovery code."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    _, _, secret = auth_config()
+    challenge = verify_access_token(request.challenge_token, secret)
+    if challenge.get("purpose") != "mfa_challenge":
+        raise HTTPException(status_code=401, detail="mfa_challenge_invalid")
+    identity = {
+        "sub": challenge["sub"],
+        "role": challenge["role"],
+        "tenant_id": challenge.get("tenant_id"),
     }
+    enforce_mfa_challenge_rate_limit(http_request, identity["sub"])
+    if not mfa_is_enabled(identity) or not verify_mfa_factor(
+        identity, request.code, challenge_id=challenge["sid"]
+    ):
+        raise HTTPException(status_code=401, detail="mfa_code_invalid")
+    session_id = create_session(identity, TOKEN_TTL_SECONDS)
+    token = issue_access_token(
+        identity["sub"], identity["role"], secret,
+        tenant_id=identity.get("tenant_id"), session_id=session_id,
+    )
+    return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL_SECONDS}
+
+
+@app.get("/api/v1/auth/mfa/status", tags=["authentication"])
+def read_mfa_status(response: Response, identity: dict = Depends(current_identity)) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return mfa_status(identity)
+
+
+@app.post("/api/v1/auth/mfa/enroll", tags=["authentication"])
+def start_mfa_enrollment(
+    request: MfaEnrollmentRequest, http_request: Request, response: Response,
+    identity: dict = Depends(current_identity)
+) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    enforce_mfa_challenge_rate_limit(http_request, identity["sub"])
+    _verify_mfa_reauthentication(identity, request.current_password)
+    return begin_mfa_enrollment(identity)
+
+
+@app.post("/api/v1/auth/mfa/confirm", tags=["authentication"])
+def finish_mfa_enrollment(
+    request: MfaCodeRequest, http_request: Request, response: Response,
+    identity: dict = Depends(current_identity)
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    enforce_mfa_challenge_rate_limit(http_request, identity["sub"])
+    recovery_codes = confirm_mfa_enrollment(identity, request.code)
+    if recovery_codes is None:
+        raise HTTPException(status_code=400, detail="mfa_code_invalid_or_enrollment_missing")
+    return {
+        "status": "enabled",
+        "recovery_codes": recovery_codes,
+        "message": "MFA enabled. Save these recovery codes; all existing sessions have been signed out.",
+    }
+
+
+@app.post("/api/v1/auth/mfa/disable", tags=["authentication"])
+def disable_multi_factor_authentication(
+    request: MfaDisableRequest, http_request: Request, response: Response,
+    identity: dict = Depends(current_identity)
+) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    enforce_mfa_challenge_rate_limit(http_request, identity["sub"])
+    _verify_mfa_reauthentication(identity, request.current_password)
+    if not verify_mfa_factor(identity, request.code):
+        raise HTTPException(status_code=401, detail="mfa_code_invalid")
+    if not disable_mfa(identity):
+        raise HTTPException(status_code=409, detail="mfa_not_enabled")
+    return {"status": "disabled", "message": "MFA disabled. All sessions have been signed out."}
 
 
 @app.post("/api/v1/auth/logout", tags=["authentication"])
@@ -623,10 +761,7 @@ def customer_token(request: TokenRequest, http_request: Request, response: Respo
     if customer.get("account_status") != "active":
         raise HTTPException(status_code=403, detail="customer_account_inactive")
     session_identity = {"sub": customer["sub"], "role": "customer", "tenant_id": customer["tenant_id"]}
-    session_id = create_session(session_identity, TOKEN_TTL_SECONDS)
-    token = issue_access_token(customer["sub"], "customer", secret,
-                               tenant_id=customer["tenant_id"], session_id=session_id)
-    return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL_SECONDS}
+    return _issue_login_response(session_identity, secret)
 
 
 @app.get("/api/v1/customer/sites", tags=["customer sites"])

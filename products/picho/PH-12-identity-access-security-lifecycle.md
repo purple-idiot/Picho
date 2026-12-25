@@ -112,3 +112,21 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 - Customer sign-in UI includes a password-reset request form. PostgreSQL integration coverage exercises token hashing, expiry, single-use semantics, password replacement and session invalidation.
 
 **Qualification:** PASS for the password-recovery slice on 2026-12-25. GitHub Actions run [#374](https://github.com/purple-idiot/Picho/actions/runs/51769430932) for commit `cea7a3f371c064b122ab697fe31dcc8a988e87b8` completed successfully with all four jobs passing. Migration 032 applied and reran idempotently. Both PostgreSQL integration tests passed: expired-token rejection and successful password change with single-use consumption and immediate session revocation. The 269-test control-plane suite passed, the reset email fragment handling and rate-limit tests passed, Chromium acceptance passed, and Compose/mail plus SDK validation passed. Password-recovery slice is qualified; PH-12 remains IN PROGRESS.
+
+
+### Slice 4 — Multi-factor authentication
+
+**Implementation pushed to `feature/picho-hosting`:**
+- Migration `033_authenticator_mfa.sql` adds per-identity MFA state, recovery-code digests, security audit events and short-lived single-use login challenges.
+- TOTP uses standard six-digit, 30-second RFC 6238 codes with a one-step clock-skew window. A persisted last-used time step prevents TOTP replay.
+- TOTP secrets are encrypted at rest with Fernet; the encryption key is derived with HKDF from the separate `PICHO_MFA_ENCRYPTION_SECRET`. The key must be a different random secret of at least 32 bytes, kept stable and backed up. Losing it makes enrolled TOTP secrets unreadable; key rotation requires a controlled re-encryption process.
+- Password login for both customer and bootstrap-operator identities now returns a five-minute MFA challenge instead of creating a session. The challenge nonce is stored as an HMAC digest and consumed exactly once together with successful TOTP or recovery-code verification.
+- Enrollment and disable require current-password reauthentication. Enabling or disabling MFA revokes all existing sessions for that identity.
+- Ten single-use recovery codes are generated at enrollment. Only HMAC digests are stored; plaintext codes are returned once and displayed once in the Security page.
+- MFA challenge, enrollment confirmation and disable attempts are rate-limited by source IP and identity. MFA secrets and recovery-code responses use no-store headers.
+- Customer and operator consoles include a Security page; login forms handle the second-factor challenge.
+- PostgreSQL integration coverage exercises customer and bootstrap-operator enrollment, encrypted storage, TOTP challenge, replay rejection, recovery-code one-time use, disable and session revocation.
+
+**Operational boundary:** if a user loses both their authenticator and every recovery code, self-service recovery is not available yet. The audited break-glass recovery procedure remains a PH-12 runbook item. Operator identities remain the deployment-managed bootstrap identity; a persistent operator identity lifecycle is still outstanding.
+
+**Qualification:** pending CI run. PH-12 remains IN PROGRESS.

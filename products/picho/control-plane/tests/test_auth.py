@@ -21,6 +21,10 @@ class PichoAuthenticationTests(unittest.TestCase):
         self.environment.start()
         self.rate_limit = patch("app.main.enforce_login_rate_limit")
         self.rate_limit.start()
+        self.mfa_check = patch("app.main.mfa_is_enabled", return_value=False)
+        self.mfa_check.start()
+        self.mfa_challenge_registration = patch("app.main.register_mfa_challenge")
+        self.mfa_challenge_registration.start()
         self.session_validation = patch("app.auth.validate_session")
         self.session_validation.start()
         self.session_creation = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
@@ -30,6 +34,8 @@ class PichoAuthenticationTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.rate_limit.stop()
+        self.mfa_check.stop()
+        self.mfa_challenge_registration.stop()
         self.session_validation.stop()
         self.session_creation.stop()
         self.environment.stop()
@@ -47,6 +53,70 @@ class PichoAuthenticationTests(unittest.TestCase):
         self.assertTrue(payload["access_token"] and verify_access_token(payload["access_token"], "test-only-secret-with-at-least-32-bytes").get("sid"))
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.headers["pragma"], "no-cache")
+
+    @patch("app.main.mfa_is_enabled", return_value=True)
+    def test_operator_login_returns_challenge_without_creating_session(self, mfa_enabled):
+        response = self.client.post("/api/v1/auth/token", json={
+            "email":"operator@example.test","password":"a-long-test-password"})
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["mfa_required"])
+        self.assertIn("challenge_token", payload)
+        self.assertNotIn("access_token", payload)
+        challenge = verify_access_token(payload["challenge_token"], "test-only-secret-with-at-least-32-bytes")
+        self.assertEqual(challenge["purpose"], "mfa_challenge")
+        self.assertEqual(payload["expires_in"], 300)
+        self.session_creation.assert_not_called()
+
+    @patch("app.main.verify_mfa_factor", return_value=True)
+    @patch("app.main.enforce_mfa_challenge_rate_limit")
+    @patch("app.main.mfa_is_enabled", return_value=True)
+    def test_mfa_challenge_issues_persistent_session_after_factor(
+        self, mfa_enabled, rate_limit, verify_factor
+    ):
+        login = self.client.post("/api/v1/auth/token", json={
+            "email":"operator@example.test","password":"a-long-test-password"})
+        challenge = login.json()["challenge_token"]
+        response = self.client.post("/api/v1/auth/mfa/challenge", json={
+            "challenge_token":challenge,"code":"123456"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["access_token"])
+        self.session_creation.assert_called_once()
+        verify_factor.assert_called_once()
+
+    @patch("app.main.mfa_is_enabled", return_value=True)
+    def test_mfa_challenge_token_cannot_access_protected_routes(self, mfa_enabled):
+        login = self.client.post("/api/v1/auth/token", json={
+            "email":"operator@example.test","password":"a-long-test-password"})
+        response = self.client.get("/api/v1/auth/me", headers={
+            "Authorization":"Bearer "+login.json()["challenge_token"]})
+        self.assertEqual(response.status_code, 401)
+
+    @patch("app.main.begin_mfa_enrollment", return_value={
+        "secret":"JBSWY3DPEHPK3PXP","provisioning_uri":"otpauth://totp/Picho"
+    })
+    @patch("app.main.enforce_mfa_challenge_rate_limit")
+    def test_operator_mfa_enrollment_requires_password_reauthentication(self, rate_limit, begin):
+        login = self.client.post("/api/v1/auth/token",json={
+            "email":"operator@example.test","password":"a-long-test-password"})
+        headers={"Authorization":"Bearer "+login.json()["access_token"]}
+        response=self.client.post("/api/v1/auth/mfa/enroll",headers=headers,json={
+            "current_password":"a-long-test-password"})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.headers["cache-control"],"no-store")
+        begin.assert_called_once()
+        denied=self.client.post("/api/v1/auth/mfa/enroll",headers=headers,json={
+            "current_password":"wrong-password"})
+        self.assertEqual(denied.status_code,401,denied.text)
+
+    def test_mfa_challenge_token_expires_after_five_minutes(self):
+        secret = "test-only-secret-with-at-least-32-bytes"
+        token = issue_access_token(
+            "operator@example.test", "operator", secret, now=100,
+            ttl_seconds=300, purpose="mfa_challenge",
+        )
+        with self.assertRaises(Exception):
+            verify_access_token(token, secret, now=400)
 
     def test_invalid_credentials_are_rejected(self):
         response = self.client.post(

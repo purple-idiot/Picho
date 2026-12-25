@@ -47,15 +47,30 @@ def auth_config() -> tuple[str, str, str]:
     return email, password, secret
 
 
-def issue_access_token(subject: str, role: str, secret: str, now: int | None = None, tenant_id: str | None = None, session_id: str | None = None) -> str:
+def issue_access_token(
+    subject: str,
+    role: str,
+    secret: str,
+    now: int | None = None,
+    tenant_id: str | None = None,
+    session_id: str | None = None,
+    ttl_seconds: int = TOKEN_TTL_SECONDS,
+    purpose: str | None = None,
+) -> str:
+    if not 1 <= ttl_seconds <= TOKEN_TTL_SECONDS:
+        raise ValueError("invalid_token_lifetime")
     issued_at = int(time.time()) if now is None else now
     payload = {
         "iss": ISSUER,
         "sub": subject,
         "role": role,
         "iat": issued_at,
-        "exp": issued_at + TOKEN_TTL_SECONDS,
+        "exp": issued_at + ttl_seconds,
     }
+    if purpose is not None:
+        if purpose != "mfa_challenge":
+            raise ValueError("invalid_token_purpose")
+        payload["purpose"] = purpose
     if tenant_id is not None:
         payload["tenant_id"] = tenant_id
         payload["email_verified"] = True
@@ -95,6 +110,8 @@ def verify_access_token(token: str, secret: str, now: int | None = None) -> dict
             raise ValueError("token_lifetime")
         if payload.get("role") not in {"operator", "customer"}:
             raise ValueError("role")
+        if payload.get("purpose") not in {None, "mfa_challenge"}:
+            raise ValueError("purpose")
         if payload.get("role") == "customer":
             if not isinstance(payload.get("tenant_id"), str):
                 raise ValueError("tenant")
@@ -135,6 +152,12 @@ def current_identity(
         )
     _, _, secret = auth_config()
     identity = verify_access_token(credentials.credentials, secret)
+    if identity.get("purpose") is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_or_expired_token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     session_id = identity.get("sid")
     if not isinstance(session_id, str) or not session_id:
         raise HTTPException(
