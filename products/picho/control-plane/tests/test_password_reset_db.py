@@ -118,7 +118,7 @@ class CustomerPasswordResetPostgresTests(unittest.TestCase):
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         with self._db() as db:
             with db.cursor() as cursor:
-                cursor.execute("UPDATE picho_customer_password_reset_tokens SET expires_at=NOW()-INTERVAL '1 minute' WHERE token_hash=%s",
+                cursor.execute("UPDATE picho_customer_password_reset_tokens SET expires_at=created_at+INTERVAL '1 microsecond' WHERE token_hash=%s",
                                (digest,))
         rejected = self.client.post("/api/v1/customers/password-reset/complete",
                                     json={"token":raw,"password":"brand-new-customer-password-2026"})
