@@ -186,7 +186,7 @@ jobs:
           PGUSER: picho
           PGPASSWORD: picho-ci-validation-only
           PICHO_RUN_DB_INTEGRATION: '1'
-        run: python -m unittest discover -s tests -p 'test_support_tickets_db.py' -v && python -m unittest discover -s tests -p 'test_support_sla_rules_db.py' -v && python -m unittest discover -s tests -p 'test_live_chat_db.py' -v && python -m unittest discover -s tests -p 'test_customer_journey_db.py' -v && python -m unittest discover -s tests -p 'test_mail_admin_db.py' -v
+        run: python -m unittest discover -s tests -p 'test_support_tickets_db.py' -v && python -m unittest discover -s tests -p 'test_support_sla_rules_db.py' -v && python -m unittest discover -s tests -p 'test_live_chat_db.py' -v && python -m unittest discover -s tests -p 'test_customer_journey_db.py' -v && python -m unittest discover -s tests -p 'test_mail_admin_db.py' -v && python -m unittest discover -s tests -p 'test_sessions_db.py' -v
       - name: Install Chromium for browser acceptance
         run: python -m playwright install --with-deps chromium
       - name: Exercise customer and operator consoles in Chromium
