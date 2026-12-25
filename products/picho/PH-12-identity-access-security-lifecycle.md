@@ -94,4 +94,7 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 
 **Scope boundary:** the operator identity remains the deployment-managed bootstrap credential configured through protected environment variables. Persistent operator account provisioning and lifecycle still need their own design and are not claimed complete by this slice.
 
-**Qualification:** pending CI run for migration upgrade/idempotency, API, PostgreSQL integration and browser regression. PH-12 remains IN PROGRESS.
+**Qualification:** PASS for this slice on 2026-12-25. GitHub Actions run [#371](https://github.com/purple-idiot/Picho/actions/runs/51767779620) for commit `899cf60f9b543044c260cb51756fbaafcf985ed3` completed successfully with all four jobs passing: `provisioner-migration-validation`, `control-plane-tests`, `sdk-import` and `compose-validation`. Migration 031 applied and its second execution was skipped by checksum/idempotency validation. Both PostgreSQL account-state integration tests passed (suspension/revocation/reactivation and terminal closure). Chromium browser acceptance passed. Customer account-state slice is qualified; PH-12 remains IN PROGRESS.
+
+
+**Account-state semantics:** account suspension/closure disables customer authentication and revokes sessions. It does not delete customer data or silently remove published website content, DNS records or mail resources. Resource/service suspension and retention must be handled through their own audited operational workflows and policy; account closure is not a destructive data purge.

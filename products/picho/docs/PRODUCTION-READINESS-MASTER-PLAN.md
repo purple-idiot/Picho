@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation and customer account-state enforcement implemented; password recovery, MFA, operator identity lifecycle, permission matrix and runbook remain open |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation and customer account-state enforcement qualified; password recovery, MFA, operator identity lifecycle, permission matrix and runbook remain open |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -388,3 +388,11 @@ For each milestone, append:
 - PostgreSQL integration test covers suspension, old-session rejection, blocked login, audit attribution, reactivation and fresh login.
 - Operator identities remain deployment-managed bootstrap credentials; persistent operator identity lifecycle is still an open PH-12 requirement.
 - PH-12 remains IN PROGRESS pending CI qualification and the remaining password-reset, MFA, permissions and operational controls.
+
+
+#### PH-12 qualification update — customer account state
+- GitHub Actions run [#371](https://github.com/purple-idiot/Picho/actions/runs/51767779620), commit `899cf60f9b543044c260cb51756fbaafcf985ed3`: all four jobs passed.
+- Migration 031 applied and reran idempotently with checksum validation.
+- PostgreSQL tests passed for immediate session invalidation on suspension, blocked subsequent login, audit attribution, reactivation requiring fresh login, and terminal account closure.
+- API permission tests, control-plane suite, Chromium acceptance, SDK import and Compose/mail validation passed.
+- This qualifies the customer account-state slice only. PH-12 remains IN PROGRESS; password recovery, MFA, operator identity lifecycle, complete permissions matrix and security runbook are outstanding.
