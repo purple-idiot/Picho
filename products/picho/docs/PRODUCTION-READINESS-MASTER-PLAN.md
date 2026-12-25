@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | NOT STARTED | Secure account/session lifecycle, authorization and security controls |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Secure account/session lifecycle, authorization and security controls |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -353,7 +353,7 @@ For each milestone, append:
 - Remaining blockers (must be empty for PASS)
 - Reviewer/qualification result
 
-**Current programme status: PH-11 PASS; PH-12 is the next milestone. This is not a production-readiness claim; PH-12 through PH-20 remain open.**
+**Current programme status: PH-11 PASS; PH-12 IN PROGRESS. This is not a production-readiness claim; PH-12 through PH-20 remain open.**
 
 
 ### PH-11 milestone completion record — 2026-12-25
@@ -367,3 +367,15 @@ For each milestone, append:
 - **Scope boundary:** deployment records remain declarative intents and do not claim to execute workloads. Immutable release archives are retained; deletion is guarded where dependencies exist. Dynamic workload execution and external DNS/TLS qualification remain later milestones.
 - **Outstanding PH-11 blockers:** none identified against the PH-11 acceptance criteria.
 - **Decision:** close PH-11 and proceed to PH-12. Do not merge to or modify `main` as part of this checkpoint.
+
+
+### PH-12 kickoff — 2026-12-25
+
+- **Status:** IN PROGRESS.
+- **Starting HEAD:** `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7` (PH-11 closure commit).
+- **Scope and acceptance gates:** `products/picho/PH-12-identity-access-security-lifecycle.md`.
+- **Initial audit:** current auth uses stateless one-hour bearer tokens; no persistent session revocation, logout/session management, password reset, or MFA lifecycle was found in the inspected auth routes/modules. Customer password hashing and email verification, role claims, tenant memberships and persistent rate limiting are existing foundations. Account-state enforcement and a complete permission matrix remain to be implemented and tested.
+- **Initial code review:** `app/auth.py`, `app/security.py`, `app/customers.py`, `app/main.py`, existing `test_auth.py` and `test_security.py`, and migration directory (001–029).
+- **Kickoff documentation commit:** `6988d0e7d51b0b7842828cdd07947cf3f0dff5c9`.
+- **Next implementation slice:** persistent server-side sessions with immediate revocation, fail-closed validation, and migration/integration tests. Then account state, recovery, MFA and permission matrix.
+- **Qualification:** not yet run for PH-12 implementation; no PH-12 feature completion is claimed.
