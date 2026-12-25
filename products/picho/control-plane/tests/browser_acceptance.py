@@ -220,9 +220,9 @@ def main() -> int:
                 customer.once("dialog", lambda dialog: dialog.accept())
                 domain_row.locator("[data-reassign-domain]").click()
                 customer.locator("#toast").get_by_text("Domain association updated.").wait_for()
-                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
-                if domain_row.locator("select").input_value() == "":
-                    raise AssertionError("Domain reassignment did not retain a website association")
+                customer.wait_for_function(
+                    "() => [...document.querySelectorAll('#picho-domain-list tr')].some(row => row.innerText.includes('Browser Secondary Site') && row.querySelector('select option:checked')?.textContent === 'Browser Secondary Site')"
+                )
                 customer.once("dialog", lambda dialog: dialog.accept())
                 domain_row.locator("[data-regenerate-domain]").click()
                 customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
@@ -302,6 +302,7 @@ def main() -> int:
                 with psycopg.connect() as connection:
                     with connection.cursor() as cursor:
                         cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
+                customer.locator('button[data-page="domains"]').first.click()
                 customer.locator("#picho-domain-list").get_by_text("Routing enabled", exact=True).wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-disable-domain]").click()
