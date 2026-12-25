@@ -21,7 +21,7 @@ Site lifecycle changes and metadata edits are written to `picho_site_audit`. The
 |---|---|---|
 | Add | `POST /api/v1/customer/domains` | Creates a pending domain for a website in the same tenant. |
 | List | `GET /api/v1/customer/domains` | Lists tenant-owned domains and associated website information. |
-| Verify / re-verify | `POST /api/v1/customer/domains/{domain_id}/verify` | Checks the current TXT challenge. A disabled domain can be re-enabled only after the challenge is present. |
+| Verify | `POST /api/v1/customer/domains/{domain_id}/verify` | Checks the current TXT challenge only while the domain is pending. Disabled domains stay disabled; create a new registration to re-onboard a removed hostname. |
 | Regenerate challenge | `POST /api/v1/customer/domains/{domain_id}/regenerate-token` | Pending domains only; old token is replaced and the change is audited. |
 | Reassign | `PATCH /api/v1/customer/domains/{domain_id}` | Moves a domain to another website in the same tenant. A verified domain can move only to an active website with a published release. |
 | Delete pending | `DELETE /api/v1/customer/domains/{domain_id}` | Removes a pending registration. |
@@ -38,7 +38,7 @@ Domain disable, reassignment, token regeneration and deletion are recorded in `p
 ## Releases and publication
 
 - Releases are immutable validated ZIP archives. Uploads are tenant/site scoped and SHA-256 identified.
-- Customers can list release history, select a release, publish it, and roll back to a previously published release.
+- Customers can list release history, select a release, publish it, and roll back to a previously published release. Rollback updates both selected and live release pointers atomically, records an audit event, and preserves a suspended site's status.
 - Publication jobs expose queued, processing, published and failed states; publication failures include an error code.
 - Customer release deletion is intentionally not offered. Historical and live release archives are retained; a website with any release or publication-job dependency cannot be deleted. A future retention/deletion workflow must explicitly retire routing and published pointers before removing stored artifacts.
 - Suspending a website prevents origin delivery even if its published release remains recorded. Reactivation requires a published release.
@@ -52,5 +52,5 @@ Deployment requests are declarative intents, not running deployments. Customers 
 - Cross-tenant resource IDs return not-found or conflict responses and do not disclose another tenant's records.
 - Verified-domain removal is a two-step disable-then-delete operation.
 - Website deletion is blocked while domains, releases or publication jobs remain.
-- Customer lifecycle actions are audited where they change persistent site or domain state.
+- Customer lifecycle actions, including release rollback, are audited where they change persistent site or domain state.
 - This document describes implemented static hosting/resource operations; it is not a claim that dynamic workload hosting, billing or overall production qualification is complete.
