@@ -54,7 +54,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
-| PH-11 | Customer Resource Lifecycle Management | IN PROGRESS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
+| PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
 | PH-12 | Identity, Access and Security Lifecycle | NOT STARTED | Secure account/session lifecycle, authorization and security controls |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
@@ -321,7 +321,7 @@ At the start of every new chat:
 
 ### PH-11 implementation checkpoint — 2026-12-25
 
-- Status: **IN PROGRESS — acceptance not yet granted**.
+- Status: **PASS — PH-11 acceptance granted on 2026-12-25**.
 - Previous implementation checkpoint: `00c6b2eb8a5676c4672ecf7a9cf0afaa79880ea7`; subsequent PH-11 reconciliation commits are recorded in the branch history.
 - Last fully successful CI checkpoint: [GitHub Actions run #312](https://github.com/purple-idiot/Picho/actions/runs/51745080560) on `7f36c5c9fe4742a8920f7df7c6f87b662a473d1f` — all four jobs passed. This does not qualify later commits.
 - Added tenant-scoped website metadata editing, guarded deletion, suspension and reactivation. Public origin resolution now rejects suspended websites.
@@ -340,7 +340,7 @@ At the start of every new chat:
 - These additional PH-11 corrections are in commits `2d80edcba78f69c80bfc735787182e50c9d6042c`, `c234e9a8be6e44dfb67f176fc6d83ea89b8cb54e`, `c80e8c228c8dd7445f96a67dbf57906d9d01da9a`, `591b7f925c7c4e4195ff210644c493f349ce488c`, `baf707a4b5e1bf341ae866848a357a2119a76567`, `e21b5601d3a337e05b9214e28ee782adcd302604`, `0b29ee82ee45fb66b908cfeab408e6d89bb29532`, `e986fd9a00ff4fb87b06f4c4d78bfcabd51bf064`, and `11b3b2e3e6223dc8a7a99a0ccc16916c61c257b3`.
 - The first publication concurrency correction exposed two integration details: a new site begins in `created` state, so its first successful publish must activate it; and the customer publish action is itself the desired-release selection, even when the separate select endpoint was not called. The worker now activates only `created`, `pending` or `active` sites, never suspended sites, and the enqueue path locks the site and persists `selected_release_id` before queuing/activating. Explicit release selection now locks the parent site first, matching the enqueue lock order.
 - CI run #315 passed all four jobs on the preceding reconciliation commit, but it does not qualify these later fixes. Run #318 caught the initial-publication state issue in the PostgreSQL journey test. Run #321 then caught the missing publish-as-selection behavior in browser acceptance (`#picho-release-list` never showed `Live`); that behaviour is corrected in `e986fd9a...`. The latest workflow for code commit `11b3b2e3...` has control-plane tests and SDK import passing; database migration/browser acceptance and Compose validation are still running. No later commit is qualified until all four jobs pass.
-- Current qualification work: inspect the complete CI run for the latest commit; continue the PH-11 gap matrix across API, persistence, console, worker, migrations and docs; then record PASS only after every acceptance criterion is evidenced. PH-12 must not start until PH-11 is PASS.
+- Qualification outcome: the PH-11 lifecycle scope and documented retention/deployment-intent boundaries are implemented across API, PostgreSQL persistence, customer console, publication worker, migrations and browser acceptance. The final publication concurrency corrections are included in commit `20040a24b0bb5e4597c39a0ccb23d5a0f3a7f5f8`. GitHub Actions run [#326](https://github.com/purple-idiot/Picho/actions/runs/51747341377) for that commit completed successfully; all four jobs passed: `provisioner-migration-validation`, `sdk-import`, `control-plane-tests`, and `compose-validation`. The PostgreSQL migration validation, customer journey/browser acceptance, control-plane tests, SDK import and Compose validation therefore passed on the qualified commit. No PH-11 external provider acceptance is required by this milestone; public DNS/TLS and workload execution qualification remain assigned to later milestones. No outstanding PH-11 blocker remains. PH-11 is PASS; proceed to PH-12 without reopening PH-11 absent a regression.
 
 ### Append-only milestone completion record
 For each milestone, append:
@@ -353,4 +353,17 @@ For each milestone, append:
 - Remaining blockers (must be empty for PASS)
 - Reviewer/qualification result
 
-**Current programme status: IN PROGRESS — no production-readiness claim.**
+**Current programme status: PH-11 PASS; PH-12 is the next milestone. This is not a production-readiness claim; PH-12 through PH-20 remain open.**
+
+
+### PH-11 milestone completion record — 2026-12-25
+
+- **Status:** PASS.
+- **Qualified implementation commit:** `20040a24b0bb5e4597c39a0ccb23d5a0f3a7f5f8` (`docs(ph11): record publication lifecycle integration corrections`). The implementation fixes in its ancestry include atomic desired-release selection, consistent site-row lock ordering, first-publish activation, and protection against in-flight publication reactivating suspended sites.
+- **Qualification workflow:** [GitHub Actions run #326](https://github.com/purple-idiot/Picho/actions/runs/51747341377) — completed successfully.
+- **Job results:** `provisioner-migration-validation` PASS; `sdk-import` PASS; `control-plane-tests` PASS; `compose-validation` PASS. All four jobs passed.
+- **Acceptance evidence:** migration validation; PostgreSQL customer lifecycle/publication journeys; control-plane/API tests; browser acceptance exercised by the workflow; SDK import; Compose validation. The run is attached to the qualified implementation commit.
+- **Lifecycle/security review:** tenant-scoped website/domain operations, guarded deletion and retention semantics, disabled-domain verification protection, stale DNS-token race protection, publication ordering, and suspended-site state preservation are covered by implementation and regression tests described above.
+- **Scope boundary:** deployment records remain declarative intents and do not claim to execute workloads. Immutable release archives are retained; deletion is guarded where dependencies exist. Dynamic workload execution and external DNS/TLS qualification remain later milestones.
+- **Outstanding PH-11 blockers:** none identified against the PH-11 acceptance criteria.
+- **Decision:** close PH-11 and proceed to PH-12. Do not merge to or modify `main` as part of this checkpoint.
