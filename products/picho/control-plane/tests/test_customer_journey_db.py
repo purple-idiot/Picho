@@ -300,6 +300,17 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                                     headers=customer_headers)
         self.assertEqual(disabled.status_code, 200, disabled.text)
         self.assertEqual(disabled.json()["status"], "disabled")
+        # A stale or repeated TXT verification request must never undo an
+        # explicit disable operation and silently restore public routing.
+        with patch("app.domains.dns.resolver.Resolver") as resolver_type:
+            resolver_type.return_value.resolve.return_value = [
+                SimpleNamespace(strings=[verification_token.encode("utf-8")])
+            ]
+            disabled_recheck = self.client.post(
+                f"/api/v1/customer/domains/{domain_id}/verify", headers=customer_headers,
+            )
+        self.assertEqual(disabled_recheck.status_code, 200, disabled_recheck.text)
+        self.assertEqual(disabled_recheck.json()["status"], "disabled")
         removed = self.client.delete(f"/api/v1/customer/domains/{domain_id}/disabled",
                                      headers=customer_headers)
         self.assertEqual(removed.status_code, 200, removed.text)
