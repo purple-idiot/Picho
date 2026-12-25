@@ -324,11 +324,61 @@ def main() -> int:
                 customer.locator("#picho-refresh-releases").click()
                 retry_button = customer.locator("[data-publish-release]").filter(has_text="Retry publication")
                 retry_button.wait_for()
-                retry_button.click()
+                retry_release_id = retry_button.get_attribute("data-publish-release")
+                retry_site_id = customer.locator("#release-site").input_value()
+                with customer.expect_response(
+                    lambda response: response.url.endswith(
+                        "/api/v1/customer/sites/" + retry_site_id + "/releases/" + retry_release_id + "/publish"
+                    ) and response.request.method == "POST",
+                    timeout=15000,
+                ) as retry_publish_response_info:
+                    retry_button.click()
+                retry_publish_response = retry_publish_response_info.value
+                try:
+                    retry_publish_body = retry_publish_response.json()
+                except Exception:
+                    retry_publish_body = retry_publish_response.text()
+                if retry_publish_response.status != 200 or retry_publish_body.get("status") != "queued":
+                    raise AssertionError(
+                        "Customer publication retry API did not queue the release: "
+                        f"HTTP {retry_publish_response.status}, body={retry_publish_body!r}"
+                    )
                 customer.locator("#toast").get_by_text("Publication queued").wait_for()
+                with psycopg.connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT j.status AS job_status, j.attempts, j.lease_token,
+                                   r.publish_status, j.id AS job_id
+                            FROM picho_publication_jobs j
+                            JOIN picho_site_releases r ON r.id=j.release_id
+                            WHERE j.release_id=%s AND j.tenant_id=%s
+                            """,
+                            (retry_release_id, tenant_id),
+                        )
+                        retry_job_state = cursor.fetchone()
+                if (
+                    retry_job_state is None
+                    or retry_job_state["job_status"] != "queued"
+                    or retry_job_state["attempts"] != 0
+                    or retry_job_state["lease_token"] is not None
+                    or retry_job_state["publish_status"] != "queued"
+                ):
+                    raise AssertionError(
+                        "Customer retry API response was queued but persisted publication state is not claimable: "
+                        f"{retry_job_state!r}"
+                    )
                 job = claim_publication("picho-browser-acceptance-retry")
                 if job is None:
-                    raise AssertionError("Customer retry did not enqueue a claimable publication")
+                    raise AssertionError(
+                        "Publication row is queued and claimable in PostgreSQL, but claim_publication returned None: "
+                        f"{retry_job_state!r}"
+                    )
+                if str(job["release_id"]) != retry_release_id:
+                    raise AssertionError(
+                        "Publication worker claimed a different release than the customer retry: "
+                        f"expected {retry_release_id}, got {job['release_id']}"
+                    )
                 published = extract_release(
                     job["storage_key"], str(job["tenant_id"]), str(job["site_id"]),
                     str(job["release_id"]), job["sha256"],
