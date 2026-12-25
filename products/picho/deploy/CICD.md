@@ -15,7 +15,9 @@ The mutable `feature-picho-hosting` tag is for convenience only. Deployments mus
 
 ## VM deployment
 
-Deployment is manual and approval-gated through `.github/workflows/picho-deploy.yml`. It only runs when dispatched from `feature/picho-hosting`, and it verifies that the exact selected commit has a successful complete CI workflow run.
+Deployment is request-driven and approval-gated through `.github/workflows/picho-deploy.yml`. To request a deployment, create or update `products/picho/deploy/DEPLOY-REQUEST` on `feature/picho-hosting`. This path is intentionally excluded from application code; its push triggers the deployment workflow. The normal CI workflow also runs for this path because it is under `products/picho/**`.
+
+The deployment workflow waits for the CI and image-publication run for that exact commit to complete successfully. It then enters the GitHub Environment approval gate and deploys the exact commit SHA. The workflow is deliberately not triggered by `workflow_dispatch`, because GitHub requires manually dispatched workflows to exist on the repository default branch; Picho keeps `main` untouched.
 
 Create a GitHub Environment named `picho-vm` and configure required reviewers before enabling deployment. Add these environment secrets:
 
@@ -29,7 +31,7 @@ The VM must already have the Picho repository cloned at `~/Picho`, on a clean `f
 
 ## GHCR package access
 
-The VM deployment script pulls images without sending registry credentials through the deployment workflow. Therefore, make the four Picho GHCR packages public after their first successful publication, or configure a secure VM-side GHCR credential with read-only `read:packages` access before dispatching deployment. Do not put a registry token in the repository or paste it into chat.
+The VM deployment script pulls images without sending registry credentials through the deployment workflow. Therefore, make the four Picho GHCR packages public after their first successful publication, or configure a secure VM-side GHCR credential with read-only `read:packages` access before requesting deployment. Do not put a registry token in the repository or paste it into chat.
 
 ## Deployment behavior
 
@@ -55,6 +57,7 @@ It does not run `docker compose down`, delete volumes, reset the database, or ov
 - [ ] VM repository checkout is clean and on `feature/picho-hosting`.
 - [ ] VM `.env` is present, valid and mode `0600`.
 - [ ] VM has enough free disk space for image pulls and database backup.
-- [ ] First deployment is manually approved and followed by runtime acceptance testing.
+- [ ] Deployment request is made by creating/updating `products/picho/deploy/DEPLOY-REQUEST` on the feature branch.
+- [ ] Deployment is approved and followed by runtime acceptance testing.
 
 CI success is not the same as production acceptance. Customer-facing use remains gated on live authentication, tenant isolation, website publishing, support and mail verification.
