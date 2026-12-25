@@ -72,6 +72,7 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 password=os.getenv("PGPASSWORD", ""),
             ) as connection:
                 with connection.cursor() as cursor:
+                    cursor.execute("DELETE FROM picho_auth_sessions WHERE tenant_id=%s OR subject=(SELECT email FROM picho_customers WHERE id=%s)", (self.tenant_id, self.customer_id))
                     cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (self.tenant_id,))
                     if self.customer_id:
                         cursor.execute("DELETE FROM picho_customers WHERE id=%s", (self.customer_id,))
