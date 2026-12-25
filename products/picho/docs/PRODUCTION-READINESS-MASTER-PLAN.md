@@ -322,8 +322,8 @@ At the start of every new chat:
 ### PH-11 implementation checkpoint — 2026-12-25
 
 - Status: **IN PROGRESS — acceptance not yet granted**.
-- Implementation checkpoint commit: `00c6b2eb8a5676c4672ecf7a9cf0afaa79880ea7` on `feature/picho-hosting`.
-- Current CI run: [GitHub Actions run #241](https://github.com/purple-idiot/Picho/actions/runs/51724087371) — pending at this checkpoint. Do not treat prior CI success as qualification of this commit.
+- Previous implementation checkpoint: `00c6b2eb8a5676c4672ecf7a9cf0afaa79880ea7`; subsequent PH-11 reconciliation commits are recorded in the branch history.
+- Last fully successful CI checkpoint: [GitHub Actions run #312](https://github.com/purple-idiot/Picho/actions/runs/51745080560) on `7f36c5c9fe4742a8920f7df7c6f87b662a473d1f` — all four jobs passed. This does not qualify later commits.
 - Added tenant-scoped website metadata editing, guarded deletion, suspension and reactivation. Public origin resolution now rejects suspended websites.
 - Added customer domain reassignment, pending-token regeneration, verified-domain disable, re-verification and disable-before-delete. Verified-domain reassignment requires an active destination website with a published release.
 - Added site and domain audit events and migrations 026–028. The migration validation workflow now asserts all 28 migrations apply and rerun idempotently.
@@ -331,8 +331,10 @@ At the start of every new chat:
 - Added API tests, origin-resolution tests, PostgreSQL customer-journey coverage for domain/site lifecycle and browser acceptance coverage for website edit/suspend/reactivate/guarded delete and pending-domain TXT/regenerate/delete.
 - Added `products/picho/docs/CUSTOMER-RESOURCE-LIFECYCLE.md` documenting endpoint semantics, tenant scoping, release retention and deployment-intent limitations.
 - Release archives remain immutable and retained; site deletion is blocked while any domain, release or publication job exists. No destructive cascade is used.
-- Deployment requests remain declarative intents. They have no workload execution lifecycle, so retry/cancel operations are not exposed as if they were running deployments.
-- Remaining qualification work: inspect the current run's complete job results and logs; fix any regressions; verify all PH-11 acceptance criteria, including browser and PostgreSQL integration evidence; reconcile any remaining stale UI/API documentation; then update this record with the final PASS evidence. PH-12 must not start until PH-11 is PASS.
+- Deployment requests remain declarative intents, not running workloads. The customer panel supports editing queued intents, cancelling queued intents, and retrying failed intents; these actions only update intent state and audit events. They do not build, start, stop, or restart a workload.
+- Reconciliation after CI #312 identified and corrected inconsistent psycopg row access in browser acceptance, aligned upload-time ZIP validation with the publisher's extraction policy, and corrected deployment-intent lifecycle documentation.
+- Further cross-layer review found a DNS verification race: a TXT answer for a token could be accepted after the customer had rotated that token while DNS lookup was in flight. Verification now compares the exact token used for DNS resolution in the final database update; the PostgreSQL journey test covers concurrent token rotation and stale-answer rejection.
+- Current qualification work: run CI against the latest reconciliation commit; inspect all job results and logs; continue the PH-11 gap matrix across API, persistence, console, worker, migrations and docs; then record PASS only after every acceptance criterion is evidenced. PH-12 must not start until PH-11 is PASS.
 
 ### Append-only milestone completion record
 For each milestone, append:
