@@ -16,23 +16,17 @@
         reverse_proxy api:8000
     }
 
-    @panel-root path /panel
-    handle @panel-root {
-        redir /panel/ 308
-    }
-
-    handle_path /panel/* {
+    @panel path /panel /panel/*
+    handle @panel {
+        uri strip_prefix /panel
         root * /srv/picho-web
         try_files {path} /index.html
         file_server
     }
 
-    @admin-root path /admin
-    handle @admin-root {
-        redir /admin/ 308
-    }
-
-    handle_path /admin/* {
+    @admin path /admin /admin/*
+    handle @admin {
+        uri strip_prefix /admin
         root * /srv/picho-web
         try_files {path} /index.html
         file_server
@@ -40,7 +34,7 @@
 
     @root path /
     handle @root {
-        redir /panel/ 302
+        redir /panel 302
     }
 
     handle {
@@ -69,23 +63,17 @@ https:// {
         reverse_proxy api:8000
     }
 
-    @panel-root path /panel
-    handle @panel-root {
-        redir /panel/ 308
-    }
-
-    handle_path /panel/* {
+    @panel path /panel /panel/*
+    handle @panel {
+        uri strip_prefix /panel
         root * /srv/picho-web
         try_files {path} /index.html
         file_server
     }
 
-    @admin-root path /admin
-    handle @admin-root {
-        redir /admin/ 308
-    }
-
-    handle_path /admin/* {
+    @admin path /admin /admin/*
+    handle @admin {
+        uri strip_prefix /admin
         root * /srv/picho-web
         try_files {path} /index.html
         file_server
