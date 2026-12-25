@@ -71,6 +71,38 @@ class CustomerIdentityTests(unittest.TestCase):
         }, headers={"Authorization": "Bearer " + token})
         self.assertEqual(response.status_code, 404)
 
+    @patch("app.main.delete_empty_site", return_value="deleted")
+    def test_customer_can_delete_empty_site_with_tenant_scope(self, delete_site):
+        site_id = uuid4()
+        tenant_id = str(uuid4())
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id)
+        response = self.client.delete(f"/api/v1/customer/sites/{site_id}",
+                                      headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 200)
+        delete_site.assert_called_once_with(tenant_id, str(site_id))
+
+    @patch("app.main.delete_empty_site", return_value="has_dependencies")
+    def test_customer_cannot_delete_site_with_resources(self, delete_site):
+        site_id = uuid4()
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        response = self.client.delete(f"/api/v1/customer/sites/{site_id}",
+                                      headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 409)
+
+    @patch("app.main.delete_empty_site", return_value="not_found")
+    def test_customer_cannot_delete_site_outside_tenant(self, delete_site):
+        site_id = uuid4()
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        response = self.client.delete(f"/api/v1/customer/sites/{site_id}",
+                                      headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 404)
+
+    def test_site_delete_requires_customer_identity(self):
+        self.assertEqual(self.client.delete(f"/api/v1/customer/sites/{uuid4()}").status_code, 401)
+
     def test_site_update_requires_customer_identity(self):
         response = self.client.patch(f"/api/v1/customer/sites/{uuid4()}", json={
             "name": "Updated site", "slug": "updated-site", "plan": "shared"
