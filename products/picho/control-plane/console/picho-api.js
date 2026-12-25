@@ -193,7 +193,7 @@
   }
   async function adminCollectionView(page) {
     const config={
-      customers:{title:"Customers",desc:"Registered customer identities and workspace counts.",url:"/api/v1/admin/customers",heads:["EMAIL","WORKSPACES","CREATED"],cells:x=>[x.email,x.tenant_count,x.created_at]},
+      customers:{title:"Customers",desc:"Create and manage customer accounts and workspace ownership.",url:"/api/v1/admin/customers",heads:["EMAIL","WORKSPACES","STATUS","CREATED"],cells:x=>[x.email,x.tenant_count,x.account_status,x.created_at]},
       tenants:{title:"Tenants",desc:"Customer workspaces and owned website project counts.",url:"/api/v1/admin/tenants",heads:["WORKSPACE","SLUG","CUSTOMERS","WEBSITES","CREATED"],cells:x=>[x.name,x.slug,x.customer_count,x.site_count,x.created_at]},
       projects:{title:"Projects",desc:"Website projects across customer workspaces.",url:"/api/v1/admin/sites",heads:["WEBSITE","SLUG","WORKSPACE","PLAN","STATUS"],cells:x=>[x.name,x.slug,x.tenant_name,x.plan,x.status]},
       domains:{title:"Domains",desc:"Custom domains and DNS ownership verification status.",url:"/api/v1/admin/domains",heads:["DOMAIN","WEBSITE","WORKSPACE","STATUS","CREATED"],cells:x=>[x.hostname,x.site_name,x.tenant_name,x.status,x.created_at]}
@@ -203,8 +203,9 @@
     document.getElementById("page-title").textContent=config.title;
     document.getElementById("page-description").textContent=config.desc;
     document.getElementById("navigation").innerHTML=navMarkup();
-    document.getElementById("heading-actions").innerHTML='<button class="btn" id="picho-admin-refresh">Refresh</button>';
-    document.getElementById("page-content").innerHTML='<div class="panel"><div class="panel-head"><div><div class="panel-title">'+config.title+'</div><div class="panel-sub">Live records from the operator API.</div></div></div><div id="picho-admin-list" style="padding:0 20px 20px">Loading…</div></div>';
+    document.getElementById("heading-actions").innerHTML=(page==="customers"?'<button class="btn primary" id="picho-show-customer-create">＋ Create customer</button> ':'')+'<button class="btn" id="picho-admin-refresh">Refresh</button>';
+    const createForm=page==="customers"?'<div class="panel" id="picho-customer-create-panel" hidden><div class="panel-head"><div><div class="panel-title">Create customer account</div><div class="panel-sub">Creates a customer workspace and sends an email verification link.</div></div></div><form id="picho-admin-customer-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><div class="field"><label for="admin-customer-email">Owner email</label><input id="admin-customer-email" type="email" required></div><div class="field"><label for="admin-customer-password">Temporary password (12+ characters)</label><input id="admin-customer-password" type="password" minlength="12" required></div><div class="field"><label for="admin-workspace-name">Workspace name</label><input id="admin-workspace-name" minlength="2" required></div><div class="field"><label for="admin-workspace-slug">Workspace slug</label><input id="admin-workspace-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div><button class="btn primary" type="submit">Create and send verification</button><p id="admin-customer-feedback" role="status" style="grid-column:1/-1"></p></form></div>':'';
+    document.getElementById("page-content").innerHTML=createForm+'<div class="panel"><div class="panel-head"><div><div class="panel-title">'+config.title+'</div><div class="panel-sub">Live records from the operator API.</div></div></div><div id="picho-admin-list" style="padding:0 20px 20px">Loading…</div></div>';
     async function load(){const host=document.getElementById("picho-admin-list");try{const rows=await api(config.url);host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr>'+config.heads.map(h=>'<th>'+h+'</th>').join("")+(page==="domains"?"<th>ACTION</th>":"")+'</tr></thead><tbody>'+rows.map(x=>'<tr>'+config.cells(x).map(v=>'<td>'+esc(v??"—")+'</td>').join("")+(page==="domains"?'<td><button class="btn" data-admin-delete-domain="'+esc(x.id)+'" data-domain-status="'+esc(x.status)+'">Delete</button></td>':"")+'</tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No '+config.title.toLowerCase()+' yet</h3><p>New records will appear here when created.</p></div>';}catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}}
     await load();
     const refresh=document.getElementById("picho-admin-refresh");if(refresh)refresh.onclick=load;
@@ -414,6 +415,7 @@
     document.getElementById("workspace-subtitle").textContent=accountRole==="customer"?"Customer workspace":"Admin workspace";
     document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("selected",b.dataset.mode===state.mode));
     window.renderPage();
+    addSessionControls();
   }
   document.addEventListener("submit",async event=>{
     if(event.target.id==="picho-mfa-challenge-form"){
@@ -489,6 +491,12 @@
       try{const form=new FormData();form.append("file",file);const result=await api("/api/v1/customer/sites/"+encodeURIComponent(siteId)+"/releases",{method:"POST",body:form});out.textContent="Archive stored. SHA-256: "+result.sha256;await loadReleaseRows(siteId);}
       catch(error){showError(out,error);}
     }
+    if(event.target.id==="picho-admin-customer-form"){
+      event.preventDefault();const out=document.getElementById("admin-customer-feedback");out.textContent="Creating customer workspace and sending verification email…";
+      try{const result=await api("/api/v1/admin/customers",{method:"POST",body:JSON.stringify({email:document.getElementById("admin-customer-email").value,password:document.getElementById("admin-customer-password").value,workspace_name:document.getElementById("admin-workspace-name").value,workspace_slug:document.getElementById("admin-workspace-slug").value})});
+        event.target.reset();out.textContent="Customer workspace created. Verification email sent to "+result.customer.email+".";const refresh=document.getElementById("picho-admin-refresh");if(refresh)refresh.click();
+      }catch(error){showError(out,error);}
+    }
     if(event.target.id==="picho-site-form"){
       event.preventDefault();const out=document.getElementById("picho-site-feedback");out.textContent="Creating website…";
       try{await api("/api/v1/customer/sites",{method:"POST",body:JSON.stringify({name:document.getElementById("site-name").value,slug:document.getElementById("site-slug").value,plan:document.getElementById("site-plan").value})});event.target.reset();out.textContent="Website project created.";await loadSites();}
@@ -526,6 +534,7 @@
     if(event.target.closest("#picho-mfa-cancel")){pendingMfaChallengeToken=null;pendingMfaRole=null;loginView();return;}
     if(event.target.closest("#picho-mfa-return-login")){loginView();return;}
     if(event.target.closest("#picho-logout")){event.preventDefault();sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);state.mode="admin";state.page="overview";document.getElementById("picho-logout")?.remove();loginView();return;}
+    if(event.target.closest("#picho-show-customer-create")){const panel=document.getElementById("picho-customer-create-panel");if(panel)panel.hidden=!panel.hidden;return;}
     if(event.target.closest("#picho-refresh-deployments"))loadDeployments();
 
     const editDeployment=event.target.closest("[data-edit-deployment]");
