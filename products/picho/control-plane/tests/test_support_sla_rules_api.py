@@ -16,6 +16,8 @@ class SupportSlaRuleAdminApiTests(unittest.TestCase):
             "PICHO_AUTH_SECRET": "test-only-secret-with-at-least-32-bytes",
         })
         self.env.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         secret = "test-only-secret-with-at-least-32-bytes"
         self.operator = issue_access_token("operator@example.test", "operator", secret)
@@ -30,6 +32,7 @@ class SupportSlaRuleAdminApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
         self.env.stop()
 
     def test_rule_list_is_operator_only(self):
