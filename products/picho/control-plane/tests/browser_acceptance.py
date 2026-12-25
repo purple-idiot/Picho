@@ -217,32 +217,61 @@ def main() -> int:
                 if customer.evaluate("() => navigator.clipboard.readText()") != original_txt_value:
                     raise AssertionError("TXT copy control did not copy the exact verification token")
                 domain_row.locator("select").select_option(label="Browser Secondary Site")
-                customer.once("dialog", lambda dialog: dialog.accept())
-                domain_row.locator("[data-reassign-domain]").click()
-                customer.locator("#toast").get_by_text("Domain association updated.").wait_for()
-                customer.wait_for_function(
-                    "() => [...document.querySelectorAll('#picho-domain-list tr')].some(row => row.innerText.includes('Browser Secondary Site') && row.querySelector('select option:checked')?.textContent === 'Browser Secondary Site')"
-                )
+                reassigned_site_id = domain_row.locator("select").input_value()
+                reassigned_domain_id = domain_row.locator("[data-reassign-domain]").get_attribute("data-reassign-domain")
                 customer.once("dialog", lambda dialog: dialog.accept())
                 with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domains/" + reassigned_domain_id)
+                    and response.request.method == "PATCH"
+                    and response.status == 200,
+                    timeout=15000,
+                ) as reassignment_response_info, customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domains")
+                    and response.request.method == "GET"
+                    and response.status == 200,
+                    timeout=15000,
+                ) as reassignment_refresh_info:
+                    domain_row.locator("[data-reassign-domain]").click()
+                reassignment_response = reassignment_response_info.value
+                if reassignment_response.json().get("site_id") != reassigned_site_id:
+                    raise AssertionError("Domain reassignment API did not persist the selected website")
+                reassignment_refresh = reassignment_refresh_info.value
+                reassigned_domains = reassignment_refresh.json()
+                reassigned_domain = next(
+                    (item for item in reassigned_domains if item["hostname"] == test_domain),
+                    None,
+                )
+                if reassigned_domain is None or reassigned_domain["site_id"] != reassigned_site_id:
+                    raise AssertionError("Domain list refresh did not show the persisted website association")
+                customer.locator("#toast").get_by_text("Domain association updated.").wait_for()
+
+                customer.once("dialog", lambda dialog: dialog.accept())
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domains/" + reassigned_domain["id"] + "/regenerate-token")
+                    and response.request.method == "POST"
+                    and response.status == 200,
+                    timeout=15000,
+                ) as regeneration_response_info, customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/domains")
                     and response.request.method == "GET"
                     and response.status == 200,
                     timeout=15000,
                 ) as refreshed_domains_response_info:
                     domain_row.locator("[data-regenerate-domain]").click()
-                    customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
+                regeneration_response = regeneration_response_info.value
+                rotated_record = regeneration_response.json()
+                rotated_txt_value = rotated_record.get("verification_token")
+                if not rotated_txt_value or rotated_txt_value == original_txt_value:
+                    raise AssertionError("Token regeneration API did not return a new verification token")
                 refreshed_domains_response = refreshed_domains_response_info.value
                 refreshed_domains = refreshed_domains_response.json()
                 refreshed_domain = next(
                     (item for item in refreshed_domains if item["hostname"] == test_domain),
                     None,
                 )
-                if refreshed_domain is None:
-                    raise AssertionError("Regenerated domain was missing from the refreshed domain list")
-                rotated_txt_value = refreshed_domain["verification_token"]
-                if rotated_txt_value == original_txt_value:
-                    raise AssertionError("TXT regeneration retained the old verification token")
+                if refreshed_domain is None or refreshed_domain["verification_token"] != rotated_txt_value:
+                    raise AssertionError("Database-backed domain list did not persist the rotated verification token")
+                customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
                 domain_row.locator("code").filter(has_text=rotated_txt_value).wait_for(timeout=15000)
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-delete-domain]").first.click()
@@ -319,7 +348,24 @@ def main() -> int:
                 with psycopg.connect() as connection:
                     with connection.cursor() as cursor:
                         cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
-                customer.locator('button[data-page="domains"]').first.click()
+                # Leave and re-enter Domains so this assertion is tied to a fresh page load and API read.
+                customer.locator('button[data-page="sites"]').first.click()
+                customer.locator("#picho-sites-list").wait_for()
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domains")
+                    and response.request.method == "GET"
+                    and response.status == 200,
+                    timeout=15000,
+                ) as verified_domains_response_info:
+                    customer.locator('button[data-page="domains"]').first.click()
+                verified_domains_response = verified_domains_response_info.value
+                verified_domains = verified_domains_response.json()
+                verified_record = next(
+                    (item for item in verified_domains if item["hostname"] == test_domain),
+                    None,
+                )
+                if verified_record is None or verified_record["status"] != "verified":
+                    raise AssertionError("Fresh domain API response did not show the verified database state")
                 customer.locator("#picho-domain-list").get_by_text("Routing enabled", exact=True).wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-disable-domain]").click()
