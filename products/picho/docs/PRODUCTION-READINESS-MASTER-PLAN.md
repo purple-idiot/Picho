@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement and customer password recovery qualified; MFA implementation pending CI qualification; operator identity lifecycle, complete permission matrix, session inventory UX and security runbook remain open |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement, customer password recovery and MFA qualified; operator identity lifecycle, complete permission matrix, session inventory UX, break-glass recovery and security runbook remain open |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -422,3 +422,11 @@ For each milestone, append:
 - Added separate `PICHO_MFA_ENCRYPTION_SECRET` to deployment configuration. Operators must preserve and back up this key; loss of the key makes enrolled TOTP secrets unrecoverable.
 - PostgreSQL integration tests cover customer and operator MFA lifecycles, recovery and replay prevention. Qualification pending CI.
 - PH-12 remains IN PROGRESS; the break-glass recovery runbook, persistent operator identity lifecycle, full permission matrix and session inventory UX remain open.
+
+
+#### PH-12 qualification update — multi-factor authentication
+- GitHub Actions run [#377](https://github.com/purple-idiot/Picho/actions/runs/51771529518), commit `e215c37e8275d1d8723a5db80fe5fb740b13a6b4`: all four jobs passed.
+- Migration 033 applied and passed checksum/idempotency validation.
+- Both PostgreSQL MFA lifecycle tests passed for customer and bootstrap operator, including enrollment, encrypted TOTP secret storage, one-use challenge nonce, TOTP replay rejection, recovery-code one-time use, disable and session revocation.
+- All 284 control-plane unit tests passed (23 PostgreSQL-only tests were skipped in the unit job and run in the dedicated integration job). Chromium acceptance, SDK import and Compose validation passed.
+- MFA slice is qualified. PH-12 remains IN PROGRESS for persistent operator identity lifecycle, complete permission matrix, session inventory UX, break-glass recovery and security runbook.
