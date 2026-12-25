@@ -12,10 +12,7 @@ from io import BytesIO
 import psycopg
 from psycopg.rows import dict_row
 
-MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
-MAX_UNPACKED_BYTES = 500 * 1024 * 1024
-MAX_ARCHIVE_FILES = 10_000
-_SAFE_NAME = re.compile(r"^[^/\\\\]+$")
+from app.publishing import MAX_ARCHIVE_BYTES, MAX_FILES as MAX_ARCHIVE_FILES, _archive_entries
 
 
 def _connect():
@@ -25,27 +22,15 @@ def _connect():
 
 
 def validate_archive(data: bytes) -> None:
+    """Apply the same archive policy at upload and publication boundaries."""
     if not data or len(data) > MAX_ARCHIVE_BYTES:
         raise ValueError("archive_size_out_of_range")
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
-            entries = archive.infolist()
-            if not entries or len(entries) > MAX_ARCHIVE_FILES:
-                raise ValueError("archive_file_count_out_of_range")
-            total = 0
-            for entry in entries:
-                name = entry.filename.replace(chr(92), "/")
-                parts = name.split("/")
-                if name.startswith("/") or re.match(r"^[A-Za-z]:", name) or "\x00" in name or any(part in {"..", ""} for part in parts[:-1]):
-                    raise ValueError("unsafe_archive_path")
-                if entry.flag_bits & 0x1:
-                    raise ValueError("encrypted_archives_not_supported")
-                mode = (entry.external_attr >> 16) & 0xFFFF
-                if (mode & 0o170000) == 0o120000:
-                    raise ValueError("archive_symlinks_not_supported")
-                total += entry.file_size
-                if total > MAX_UNPACKED_BYTES:
-                    raise ValueError("archive_unpacked_size_too_large")
+            # Keep upload acceptance identical to the publisher's extraction policy:
+            # normalized paths, duplicate/case collisions, special files, reserved
+            # paths, encrypted entries and expansion limits are checked centrally.
+            list(_archive_entries(archive))
             bad = archive.testzip()
             if bad:
                 raise ValueError("corrupt_archive")
