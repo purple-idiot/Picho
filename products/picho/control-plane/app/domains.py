@@ -62,7 +62,9 @@ def verify_domain(tenant_id: str, domain_id: UUID) -> dict[str, Any] | None:
             record = cursor.fetchone()
             if record is None:
                 return None
-            if record["status"] == "verified":
+            # Only pending challenges are eligible for verification. A disabled
+            # domain must remain disabled until an explicit lifecycle action changes it.
+            if record["status"] != "pending":
                 return record
             hostname = record["hostname"]
             token = record["verification_token"]
@@ -84,7 +86,7 @@ def verify_domain(tenant_id: str, domain_id: UUID) -> dict[str, Any] | None:
         with connection.cursor() as cursor:
             cursor.execute("""UPDATE picho_domains SET status='verified',verified_at=NOW()
                 WHERE tenant_id=%s AND id=%s AND verification_token=%s
-                  AND status IN ('pending','disabled')
+                  AND status='pending'
                 RETURNING id,hostname,status,verified_at""",
                 (tenant_id, str(domain_id), token))
             verified = cursor.fetchone()
