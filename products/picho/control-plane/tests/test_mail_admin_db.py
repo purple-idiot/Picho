@@ -4,6 +4,7 @@ import unittest
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.auth import issue_access_token
+from app.sessions import create_session
 from app.mail_admin import connect
 from app.mail_operations import sync_alerts
 from app.main import app
@@ -19,7 +20,9 @@ class MailboxDatabaseTests(unittest.TestCase):
                 c.execute("INSERT INTO picho_tenants(id,name,slug) VALUES(%s,%s,%s)",
                           (self.tenant,"Mail integration workspace",self.slug))
         secret = os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes")
-        token = issue_access_token("mail-owner@example.test","customer",secret,tenant_id=str(self.tenant))
+        identity = {"sub": "mail-owner@example.test", "role": "customer", "tenant_id": str(self.tenant)}
+        session_id = create_session(identity, 3600)
+        token = issue_access_token("mail-owner@example.test","customer",secret,tenant_id=str(self.tenant),session_id=session_id)
         self.client = TestClient(app)
         self.headers = {"Authorization":"Bearer "+token}
 
@@ -27,6 +30,7 @@ class MailboxDatabaseTests(unittest.TestCase):
         self.client.close()
         with connect() as db:
             with db.cursor() as c:
+                c.execute("DELETE FROM picho_auth_sessions WHERE subject=%s AND tenant_id=%s", ("mail-owner@example.test", self.tenant))
                 c.execute("DELETE FROM picho_tenants WHERE id=%s",(self.tenant,))
 
     def test_domain_mailbox_alias_lifecycle_and_tenant_isolation(self):
