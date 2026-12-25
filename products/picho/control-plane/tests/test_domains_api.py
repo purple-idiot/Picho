@@ -91,6 +91,14 @@ class CustomerDomainApiTests(unittest.TestCase):
             json={"site_id": str(uuid4())}, headers=self.headers)
         self.assertEqual(response.status_code, 404)
 
+    @patch("app.main.reassign_customer_domain", side_effect=ValueError(
+        "verified_domain_target_must_have_live_release"))
+    def test_verified_domain_cannot_move_to_website_without_live_release(self, reassign):
+        response = self.client.patch(f"/api/v1/customer/domains/{uuid4()}",
+            json={"site_id": str(uuid4())}, headers=self.headers)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "verified_domain_target_must_have_live_release")
+
     def test_domain_reassignment_requires_customer_identity(self):
         response = self.client.patch(f"/api/v1/customer/domains/{uuid4()}",
             json={"site_id": str(uuid4())})
