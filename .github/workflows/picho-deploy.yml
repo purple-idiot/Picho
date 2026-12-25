@@ -1,0 +1,72 @@
+name: Picho — guarded VM deployment
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: picho-vm-deployment
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy:
+    name: Deploy approved Picho commit to Oracle VM
+    if: github.ref == 'refs/heads/feature/picho-hosting'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: picho-vm
+    steps:
+      - name: Verify the exact commit passed the full CI and image-publish workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow .github/workflows/picho-ph01.yml \
+            --commit "$GITHUB_SHA" \
+            --json status,conclusion \
+            --limit 10 > "$RUNNER_TEMP/picho-runs.json"
+          jq -e 'any(.[]; .status == "completed" and .conclusion == "success")' \
+            "$RUNNER_TEMP/picho-runs.json" >/dev/null
+
+      - name: Validate deployment connection secrets
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_KEY: ${{ secrets.PICHO_VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_HOST"
+          test -n "$VM_USER"
+          test -n "$VM_KEY"
+          test -n "$VM_KNOWN_HOSTS"
+
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy the exact tested commit
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          port="${VM_PORT:-22}"
+          ssh -p "$port" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" \
+            "bash ~/Picho/products/picho/deploy/ops/deploy-release.sh '$GITHUB_SHA'"
