@@ -1,1 +1,2 @@
 Deploy requested. Run CI, publish images, and deploy this exact commit after approval.
+Retry after correcting known_hosts newline handling.
