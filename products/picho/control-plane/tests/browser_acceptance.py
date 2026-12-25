@@ -191,19 +191,44 @@ def main() -> int:
                 customer.remove_listener("dialog", accept_site_edit)
                 site_slug = site_slug + "-updated"
 
-                # Verify the exact TXT challenge is visible, copyable, regenerable and removable while pending.
+                # Create a second empty website to exercise pending-domain reassignment and safe deletion.
+                customer.locator("#site-name").fill("Browser Secondary Site")
+                customer.locator("#site-slug").fill(site_slug + "-secondary")
+                customer.locator("#picho-site-form button[type=submit]").click()
+                customer.locator("#picho-site-feedback").get_by_text("Website project created").wait_for()
+                customer.locator("#picho-sites-list").get_by_text("Browser Secondary Site", exact=True).wait_for()
+
+                # Verify the exact TXT challenge, clipboard action, pending reassignment, rotation and deletion.
+                customer.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE_URL)
                 customer.locator('button[data-page="domains"]').first.click()
                 customer.locator("#domain-hostname").wait_for()
                 test_domain = "www." + workspace_slug + ".example.test"
                 customer.locator("#domain-hostname").fill(test_domain)
-                customer.locator("#domain-site").select_option(index=1)
+                customer.locator("#domain-site").select_option(label="Browser Acceptance Site Updated")
                 customer.locator("#picho-domain-form button[type=submit]").click()
                 customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("Type: TXT", exact=False).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
+                token_node = customer.locator("#picho-domain-list code").first
+                original_txt_value = token_node.inner_text()
+                customer.locator("[data-copy-domain-txt]").first.click()
+                customer.locator("#toast").get_by_text("TXT verification value copied.").wait_for()
+                if customer.evaluate("() => navigator.clipboard.readText()") != original_txt_value:
+                    raise AssertionError("TXT copy control did not copy the exact verification token")
+                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
+                domain_row.locator("select").select_option(label="Browser Secondary Site")
                 customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-regenerate-domain]").first.click()
+                domain_row.locator("[data-reassign-domain]").click()
+                customer.locator("#toast").get_by_text("Domain association updated.").wait_for()
+                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
+                if domain_row.locator("select").input_value() == "":
+                    raise AssertionError("Domain reassignment did not retain a website association")
+                customer.once("dialog", lambda dialog: dialog.accept())
+                domain_row.locator("[data-regenerate-domain]").click()
                 customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
+                rotated_txt_value = customer.locator("#picho-domain-list code").first.inner_text()
+                if rotated_txt_value == original_txt_value:
+                    raise AssertionError("TXT regeneration retained the old verification token")
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-delete-domain]").first.click()
                 customer.locator("#toast").get_by_text("Pending domain registration deleted").wait_for()
@@ -243,11 +268,20 @@ def main() -> int:
                 customer.locator("[data-publish-release]").first.click()
                 customer.locator("#toast").get_by_text("Publication queued").wait_for()
 
-                # Exercise the same worker functions used by the publication worker.
-                from app.publishing import claim_publication, complete_publication, extract_release
+                # Exercise a real publication failure, customer retry, and successful worker completion.
+                from app.publishing import claim_publication, complete_publication, extract_release, fail_publication
                 job = claim_publication("picho-browser-acceptance")
                 if job is None:
                     raise AssertionError("Browser-triggered publication was not claimable")
+                fail_publication(job, "simulated_browser_failure")
+                customer.locator("#picho-refresh-releases").click()
+                retry_button = customer.locator("[data-publish-release]").filter(has_text="Retry publication")
+                retry_button.wait_for()
+                retry_button.click()
+                customer.locator("#toast").get_by_text("Publication queued").wait_for()
+                job = claim_publication("picho-browser-acceptance-retry")
+                if job is None:
+                    raise AssertionError("Customer retry did not enqueue a claimable publication")
                 published = extract_release(
                     job["storage_key"], str(job["tenant_id"]), str(job["site_id"]),
                     str(job["release_id"]), job["sha256"],
@@ -257,6 +291,45 @@ def main() -> int:
                 complete_publication(job)
                 customer.locator("#picho-refresh-releases").click()
                 customer.locator("#picho-release-list").get_by_text("Live", exact=True).first.wait_for()
+
+                # Exercise verified-domain disable, re-verification refresh and disable-before-delete.
+                customer.locator('button[data-page="domains"]').first.click()
+                customer.locator("#domain-hostname").fill(test_domain)
+                customer.locator("#domain-site").select_option(label="Browser Acceptance Site Updated")
+                customer.locator("#picho-domain-form button[type=submit]").click()
+                customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
+                with psycopg.connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
+                customer.locator("#picho-domain-list").get_by_text("Routing enabled", exact=True).wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-disable-domain]").click()
+                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
+                customer.locator("[data-verify-domain]").wait_for()
+                # DNS itself is covered with a mocked TXT resolver in the PostgreSQL journey test.
+                # This browser response verifies the re-check control and the subsequent UI refresh.
+                with psycopg.connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
+                customer.route("**/api/v1/customer/domains/*/verify", lambda route: route.fulfill(
+                    status=200, content_type="application/json", body='{"id":"browser-verified","hostname":"' + test_domain + '","status":"verified"}'))
+                customer.locator("[data-verify-domain]").click()
+                customer.locator("#toast").get_by_text("Domain ownership verified.").wait_for()
+                customer.unroute("**/api/v1/customer/domains/*/verify")
+                customer.locator("[data-disable-domain]").wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-disable-domain]").click()
+                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-delete-disabled-domain]").click()
+                customer.locator("#toast").get_by_text("Disabled domain deleted.").wait_for()
+
+                # The empty secondary website can be deleted; the website with a release remains protected.
+                customer.locator('button[data-page="sites"]').first.click()
+                secondary_row = customer.locator("#picho-sites-list tr").filter(has_text="Browser Secondary Site")
+                secondary_row.locator("[data-delete-site]").click()
+                customer.locator("#toast").get_by_text("Website project deleted.").wait_for()
+                customer.locator("#picho-sites-list").get_by_text("Browser Secondary Site", exact=True).wait_for(state="detached")
 
                 # Suspend and reactivate a live website through the customer panel.
                 customer.locator('button[data-page="sites"]').first.click()
@@ -385,7 +458,7 @@ def main() -> int:
                 alert_row = operator.locator("tr").filter(has_text=alert_title)
                 alert_row.get_by_text("pending", exact=False).wait_for()
 
-                print("Picho browser acceptance passed: customer registration, email verification, login, site creation, ZIP upload, publication, operator visibility, mail complaint triage, and alert acknowledge/resolve/reopen/retry.")
+                print("Picho browser acceptance passed: customer registration, website edit/delete/suspend/reactivate, domain TXT copy/reassignment/regeneration/verification/disable/delete, publication failure/retry/rollback, operator visibility, mail complaint triage, and alert lifecycle.")
                 browser.close()
         finally:
             try:
