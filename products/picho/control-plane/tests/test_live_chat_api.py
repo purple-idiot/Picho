@@ -15,6 +15,8 @@ class LiveChatApiTests(unittest.TestCase):
             "PICHO_AUTH_SECRET": "test-only-secret-with-at-least-32-bytes",
         })
         self.env.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         self.tenant_id = str(uuid4())
         secret = "test-only-secret-with-at-least-32-bytes"
@@ -32,6 +34,7 @@ class LiveChatApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
         self.env.stop()
 
     def test_customer_starts_tenant_scoped_chat_and_receives_one_time_socket_ticket(self):
