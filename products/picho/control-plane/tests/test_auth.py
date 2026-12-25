@@ -54,6 +54,33 @@ class PichoAuthenticationTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.headers["pragma"], "no-cache")
 
+    def test_unified_login_resolves_operator_from_credentials(self):
+        response = self.client.post("/api/v1/auth/login", json={
+            "email": "operator@example.test", "password": "a-long-test-password",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["role"], "operator")
+        self.assertTrue(response.json()["access_token"])
+
+    @patch("app.main.authenticate_customer", return_value={
+        "sub": "customer@example.test", "role": "customer",
+        "tenant_id": "00000000-0000-4000-8000-000000000099",
+        "email_verified": True, "account_status": "active",
+    })
+    def test_unified_login_resolves_customer_from_credentials(self, authenticate_customer):
+        response = self.client.post("/api/v1/auth/login", json={
+            "email": "customer@example.test", "password": "customer-password",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["role"], "customer")
+        identity = verify_access_token(
+            payload["access_token"], "test-only-secret-with-at-least-32-bytes"
+        )
+        self.assertEqual(identity["role"], "customer")
+        self.assertEqual(identity["tenant_id"], "00000000-0000-4000-8000-000000000099")
+        authenticate_customer.assert_called_once_with("customer@example.test", "customer-password")
+
     @patch("app.main.mfa_is_enabled", return_value=True)
     def test_operator_login_returns_challenge_without_creating_session(self, mfa_enabled):
         response = self.client.post("/api/v1/auth/token", json={
