@@ -183,8 +183,9 @@ def enqueue_publication(tenant_id: str, site_id: UUID, release_id: UUID) -> dict
             if release["publish_status"] == "published":
                 # A previously published release may become live again only if it
                 # is still the customer's selected release and the site is active.
-                cursor.execute("""UPDATE picho_sites SET published_release_id=%s
-                    WHERE id=%s AND tenant_id=%s AND selected_release_id=%s AND status='active'""",
+                cursor.execute("""UPDATE picho_sites SET published_release_id=%s,status='active'
+                    WHERE id=%s AND tenant_id=%s AND selected_release_id=%s
+                      AND status IN ('created','pending','active')""",
                     (str(release_id), str(site_id), tenant_id, str(release_id)))
                 return {"release_id": str(release_id), "status": "published",
                         "activated": cursor.rowcount == 1}
@@ -283,9 +284,11 @@ def complete_publication(job: dict[str, Any]) -> None:
             # A late worker must not replace a newer selected release. The
             # predicate is checked atomically with the pointer update so a
             # concurrent selection wins regardless of worker completion order.
-            # Preserve suspension: publication must not silently reactivate a site.
-            cursor.execute("""UPDATE picho_sites SET published_release_id=%s
-                WHERE id=%s AND tenant_id=%s AND selected_release_id=%s AND status='active'""",
+            # First publication activates a new site, but an in-flight job
+            # must never reactivate a suspended site or replace a newer selection.
+            cursor.execute("""UPDATE picho_sites SET published_release_id=%s,status='active'
+                WHERE id=%s AND tenant_id=%s AND selected_release_id=%s
+                  AND status IN ('created','pending','active')""",
                 (str(job["release_id"]), str(job["site_id"]), str(job["tenant_id"]),
                  str(job["release_id"])))
 
