@@ -133,8 +133,12 @@ def reassign_customer_domain(tenant_id: str, domain_id: UUID, site_id: UUID, act
     """Move a tenant-owned domain to another website in the same tenant."""
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT id,status,published_release_id FROM picho_sites WHERE tenant_id=%s AND id=%s",
-                           (tenant_id, str(site_id)))
+            # Serialize reassignment against site suspension/deletion so a
+            # verified domain cannot be attached to a target that changes state
+            # after the eligibility check.
+            cursor.execute("""SELECT id,status,published_release_id FROM picho_sites
+                WHERE tenant_id=%s AND id=%s FOR UPDATE""",
+                (tenant_id, str(site_id)))
             target_site = cursor.fetchone()
             if target_site is None:
                 raise LookupError("site_not_found")
