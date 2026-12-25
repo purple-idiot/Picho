@@ -126,6 +126,7 @@ def main() -> int:
                 )
                 customer.goto(BASE_URL, wait_until="networkidle")
                 customer.locator('[data-login-portal="customer"]').click()
+                customer.locator('[data-auth-panel="reset"]').click()
                 customer.locator("#password-reset-email").fill(email)
                 customer.locator("#picho-password-reset-request button[type=submit]").click()
                 customer.wait_for_function("""() => {
@@ -133,6 +134,7 @@ def main() -> int:
                     return node && node.textContent.includes('If an eligible account exists');
                 }""", timeout=30000)
 
+                customer.locator('[data-auth-panel="register"]').click()
                 customer.locator("#register-email").fill(email)
                 customer.locator("#register-password").fill("browser-acceptance-password")
                 customer.locator("#picho-customer-register #register-workspace-name").fill("Browser Acceptance Workspace")
@@ -171,6 +173,7 @@ def main() -> int:
                 customer.get_by_role("heading", name="Email verified").wait_for()
 
                 customer.goto(BASE_URL, wait_until="networkidle")
+                customer.locator('[data-login-portal="customer"]').click()
                 customer.locator("#picho-email").fill(email)
                 customer.locator("#picho-password").fill("browser-acceptance-password")
                 with customer.expect_response(
