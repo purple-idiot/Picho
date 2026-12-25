@@ -1,0 +1,110 @@
+"""Persistent server-side authentication session lifecycle for PH-12."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import uuid
+from typing import Any
+
+import psycopg
+from fastapi import HTTPException
+
+
+def _connect():
+    return psycopg.connect(
+        host=os.getenv("PGHOST", "127.0.0.1"),
+        port=int(os.getenv("PGPORT", "5432")),
+        dbname=os.getenv("PGDATABASE", "picho"),
+        user=os.getenv("PGUSER", "picho"),
+        password=os.getenv("PGPASSWORD", ""),
+        connect_timeout=3,
+    )
+
+
+def _session_hash(session_id: str) -> str:
+    secret = os.getenv("PICHO_AUTH_SECRET", "").encode("utf-8")
+    if len(secret) < 32:
+        raise RuntimeError("authentication_secret_not_configured")
+    try:
+        canonical_id = str(uuid.UUID(session_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("invalid_session_id") from exc
+    return hmac.new(secret, canonical_id.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def create_session(identity: dict[str, Any], ttl_seconds: int) -> str:
+    """Persist a new session and return its opaque UUID identifier."""
+    if ttl_seconds < 1 or ttl_seconds > 3600:
+        raise ValueError("invalid_session_lifetime")
+    session_id = str(uuid.uuid4())
+    digest = _session_hash(session_id)
+    role = identity.get("role")
+    tenant_id = identity.get("tenant_id")
+    if role not in {"operator", "customer"}:
+        raise ValueError("invalid_session_role")
+    if (role == "customer" and not tenant_id) or (role == "operator" and tenant_id is not None):
+        raise ValueError("invalid_session_tenant")
+    try:
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO picho_auth_sessions
+                        (session_hash, subject, role, tenant_id, expires_at)
+                    VALUES (%s, %s, %s, %s, NOW() + (%s * INTERVAL '1 second'))""",
+                    (digest, identity["sub"], role, tenant_id, ttl_seconds),
+                )
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
+    return session_id
+
+
+def validate_session(session_id: str, identity: dict[str, Any]) -> None:
+    """Reject missing, expired, revoked or identity-mismatched sessions; fail closed."""
+    try:
+        digest = _session_hash(session_id)
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE picho_auth_sessions
+                       SET last_seen_at = NOW()
+                     WHERE session_hash = %s
+                       AND subject = %s
+                       AND role = %s
+                       AND tenant_id IS NOT DISTINCT FROM %s::uuid
+                       AND revoked_at IS NULL
+                       AND expires_at > NOW()
+                    RETURNING session_hash""",
+                    (digest, identity.get("sub"), identity.get("role"), identity.get("tenant_id")),
+                )
+                valid = cursor.fetchone() is not None
+    except (psycopg.Error, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
+    if not valid:
+        raise HTTPException(
+            status_code=401,
+            detail="session_invalid_or_revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def revoke_session(session_id: str, identity: dict[str, Any], reason: str = "logout") -> bool:
+    """Revoke only the session belonging to the authenticated identity."""
+    digest = _session_hash(session_id)
+    try:
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE picho_auth_sessions
+                       SET revoked_at = NOW(), revoke_reason = %s
+                     WHERE session_hash = %s
+                       AND subject = %s
+                       AND role = %s
+                       AND tenant_id IS NOT DISTINCT FROM %s::uuid
+                       AND revoked_at IS NULL
+                    RETURNING session_hash""",
+                    (reason, digest, identity.get("sub"), identity.get("role"), identity.get("tenant_id")),
+                )
+                return cursor.fetchone() is not None
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
