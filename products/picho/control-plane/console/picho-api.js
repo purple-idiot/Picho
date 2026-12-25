@@ -70,8 +70,8 @@
     try {
       const rows = await api(role()==="operator" ? "/api/v1/admin/deployments?limit=100" : "/api/v1/deployments?limit=100");
       if (!rows.length) { host.innerHTML = '<div class="empty"><h3>No deployment intents yet</h3><p>Submit an intent below. It is recorded as queued; no code is built or published.</p></div>'; return; }
-      host.innerHTML = '<div class="table-wrap"><table><thead><tr><th>PROJECT</th><th>RUNTIME</th><th>PLAN</th><th>STATUS</th><th>CREATED</th><th>ID</th></tr></thead><tbody>' +
-        rows.map(row => { const req=row.request||{}; return '<tr><td>'+esc(req.name)+'</td><td>'+esc(req.runtime)+'</td><td>'+esc(req.plan)+'</td><td>'+esc(row.status)+'</td><td>'+esc(row.created_at?new Date(row.created_at).toLocaleString():"—")+'</td><td>'+esc(String(row.id||"").slice(0,8))+'</td></tr>'; }).join("") +
+      host.innerHTML = '<div class="table-wrap"><table><thead><tr><th>PROJECT</th><th>RUNTIME</th><th>PLAN</th><th>STATUS</th><th>CREATED</th><th>ID</th><th>ACTIONS</th></tr></thead><tbody>' +
+        rows.map(row => { const req=row.request||{}; const actions=role()==="customer"?(row.status==="queued" ? '<button class="btn" data-edit-deployment="'+esc(row.id)+'" data-request="'+esc(JSON.stringify(req))+'">Edit</button> <button class="btn" data-cancel-deployment="'+esc(row.id)+'">Cancel</button>' : row.status==="failed" ? '<button class="btn" data-retry-deployment="'+esc(row.id)+'">Retry intent</button>' : '—'):'—'; return '<tr><td>'+esc(req.name)+'</td><td>'+esc(req.runtime)+'</td><td>'+esc(req.plan)+'</td><td>'+esc(row.status)+'</td><td>'+esc(row.created_at?new Date(row.created_at).toLocaleString():"—")+'</td><td>'+esc(String(row.id||"").slice(0,8))+'</td><td>'+actions+'</td></tr>'; }).join("") +
         '</tbody></table></div>';
     } catch(error) { host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>'; }
   }
@@ -403,6 +403,24 @@
   document.addEventListener("click",event=>{
     if(event.target.closest("#picho-logout")){event.preventDefault();sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);state.mode="admin";state.page="overview";document.getElementById("picho-logout")?.remove();loginView();return;}
     if(event.target.closest("#picho-refresh-deployments"))loadDeployments();
+
+    const editDeployment=event.target.closest("[data-edit-deployment]");
+    if(editDeployment){
+      let req={};try{req=JSON.parse(editDeployment.dataset.request||"{}");}catch(_){}
+      const name=window.prompt("Project name:",req.name||"");if(name===null)return;
+      const repository_url=window.prompt("Repository URL:",req.repository_url||"");if(repository_url===null)return;
+      const branch=window.prompt("Branch:",req.branch||"main");if(branch===null)return;
+      const runtime=window.prompt("Runtime (static, python, node):",req.runtime||"static");if(runtime===null)return;
+      const plan=window.prompt("Plan (shared or dedicated):",req.plan||"shared");if(plan===null)return;
+      api("/api/v1/deployments/"+encodeURIComponent(editDeployment.dataset.editDeployment),{method:"PATCH",body:JSON.stringify({name,repository_url,branch,runtime,plan,commit_sha:req.commit_sha||null})})
+        .then(()=>{message("Deployment intent updated; no workload was started.");loadDeployments();}).catch(error=>message(error.message,true));
+      return;
+    }
+    const cancelDeployment=event.target.closest("[data-cancel-deployment]");
+    if(cancelDeployment){if(!confirm("Cancel this queued deployment intent? No workload has been started."))return;api("/api/v1/deployments/"+encodeURIComponent(cancelDeployment.dataset.cancelDeployment)+"/cancel",{method:"POST"}).then(()=>{message("Deployment intent cancelled.");loadDeployments();}).catch(error=>message(error.message,true));return;}
+    const retryDeployment=event.target.closest("[data-retry-deployment]");
+    if(retryDeployment){if(!confirm("Re-queue this failed deployment intent? This records a retry only; workload execution remains disabled."))return;api("/api/v1/deployments/"+encodeURIComponent(retryDeployment.dataset.retryDeployment)+"/retry",{method:"POST"}).then(()=>{message("Deployment intent re-queued; no workload was started.");loadDeployments();}).catch(error=>message(error.message,true));return;}
+
     const openSiteReleases=event.target.closest("[data-open-site-releases]");
     if(openSiteReleases){sessionStorage.setItem("picho.release.site",openSiteReleases.dataset.openSiteReleases);state.page="releases";window.renderPage();return;}
     const suspendSite=event.target.closest("[data-suspend-site]");
