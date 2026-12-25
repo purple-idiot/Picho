@@ -624,7 +624,7 @@ def main() -> int:
                 # Exercise the restored operator customer provisioning workflow and account lifecycle.
                 provisioned_email = "operator-created-" + os.urandom(5).hex() + "@example.test"
                 provisioned_slug = "operator-created-" + os.urandom(5).hex()
-                operator.locator('button[data-page="customers"]').click()
+                operator.locator('button.nav-item[data-page="customers"]').click()
                 operator.locator("#picho-show-customer-create").click()
                 operator.locator("#admin-customer-email").fill(provisioned_email)
                 operator.locator("#admin-customer-password").fill("operator-created-customer-password")
