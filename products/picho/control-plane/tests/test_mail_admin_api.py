@@ -12,6 +12,8 @@ class MailApiBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {"PICHO_AUTH_SECRET": SECRET, "PICHO_BOOTSTRAP_EMAIL": "operator@example.test", "PICHO_BOOTSTRAP_PASSWORD": "test-only-password"})
         self.env.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         self.tenant = str(uuid4())
         self.customer_headers = {"Authorization":"Bearer " + issue_access_token(
@@ -21,6 +23,7 @@ class MailApiBoundaryTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
         self.env.stop()
 
     def test_mail_routes_require_authentication(self):
