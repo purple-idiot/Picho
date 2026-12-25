@@ -173,13 +173,22 @@ def extract_release(storage_key: str, tenant_id: str, site_id: str, release_id: 
 def enqueue_publication(tenant_id: str, site_id: UUID, release_id: UUID) -> dict[str, Any] | None:
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("""SELECT r.id,r.publish_status,r.tenant_id,r.site_id
-                FROM picho_site_releases r JOIN picho_sites s ON s.id=r.site_id
-                WHERE r.id=%s AND r.site_id=%s AND r.tenant_id=%s AND s.tenant_id=%s""",
-                (str(release_id), str(site_id), tenant_id, tenant_id))
+            cursor.execute("""SELECT id,status FROM picho_sites
+                WHERE tenant_id=%s AND id=%s FOR UPDATE""", (tenant_id, str(site_id)))
+            site = cursor.fetchone()
+            if site is None:
+                return None
+            cursor.execute("""SELECT id,publish_status,tenant_id,site_id
+                FROM picho_site_releases
+                WHERE id=%s AND site_id=%s AND tenant_id=%s""",
+                (str(release_id), str(site_id), tenant_id))
             release = cursor.fetchone()
             if release is None:
                 return None
+            # The customer publish action is also the desired-release selection.
+            # Serialize it with explicit selection and worker completion.
+            cursor.execute("""UPDATE picho_sites SET selected_release_id=%s
+                WHERE id=%s AND tenant_id=%s""", (str(release_id), str(site_id), tenant_id))
             if release["publish_status"] == "published":
                 # A previously published release may become live again only if it
                 # is still the customer's selected release and the site is active.
