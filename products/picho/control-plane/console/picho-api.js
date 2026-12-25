@@ -210,7 +210,7 @@
     if(page==="customers"){
       const nameInput=document.getElementById("admin-workspace-name");
       const slugInput=document.getElementById("admin-workspace-slug");
-      const slugify=value=>value.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,48).replace(/-+$/g,"");
+      const slugify=value=>value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,48).replace(/-+$/g,"");
       if(nameInput&&slugInput)nameInput.addEventListener("input",()=>{if(!slugInput.dataset.edited)slugInput.value=slugify(nameInput.value);});
       if(slugInput)slugInput.addEventListener("input",()=>{slugInput.dataset.edited="true";});
     }
