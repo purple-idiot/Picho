@@ -298,6 +298,36 @@ def create_token(request: TokenRequest, http_request: Request, response: Respons
     return _issue_login_response(identity, secret, http_request.headers.get("user-agent"))
 
 
+@app.post("/api/v1/auth/login", tags=["authentication"])
+def unified_login(request: TokenRequest, http_request: Request, response: Response) -> dict[str, object]:
+    """Authenticate either an operator or customer and return the resolved role."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    enforce_login_rate_limit(http_request, request.email)
+    _, _, secret = auth_config()
+
+    # Resolve identity from credentials, never from a user-selected portal.
+    try:
+        identity = authenticate_bootstrap_user(request.email, request.password)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        customer = authenticate_customer(request.email, request.password)
+        if customer is None:
+            raise HTTPException(status_code=401, detail="invalid_credentials",
+                                headers={"WWW-Authenticate": "Bearer"})
+        if not customer.get("email_verified"):
+            raise HTTPException(status_code=403, detail="customer_email_verification_required")
+        if customer.get("account_status") != "active":
+            raise HTTPException(status_code=403, detail="customer_account_inactive")
+        identity = {"sub": customer["sub"], "role": "customer",
+                    "tenant_id": customer["tenant_id"]}
+
+    result = _issue_login_response(identity, secret, http_request.headers.get("user-agent"))
+    result["role"] = identity["role"]
+    return result
+
+
 @app.post("/api/v1/auth/mfa/challenge", tags=["authentication"])
 def complete_mfa_login(
     request: MfaChallengeRequest, http_request: Request, response: Response
