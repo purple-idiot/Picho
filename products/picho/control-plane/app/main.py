@@ -281,8 +281,6 @@ def _verify_mfa_reauthentication(identity: dict, password: str) -> None:
     customer = authenticate_customer(identity["sub"], password)
     if customer is None:
         raise HTTPException(status_code=401, detail="invalid_credentials")
-    if not customer.get("email_verified"):
-        raise HTTPException(status_code=403, detail="customer_email_verification_required")
     if customer.get("account_status") != "active":
         raise HTTPException(status_code=403, detail="customer_account_inactive")
 
@@ -316,8 +314,6 @@ def unified_login(request: TokenRequest, http_request: Request, response: Respon
         if customer is None:
             raise HTTPException(status_code=401, detail="invalid_credentials",
                                 headers={"WWW-Authenticate": "Bearer"})
-        if not customer.get("email_verified"):
-            raise HTTPException(status_code=403, detail="customer_email_verification_required")
         if customer.get("account_status") != "active":
             raise HTTPException(status_code=403, detail="customer_account_inactive")
         identity = {"sub": customer["sub"], "role": "customer",
@@ -799,8 +795,6 @@ def customer_token(request: TokenRequest, http_request: Request, response: Respo
     if customer is None:
         raise HTTPException(status_code=401, detail="invalid_credentials",
                             headers={"WWW-Authenticate": "Bearer"})
-    if not customer.get("email_verified"):
-        raise HTTPException(status_code=403, detail="customer_email_verification_required")
     if customer.get("account_status") != "active":
         raise HTTPException(status_code=403, detail="customer_account_inactive")
     session_identity = {"sub": customer["sub"], "role": "customer", "tenant_id": customer["tenant_id"]}
