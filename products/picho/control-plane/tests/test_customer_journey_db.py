@@ -145,8 +145,34 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             headers=customer_headers, json={"site_id": second_site.json()["id"]})
         self.assertEqual(reassigned.status_code, 200, reassigned.text)
         self.assertEqual(reassigned.json()["site_id"], second_site.json()["id"])
+        # Exercise the real PostgreSQL-backed TXT token rotation, persistence and audit trail.
+        original_verification_token = domain_created.json()["verification_token"]
+        rotated_token_response = self.client.post(
+            f"/api/v1/customer/domains/{domain_id}/regenerate-token",
+            headers=customer_headers,
+        )
+        self.assertEqual(rotated_token_response.status_code, 200, rotated_token_response.text)
+        verification_token = rotated_token_response.json()["verification_token"]
+        self.assertNotEqual(verification_token, original_verification_token)
+        listed_domains = self.client.get("/api/v1/customer/domains", headers=customer_headers)
+        self.assertEqual(listed_domains.status_code, 200, listed_domains.text)
+        persisted_domain = next(item for item in listed_domains.json() if item["id"] == domain_id)
+        self.assertEqual(persisted_domain["verification_token"], verification_token)
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT action FROM picho_domain_audit WHERE domain_id=%s ORDER BY created_at DESC LIMIT 1",
+                    (domain_id,),
+                )
+                self.assertEqual(cursor.fetchone()[0], "verification_token_regenerated")
+
         # Exercise the actual verification endpoint with a deterministic DNS TXT answer.
-        verification_token = domain_created.json()["verification_token"]
         with patch("app.domains.dns.resolver.Resolver") as resolver_type:
             resolver_type.return_value.resolve.return_value = [
                 SimpleNamespace(strings=[verification_token.encode("utf-8")])
