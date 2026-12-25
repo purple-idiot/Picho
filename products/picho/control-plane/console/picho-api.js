@@ -271,7 +271,7 @@
     try{
       const rows=await api("/api/v1/customer/domains");
       host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>WEBSITE</th><th>STATUS</th><th>DNS TXT RECORD</th><th></th></tr></thead><tbody>'+
-        rows.map(d=>'<tr><td>'+esc(d.hostname)+'</td><td>'+esc(d.site_name)+'</td><td>'+esc(d.status)+'</td><td><small>_picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code></td><td>'+(d.status==="verified"?"Verified":'<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+
+        rows.map(d=>'<tr><td>'+esc(d.hostname)+'</td><td>'+esc(d.site_name)+'</td><td>'+esc(d.status)+'</td><td><small>Type: TXT<br>Name: _picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code><br><button class="btn" data-copy-domain-txt="'+esc(d.id)+'" data-txt-value="'+esc(d.verification_token)+'">Copy TXT value</button></td><td>'+(d.status==="verified"?"Verified":'<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+
         '</tbody></table></div>':'<div class="empty"><h3>No domains connected</h3><p>Add a custom hostname to receive a DNS verification challenge.</p></div>';
     }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
   }
@@ -421,6 +421,13 @@
     }
     const adminDeleteDomain=event.target.closest("[data-admin-delete-domain]");
     if(adminDeleteDomain){const verified=adminDeleteDomain.dataset.domainStatus==="verified";const warning=verified?"This is a VERIFIED domain. Force-delete its registration? This may affect live routing.":"Delete this pending domain registration?";if(!confirm(warning))return;const force=verified?"?force=true":"";api("/api/v1/admin/domains/"+encodeURIComponent(adminDeleteDomain.dataset.adminDeleteDomain)+force,{method:"DELETE"}).then(()=>{message("Domain registration deleted.");adminCollectionView("domains");}).catch(error=>message(error.message,true));return;}
+    const copyDomainTxt=event.target.closest("[data-copy-domain-txt]");
+    if(copyDomainTxt){
+      navigator.clipboard.writeText(copyDomainTxt.dataset.txtValue)
+        .then(()=>message("TXT verification value copied."))
+        .catch(()=>message("Clipboard access was unavailable. Select and copy the displayed TXT value.",true));
+      return;
+    }
     const verifyDomain=event.target.closest("[data-verify-domain]");
     if(verifyDomain){api("/api/v1/customer/domains/"+encodeURIComponent(verifyDomain.dataset.verifyDomain)+"/verify",{method:"POST"}).then(result=>{if(result.status==="verified")message("Domain ownership verified.");else message("TXT challenge not found yet. Check your DNS record and try again.",true);loadCustomerDomains();}).catch(error=>message(error.message,true));}
     const regenerateDomain=event.target.closest("[data-regenerate-domain]");
