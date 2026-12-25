@@ -54,7 +54,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
-| PH-11 | Customer Resource Lifecycle Management | NOT STARTED | Complete customer lifecycle management for websites, domains, releases and deployment resources |
+| PH-11 | Customer Resource Lifecycle Management | IN PROGRESS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
 | PH-12 | Identity, Access and Security Lifecycle | NOT STARTED | Secure account/session lifecycle, authorization and security controls |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
@@ -312,6 +312,21 @@ At the start of every new chat:
 - New milestone register: PH-11 through PH-20 are NOT STARTED at plan creation.
 - Existing P0.1–P0.4 changes are present in the baseline; PH-20 must independently verify their complete qualification evidence.
 - Next action: perform the PH-11 gap matrix against current customer/domain/site/release/deployment APIs, PostgreSQL schema, console implementation and browser tests. Implement and qualify PH-11 before starting PH-12.
+
+### PH-11 implementation checkpoint — 2026-12-25
+
+- Status: **IN PROGRESS — acceptance not yet granted**.
+- Implementation checkpoint commit: `00c6b2eb8a5676c4672ecf7a9cf0afaa79880ea7` on `feature/picho-hosting`.
+- Current CI run: [GitHub Actions run #241](https://github.com/purple-idiot/Picho/actions/runs/51724087371) — pending at this checkpoint. Do not treat prior CI success as qualification of this commit.
+- Added tenant-scoped website metadata editing, guarded deletion, suspension and reactivation. Public origin resolution now rejects suspended websites.
+- Added customer domain reassignment, pending-token regeneration, verified-domain disable, re-verification and disable-before-delete. Verified-domain reassignment requires an active destination website with a published release.
+- Added site and domain audit events and migrations 026–028. The migration validation workflow now asserts all 28 migrations apply and rerun idempotently.
+- Updated customer console controls for website and domain lifecycle, exact TXT instructions/copy, failed-publication retry labelling, and stale capability copy.
+- Added API tests, origin-resolution tests, PostgreSQL customer-journey coverage for domain/site lifecycle and browser acceptance coverage for website edit/suspend/reactivate/guarded delete and pending-domain TXT/regenerate/delete.
+- Added `products/picho/docs/CUSTOMER-RESOURCE-LIFECYCLE.md` documenting endpoint semantics, tenant scoping, release retention and deployment-intent limitations.
+- Release archives remain immutable and retained; site deletion is blocked while any domain, release or publication job exists. No destructive cascade is used.
+- Deployment requests remain declarative intents. They have no workload execution lifecycle, so retry/cancel operations are not exposed as if they were running deployments.
+- Remaining qualification work: inspect the current run's complete job results and logs; fix any regressions; verify all PH-11 acceptance criteria, including browser and PostgreSQL integration evidence; reconcile any remaining stale UI/API documentation; then update this record with the final PASS evidence. PH-12 must not start until PH-11 is PASS.
 
 ### Append-only milestone completion record
 For each milestone, append:
