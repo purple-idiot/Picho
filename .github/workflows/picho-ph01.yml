@@ -7,12 +7,14 @@ on:
       - "products/picho/**"
       - "sdks/python/picho-hosting/**"
       - ".github/workflows/picho-ph01.yml"
+      - ".github/workflows/picho-deploy.yml"
   pull_request:
     branches: [main, feature/picho-hosting]
     paths:
       - "products/picho/**"
       - "sdks/python/picho-hosting/**"
       - ".github/workflows/picho-ph01.yml"
+      - ".github/workflows/picho-deploy.yml"
   workflow_dispatch:
 
 concurrency:
