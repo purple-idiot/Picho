@@ -171,6 +171,15 @@ def main() -> int:
                         "Customer login returned HTTP 200 but the authenticated workspace data did not render; "
                         + "body=" + str(login_body)
                     ) from exc
+                # Capture the authenticated workspace tenant before lifecycle assertions.
+                # The cleanup block also queries this value, but it runs only after the browser flow.
+                with psycopg.connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT id FROM picho_tenants WHERE slug=%s", (workspace_slug,))
+                        tenant_row = cursor.fetchone()
+                if tenant_row is None:
+                    raise AssertionError("Authenticated customer workspace has no persisted tenant row")
+                tenant_id = str(tenant_row[0])
                 customer.locator('button[data-page="sites"]').first.click()
                 customer.locator("#site-name").fill("Browser Acceptance Site")
                 customer.locator("#site-slug").fill(site_slug)
