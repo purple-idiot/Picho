@@ -224,16 +224,30 @@ def main() -> int:
                     "() => [...document.querySelectorAll('#picho-domain-list tr')].some(row => row.innerText.includes('Browser Secondary Site') && row.querySelector('select option:checked')?.textContent === 'Browser Secondary Site')"
                 )
                 customer.once("dialog", lambda dialog: dialog.accept())
-                domain_row.locator("[data-regenerate-domain]").click()
-                customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
-                customer.wait_for_function(
-                    "(original) => { const node = document.querySelector(\"#picho-domain-list code\"); return node && node.textContent.trim() !== original; }",
-                    arg=original_txt_value,
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domains")
+                    and response.request.method == "GET"
+                    and response.status == 200,
                     timeout=15000,
+                ) as refreshed_domains_response_info:
+                    domain_row.locator("[data-regenerate-domain]").click()
+                    customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
+                refreshed_domains_response = refreshed_domains_response_info.value
+                refreshed_domains = refreshed_domains_response.json()
+                refreshed_domain = next(
+                    (item for item in refreshed_domains if item["hostname"] == test_domain),
+                    None,
                 )
-                rotated_txt_value = customer.locator("#picho-domain-list code").first.inner_text()
+                if refreshed_domain is None:
+                    raise AssertionError("Regenerated domain was missing from the refreshed domain list")
+                rotated_txt_value = refreshed_domain["verification_token"]
                 if rotated_txt_value == original_txt_value:
                     raise AssertionError("TXT regeneration retained the old verification token")
+                customer.wait_for_function(
+                    "(rotated) => document.querySelector('#picho-domain-list code')?.textContent.trim() === rotated",
+                    arg=rotated_txt_value,
+                    timeout=15000,
+                )
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-delete-domain]").first.click()
                 customer.locator("#toast").get_by_text("Pending domain registration deleted").wait_for()
