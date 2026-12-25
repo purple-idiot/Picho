@@ -15,6 +15,8 @@ import os
 import time
 from typing import Any
 
+from app.sessions import validate_session
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -44,7 +46,7 @@ def auth_config() -> tuple[str, str, str]:
     return email, password, secret
 
 
-def issue_access_token(subject: str, role: str, secret: str, now: int | None = None, tenant_id: str | None = None) -> str:
+def issue_access_token(subject: str, role: str, secret: str, now: int | None = None, tenant_id: str | None = None, session_id: str | None = None) -> str:
     issued_at = int(time.time()) if now is None else now
     payload = {
         "iss": ISSUER,
@@ -56,6 +58,8 @@ def issue_access_token(subject: str, role: str, secret: str, now: int | None = N
     if tenant_id is not None:
         payload["tenant_id"] = tenant_id
         payload["email_verified"] = True
+    if session_id is not None:
+        payload["sid"] = session_id
     body = _b64encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     signature = hmac.new(secret.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest()
     return body + "." + _b64encode(signature)
@@ -130,4 +134,13 @@ def current_identity(
             headers={"WWW-Authenticate": "Bearer"},
         )
     _, _, secret = auth_config()
-    return verify_access_token(credentials.credentials, secret)
+    identity = verify_access_token(credentials.credentials, secret)
+    session_id = identity.get("sid")
+    if not isinstance(session_id, str) or not session_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="session_invalid_or_revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    validate_session(session_id, identity)
+    return identity
