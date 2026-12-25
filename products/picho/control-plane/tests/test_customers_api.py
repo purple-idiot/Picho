@@ -24,6 +24,10 @@ class CustomerIdentityTests(unittest.TestCase):
         self.login_limit.start()
         self.registration_limit.start()
         self.resend_limit.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
+        self.session_creation = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
+        self.session_creation.start()
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -31,6 +35,8 @@ class CustomerIdentityTests(unittest.TestCase):
         self.login_limit.stop()
         self.registration_limit.stop()
         self.resend_limit.stop()
+        self.session_validation.stop()
+        self.session_creation.stop()
         self.env.stop()
 
     def test_password_verifier_rejects_unbounded_or_malformed_parameters(self):
