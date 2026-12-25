@@ -199,6 +199,8 @@ def main() -> int:
                 customer.locator('button[data-page="security"]').click()
                 customer.get_by_text("Multi-factor authentication", exact=True).wait_for(timeout=15000)
                 customer.locator("#picho-mfa-panel").get_by_text("Not enabled", exact=False).wait_for(timeout=15000)
+                customer.get_by_text("Active sessions", exact=True).wait_for(timeout=15000)
+                customer.locator("#picho-sessions-panel").get_by_text("This device", exact=True).wait_for(timeout=15000)
 
                 # Capture the authenticated workspace tenant before lifecycle assertions.
                 # The cleanup block also queries this value, but it runs only after the browser flow.

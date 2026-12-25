@@ -350,7 +350,8 @@
     document.getElementById("navigation").innerHTML=navMarkup();
     document.getElementById("heading-actions").innerHTML="";
     document.getElementById("page-content").innerHTML=
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Multi-factor authentication</div><div class="panel-sub">TOTP authenticator app plus single-use recovery codes.</div></div></div><div id="picho-mfa-panel" style="padding:22px">Loading security status…</div></div>';
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Multi-factor authentication</div><div class="panel-sub">TOTP authenticator app plus single-use recovery codes.</div></div></div><div id="picho-mfa-panel" style="padding:22px">Loading security status…</div></div>'+
+      '<div class="panel" style="margin-top:18px"><div class="panel-head"><div><div class="panel-title">Active sessions</div><div class="panel-sub">Sessions for this workspace. Revoke devices you no longer use.</div></div></div><div id="picho-sessions-panel" style="padding:22px">Loading sessions…</div></div>';
     const host=document.getElementById("picho-mfa-panel");
     try{
       const status=await api("/api/v1/auth/mfa/status");
@@ -371,6 +372,22 @@
           '<button class="btn primary" type="submit">Start authenticator setup</button><p id="picho-mfa-enroll-feedback" role="alert"></p></form>';
       }
     }catch(error){host.textContent=error.message||String(error);}
+    const sessionsHost=document.getElementById("picho-sessions-panel");
+    try{
+      const sessionData=await api("/api/v1/auth/sessions");
+      if(!sessionData.sessions.length){
+        sessionsHost.textContent="No active sessions were found.";
+      }else{
+        const formatDate=value=>value?new Date(value).toLocaleString():"Unknown";
+        sessionsHost.innerHTML=sessionData.sessions.map(session=>{
+          const title=session.is_current?"This device":(session.legacy?"Older session":"Other session");
+          const revoke=session.can_revoke?'<button class="btn" type="button" data-revoke-session="'+esc(session.session_id)+'">Revoke</button>':"";
+          const legacy=session.legacy&&!session.is_current?'<p class="notice">This older session cannot be revoked individually. Use “Sign out all sessions” to clear it.</p>':"";
+          return '<div class="quick-row"><div><b>'+title+'</b><small>'+esc(session.user_agent||"Browser/device not recorded")+' · Started '+esc(formatDate(session.created_at))+' · Last active '+esc(formatDate(session.last_seen_at))+' · Expires '+esc(formatDate(session.expires_at))+'</small>'+legacy+'</div>'+revoke+'</div>';
+        }).join("")+
+        '<div style="padding-top:16px"><button class="btn" id="picho-logout-all-sessions" type="button">Sign out all sessions</button></div>';
+      }
+    }catch(error){sessionsHost.textContent=error.message||String(error);}
   }
 
   const originalRenderPage=window.renderPage;
@@ -488,6 +505,19 @@
     }
   });
   document.addEventListener("click",event=>{
+    const revokeSession=event.target.closest("[data-revoke-session]");
+    if(revokeSession){
+      api("/api/v1/auth/sessions/"+encodeURIComponent(revokeSession.dataset.revokeSession),{method:"DELETE"})
+        .then(()=>{message("Session revoked.");securityView();}).catch(error=>message(error.message,true));
+      return;
+    }
+    if(event.target.closest("#picho-logout-all-sessions")){
+      api("/api/v1/auth/logout-all",{method:"POST"}).then(()=>{
+        sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);document.getElementById("picho-logout")?.remove();
+        loginView();message("All sessions have been signed out.");
+      }).catch(error=>message(error.message,true));
+      return;
+    }
     if(event.target.closest("#picho-mfa-cancel")){pendingMfaChallengeToken=null;pendingMfaRole=null;loginView();return;}
     if(event.target.closest("#picho-mfa-return-login")){loginView();return;}
     if(event.target.closest("#picho-logout")){event.preventDefault();sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(roleKey);state.mode="admin";state.page="overview";document.getElementById("picho-logout")?.remove();loginView();return;}

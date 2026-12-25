@@ -9,6 +9,7 @@ from typing import Any
 
 import psycopg
 from fastapi import HTTPException
+from psycopg.rows import dict_row
 
 
 def _connect():
@@ -19,6 +20,7 @@ def _connect():
         user=os.getenv("PGUSER", "picho"),
         password=os.getenv("PGPASSWORD", ""),
         connect_timeout=3,
+        row_factory=dict_row,
     )
 
 
@@ -33,12 +35,15 @@ def _session_hash(session_id: str) -> str:
     return hmac.new(secret, canonical_id.encode("ascii"), hashlib.sha256).hexdigest()
 
 
-def create_session(identity: dict[str, Any], ttl_seconds: int) -> str:
+def create_session(
+    identity: dict[str, Any], ttl_seconds: int, user_agent: str | None = None
+) -> str:
     """Persist a new session and return its opaque UUID identifier."""
     if ttl_seconds < 1 or ttl_seconds > 3600:
         raise ValueError("invalid_session_lifetime")
     session_id = str(uuid.uuid4())
     digest = _session_hash(session_id)
+    safe_user_agent = str(user_agent or "").strip()[:512] or None
     role = identity.get("role")
     tenant_id = identity.get("tenant_id")
     if role not in {"operator", "customer"}:
@@ -50,9 +55,9 @@ def create_session(identity: dict[str, Any], ttl_seconds: int) -> str:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """INSERT INTO picho_auth_sessions
-                        (session_hash, subject, role, tenant_id, expires_at)
-                    VALUES (%s, %s, %s, %s, NOW() + (%s * INTERVAL '1 second'))""",
-                    (digest, identity["sub"], role, tenant_id, ttl_seconds),
+                        (session_id, session_hash, subject, role, tenant_id, user_agent, expires_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW() + (%s * INTERVAL '1 second'))""",
+                    (session_id, digest, identity["sub"], role, tenant_id, safe_user_agent, ttl_seconds),
                 )
     except psycopg.Error as exc:
         raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
@@ -143,4 +148,48 @@ def revoke_all_sessions(identity: dict[str, Any], reason: str = "logout_all") ->
                 )
                 return len(cursor.fetchall())
     except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
+
+
+def list_sessions(identity: dict[str, Any], current_session_id: str | None = None) -> list[dict[str, Any]]:
+    """List active sessions in the current tenant scope without exposing session hashes."""
+    role = identity.get("role")
+    subject = identity.get("sub")
+    tenant_id = identity.get("tenant_id")
+    if role not in {"operator", "customer"} or not subject:
+        raise HTTPException(status_code=403, detail="session_identity_invalid")
+    try:
+        current_digest = _session_hash(current_session_id) if current_session_id else None
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT session_id::text AS session_id,session_hash,user_agent,
+                              created_at,last_seen_at,expires_at
+                         FROM picho_auth_sessions
+                        WHERE subject=%s AND role=%s
+                          AND tenant_id IS NOT DISTINCT FROM %s::uuid
+                          AND revoked_at IS NULL AND expires_at>NOW()
+                        ORDER BY last_seen_at DESC
+                        LIMIT 50""",
+                    (subject, role, tenant_id),
+                )
+                rows = cursor.fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            is_current = bool(
+                current_digest
+                and hmac.compare_digest(str(row["session_hash"]).strip(), current_digest)
+            )
+            result.append({
+                "session_id": row["session_id"],
+                "created_at": row["created_at"],
+                "last_seen_at": row["last_seen_at"],
+                "expires_at": row["expires_at"],
+                "user_agent": row["user_agent"],
+                "is_current": is_current,
+                "can_revoke": row["session_id"] is not None and not is_current,
+                "legacy": row["session_id"] is None,
+            })
+        return result
+    except (psycopg.Error, RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=503, detail="session_store_unavailable") from exc

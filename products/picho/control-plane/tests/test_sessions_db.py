@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.auth import issue_access_token
 from app.main import app
-from app.sessions import create_session, validate_session
+from app.sessions import create_session, validate_session, _connect, _session_hash
 
 
 SECRET = "picho-session-integration-secret-with-32-bytes"
@@ -32,6 +32,12 @@ class PersistentSessionPostgresTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM picho_auth_sessions WHERE subject=%s AND role='operator'",
+                    (self.identity["sub"],),
+                )
         self.env.stop()
 
     def test_logout_revokes_session_immediately(self):
@@ -56,6 +62,43 @@ class PersistentSessionPostgresTests(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/api/v1/auth/me", headers={"Authorization": "Bearer " + second_token}
         ).status_code, 401)
+
+
+    def test_session_inventory_identifies_current_and_revokes_other_session(self):
+        second_id = create_session(self.identity, 3600, user_agent="Picho Test Browser/1.0")
+        response = self.client.get("/api/v1/auth/sessions", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        sessions = response.json()["sessions"]
+        self.assertEqual(len(sessions), 2)
+        current = next(item for item in sessions if item["is_current"])
+        other = next(item for item in sessions if not item["is_current"])
+        self.assertEqual(current["session_id"], self.session_id)
+        self.assertEqual(other["session_id"], second_id)
+        self.assertEqual(other["user_agent"], "Picho Test Browser/1.0")
+        self.assertTrue(other["can_revoke"])
+        self.assertNotIn("session_hash", current)
+
+        revoked = self.client.delete(f"/api/v1/auth/sessions/{second_id}", headers=self.headers)
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        after = self.client.get("/api/v1/auth/sessions", headers=self.headers)
+        self.assertEqual(len(after.json()["sessions"]), 1)
+        self.assertTrue(after.json()["sessions"][0]["is_current"])
+
+    def test_session_inventory_recognizes_current_legacy_session(self):
+        digest = _session_hash(self.session_id)
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE picho_auth_sessions SET session_id=NULL WHERE session_hash=%s",
+                    (digest,),
+                )
+        response = self.client.get("/api/v1/auth/sessions", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        current = response.json()["sessions"][0]
+        self.assertTrue(current["is_current"])
+        self.assertTrue(current["legacy"])
+        self.assertFalse(current["can_revoke"])
 
     def test_session_store_failure_fails_closed(self):
         with patch("app.sessions._connect", side_effect=RuntimeError("database offline")):

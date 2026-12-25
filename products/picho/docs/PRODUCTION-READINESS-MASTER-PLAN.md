@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement, customer password recovery and MFA qualified; operator identity lifecycle, complete permission matrix, session inventory UX, break-glass recovery and security runbook remain open |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement, password recovery and MFA qualified; session inventory implementation pending CI qualification; operator identity lifecycle, complete permission matrix, break-glass recovery and security runbook remain open |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -430,3 +430,11 @@ For each milestone, append:
 - Both PostgreSQL MFA lifecycle tests passed for customer and bootstrap operator, including enrollment, encrypted TOTP secret storage, one-use challenge nonce, TOTP replay rejection, recovery-code one-time use, disable and session revocation.
 - All 284 control-plane unit tests passed (23 PostgreSQL-only tests were skipped in the unit job and run in the dedicated integration job). Chromium acceptance, SDK import and Compose validation passed.
 - MFA slice is qualified. PH-12 remains IN PROGRESS for persistent operator identity lifecycle, complete permission matrix, session inventory UX, break-glass recovery and security runbook.
+
+
+#### PH-12 execution update — session inventory
+- Added migration 034 for a public UUID per new session and bounded user-agent metadata; legacy session rows remain valid.
+- Added an authenticated session inventory API and Security-page session list, including current-device identification, individual revocation and sign-out-all.
+- Session hashes remain private; no IP address is collected. Older rows without a public UUID are marked legacy and can be cleared with sign-out-all.
+- PostgreSQL and Chromium acceptance coverage added. Qualification pending CI.
+- PH-12 remains IN PROGRESS; operator identity lifecycle, complete permission matrix, break-glass recovery and security runbook remain open.

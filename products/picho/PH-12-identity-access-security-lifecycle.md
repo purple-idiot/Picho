@@ -130,3 +130,16 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 **Operational boundary:** if a user loses both their authenticator and every recovery code, self-service recovery is not available yet. The audited break-glass recovery procedure remains a PH-12 runbook item. Operator identities remain the deployment-managed bootstrap identity; a persistent operator identity lifecycle is still outstanding.
 
 **Qualification:** PASS on 2026-12-25. GitHub Actions run [#377](https://github.com/purple-idiot/Picho/actions/runs/51771529518) for commit `e215c37e8275d1d8723a5db80fe5fb740b13a6b4` completed successfully with all four jobs passing. Migration 033 applied and reran idempotently. Both PostgreSQL MFA lifecycle tests passed for customer and bootstrap operator, including encrypted-secret storage, TOTP replay rejection, one-use challenge consumption, recovery-code one-time use, MFA disable and session revocation. The 284-test control-plane suite passed (23 database-only tests skipped there and executed in the PostgreSQL job); Chromium acceptance, SDK import and Compose validation passed. MFA slice is qualified; PH-12 remains IN PROGRESS.
+
+
+### Slice 5 — Session inventory and per-session revocation
+
+**Implementation pushed to `feature/picho-hosting`:**
+- Migration `034_auth_session_inventory.sql` adds a public UUID session identifier and a bounded user-agent label to new session records. Existing rows remain supported as legacy sessions.
+- `GET /api/v1/auth/sessions` lists active sessions in the authenticated workspace, identifies the current session by its HMAC digest, and never returns the stored session hash.
+- Existing per-session revocation is surfaced in the Security page. Users can revoke another active session or sign out all sessions in the current workspace.
+- The Security page displays browser/device user-agent, creation time, last activity and expiry. User-agent values are capped at 512 characters and escaped in the UI; IP addresses are not collected.
+- Legacy sessions without a stored public UUID remain visible and can be cleared with the sign-out-all action, but cannot be individually revoked from the inventory.
+- PostgreSQL integration coverage verifies current-session identification, legacy-session handling, individual revocation and session inventory updates.
+
+**Qualification:** pending CI run. PH-12 remains IN PROGRESS.

@@ -36,7 +36,7 @@ from app.security import (
     enforce_verification_resend_rate_limit, enforce_password_reset_rate_limit,
     enforce_mfa_challenge_rate_limit,
 )
-from app.sessions import create_session, revoke_session, revoke_all_sessions
+from app.sessions import create_session, revoke_session, revoke_all_sessions, list_sessions
 from app.account_lifecycle import set_customer_account_status
 from app.email_delivery import send_verification_email, send_password_reset_email
 from app.mfa import (
@@ -248,7 +248,9 @@ def platform_info() -> dict[str, object]:
     }
 
 
-def _issue_login_response(identity: dict, secret: str) -> dict[str, object]:
+def _issue_login_response(
+    identity: dict, secret: str, user_agent: str | None = None
+) -> dict[str, object]:
     """Require a second factor before creating a persistent session when MFA is enabled."""
     if mfa_is_enabled(identity):
         challenge = issue_access_token(
@@ -264,7 +266,7 @@ def _issue_login_response(identity: dict, secret: str) -> dict[str, object]:
             "challenge_token": challenge,
             "expires_in": 300,
         }
-    session_id = create_session(identity, TOKEN_TTL_SECONDS)
+    session_id = create_session(identity, TOKEN_TTL_SECONDS, user_agent=user_agent)
     token = issue_access_token(
         identity["sub"], identity["role"], secret,
         tenant_id=identity.get("tenant_id"), session_id=session_id,
@@ -293,7 +295,7 @@ def create_token(request: TokenRequest, http_request: Request, response: Respons
     enforce_login_rate_limit(http_request, request.email)
     identity = authenticate_bootstrap_user(request.email, request.password)
     _, _, secret = auth_config()
-    return _issue_login_response(identity, secret)
+    return _issue_login_response(identity, secret, http_request.headers.get("user-agent"))
 
 
 @app.post("/api/v1/auth/mfa/challenge", tags=["authentication"])
@@ -317,7 +319,9 @@ def complete_mfa_login(
         identity, request.code, challenge_id=challenge["sid"]
     ):
         raise HTTPException(status_code=401, detail="mfa_code_invalid")
-    session_id = create_session(identity, TOKEN_TTL_SECONDS)
+    session_id = create_session(
+        identity, TOKEN_TTL_SECONDS, user_agent=http_request.headers.get("user-agent")
+    )
     token = issue_access_token(
         identity["sub"], identity["role"], secret,
         tenant_id=identity.get("tenant_id"), session_id=session_id,
@@ -383,6 +387,15 @@ def logout_current_session(identity: dict = Depends(current_identity)) -> dict[s
     if not isinstance(session_id, str) or not revoke_session(session_id, identity):
         raise HTTPException(status_code=401, detail="session_invalid_or_revoked")
     return {"status": "logged_out"}
+
+
+@app.get("/api/v1/auth/sessions", tags=["authentication"])
+def read_auth_sessions(
+    response: Response, identity: dict = Depends(current_identity)
+) -> dict[str, object]:
+    """List active sessions for the authenticated identity and current workspace."""
+    response.headers["Cache-Control"] = "no-store"
+    return {"sessions": list_sessions(identity, identity.get("sid"))}
 
 
 @app.delete("/api/v1/auth/sessions/{session_id}", tags=["authentication"])
@@ -761,7 +774,7 @@ def customer_token(request: TokenRequest, http_request: Request, response: Respo
     if customer.get("account_status") != "active":
         raise HTTPException(status_code=403, detail="customer_account_inactive")
     session_identity = {"sub": customer["sub"], "role": "customer", "tenant_id": customer["tenant_id"]}
-    return _issue_login_response(session_identity, secret)
+    return _issue_login_response(session_identity, secret, http_request.headers.get("user-agent"))
 
 
 @app.get("/api/v1/customer/sites", tags=["customer sites"])
