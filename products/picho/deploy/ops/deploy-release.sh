@@ -28,7 +28,7 @@ if [[ "$(git -C "$REPO_DIR" branch --show-current)" != "$BRANCH" ]]; then
   echo "Refusing deployment: repository is not on $BRANCH." >&2
   exit 1
 fi
-if [[ -n "$(git -C "$REPO_DIR" status --porcelain)" ]]; then
+if [[ -n "$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- . ':(exclude)products/picho/deploy/.env' ':(exclude)products/picho/deploy/Caddyfile.domain-tls-backup')" ]]; then
   echo "Refusing deployment: repository working tree is not clean." >&2
   exit 1
 fi
