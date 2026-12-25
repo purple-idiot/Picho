@@ -359,6 +359,34 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         workspace.assert_called_once_with(tenant_id)
 
+    @patch("app.main.send_verification_email")
+    @patch("app.main.create_customer_pending_verification")
+    def test_operator_can_provision_customer_workspace(self, create, send_email):
+        tenant_id = str(uuid4())
+        create.return_value = ({"customer_id":str(uuid4()), "email":"new@example.test",
+            "tenant_id":tenant_id, "tenant_name":"New Workspace", "tenant_slug":"new-workspace",
+            "role":"customer"}, "one-time-test-token-value")
+        token = issue_access_token("operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes")
+        response = self.client.post("/api/v1/admin/customers",
+            headers={"Authorization":"Bearer "+token}, json={
+                "email":"new@example.test", "password":"long-customer-password",
+                "workspace_name":"New Workspace", "workspace_slug":"new-workspace"})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "verification_required")
+        self.assertNotIn("access_token", response.json())
+        create.assert_called_once_with("new@example.test", "long-customer-password", "New Workspace", "new-workspace")
+        send_email.assert_called_once_with("new@example.test", "one-time-test-token-value")
+
+    def test_customer_cannot_provision_customer_workspace(self):
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        response = self.client.post("/api/v1/admin/customers",
+            headers={"Authorization":"Bearer "+token}, json={
+                "email":"new@example.test", "password":"long-customer-password",
+                "workspace_name":"New Workspace", "workspace_slug":"new-workspace"})
+        self.assertEqual(response.status_code, 403)
+
     def test_operator_can_suspend_customer_account(self):
         customer_id = uuid4()
         token = issue_access_token("operator@example.test", "operator",
