@@ -21,11 +21,17 @@ class PichoAuthenticationTests(unittest.TestCase):
         self.environment.start()
         self.rate_limit = patch("app.main.enforce_login_rate_limit")
         self.rate_limit.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
+        self.session_creation = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
+        self.session_creation.start()
         self.client = TestClient(app)
 
     def tearDown(self):
         self.client.close()
         self.rate_limit.stop()
+        self.session_validation.stop()
+        self.session_creation.stop()
         self.environment.stop()
 
     def test_login_returns_short_lived_bearer_token(self):
