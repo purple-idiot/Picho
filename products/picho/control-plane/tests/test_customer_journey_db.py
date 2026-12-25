@@ -134,6 +134,10 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         })
         self.assertEqual(domain_created.status_code, 201, domain_created.text)
         domain_id = domain_created.json()["id"]
+        reassigned = self.client.patch(f"/api/v1/customer/domains/{domain_id}",
+            headers=customer_headers, json={"site_id": second_site.json()["id"]})
+        self.assertEqual(reassigned.status_code, 200, reassigned.text)
+        self.assertEqual(reassigned.json()["site_id"], second_site.json()["id"])
         with psycopg.connect(
             host=os.getenv("PGHOST", "127.0.0.1"),
             port=int(os.getenv("PGPORT", "5432")),
@@ -144,10 +148,6 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             with connection.cursor() as cursor:
                 cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE id=%s",
                                (domain_id,))
-        reassigned = self.client.patch(f"/api/v1/customer/domains/{domain_id}",
-            headers=customer_headers, json={"site_id": second_site.json()["id"]})
-        self.assertEqual(reassigned.status_code, 200, reassigned.text)
-        self.assertEqual(reassigned.json()["site_id"], second_site.json()["id"])
         disabled = self.client.post(f"/api/v1/customer/domains/{domain_id}/disable",
                                     headers=customer_headers)
         self.assertEqual(disabled.status_code, 200, disabled.text)
