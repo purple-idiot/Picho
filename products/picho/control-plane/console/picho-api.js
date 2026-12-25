@@ -66,6 +66,8 @@
       '<div class="picho-auth-wrap"><div class="picho-auth-card">' +
       '<div class="picho-auth-brand"><span class="picho-auth-mark">p</span><span>picho<span>.</span><small>HOSTING PLATFORM</small></span></div>' +
       '<div class="picho-auth-kicker">YOUR SPACE ON THE WEB</div><h1>Welcome back.</h1><p class="picho-auth-intro">Sign in to continue to your Picho workspace.</p>' +
+      '<div class="picho-portal-switch" role="group" aria-label="Choose sign-in portal"><button type="button" data-login-portal="operator" class="active">Platform operator</button><button type="button" data-login-portal="customer">Customer workspace</button></div>' +
+      '<p class="picho-auth-context" id="picho-auth-context">Sign in to manage the Picho platform.</p>' +
       '<form id="picho-login-form" class="picho-auth-form">' +
       '<div class="field"><label for="picho-email">Email address</label><input id="picho-email" type="email" autocomplete="username" placeholder="you@example.com" required></div>' +
       '<div class="field"><label for="picho-password">Password</label><input id="picho-password" type="password" autocomplete="current-password" placeholder="Your password" required></div>' +
@@ -511,6 +513,13 @@
     }
   });
   document.addEventListener("click",event=>{
+    const portal=event.target.closest("[data-login-portal]");
+    if(portal){
+      document.querySelectorAll("[data-login-portal]").forEach(button=>button.classList.toggle("active",button===portal));
+      const context=document.getElementById("picho-auth-context");
+      if(context)context.textContent=portal.dataset.loginPortal==="customer"?"Sign in to manage your websites, domains, releases and support.":"Sign in to manage Picho customers, tenants and platform operations.";
+      return;
+    }
     const authPanel=event.target.closest("[data-auth-panel]");
     if(authPanel){
       const panel=authPanel.dataset.authPanel;
