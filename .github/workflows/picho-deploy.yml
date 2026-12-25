@@ -67,10 +67,10 @@ jobs:
           VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          printf '%s\\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Deploy the exact tested commit
+      - name: Deploy the exact tested commit with remote diagnostics
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -81,4 +81,32 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$VM_USER@$VM_HOST" \
-            "set -eu; cd ~/Picho; test \"\$(git branch --show-current)\" = feature/picho-hosting; test -z \"\$(git status --porcelain)\"; git fetch --no-tags origin feature/picho-hosting; git merge --ff-only '$GITHUB_SHA'; bash products/picho/deploy/ops/deploy-release.sh '$GITHUB_SHA'"
+            "bash -s -- '$GITHUB_SHA'" <<'REMOTE'
+          set -Eeuo pipefail
+          target_sha="${1:?missing target commit}"
+          trap 'rc=$?; echo "REMOTE_DEPLOY_ERROR line=$LINENO exit=$rc" >&2; exit "$rc"' ERR
+
+          echo "REMOTE_CHECK: home=$HOME"
+          cd "$HOME/Picho"
+          echo "REMOTE_CHECK: checkout=$PWD"
+          branch="$(git branch --show-current)"
+          echo "REMOTE_CHECK: branch=$branch"
+          if [[ "$branch" != "feature/picho-hosting" ]]; then
+            echo "REMOTE_DEPLOY_ERROR: expected feature/picho-hosting branch" >&2
+            exit 20
+          fi
+
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "REMOTE_DEPLOY_ERROR: working tree is not clean; status follows" >&2
+            git status --short >&2
+            exit 21
+          fi
+
+          echo "REMOTE_CHECK: fetching feature branch"
+          git fetch --no-tags origin feature/picho-hosting
+          echo "REMOTE_CHECK: fast-forwarding to $target_sha"
+          git merge --ff-only "$target_sha"
+          echo "REMOTE_CHECK: invoking guarded deploy script"
+          bash products/picho/deploy/ops/deploy-release.sh "$target_sha"
+          echo "REMOTE_DEPLOY_COMPLETE"
+          REMOTE
