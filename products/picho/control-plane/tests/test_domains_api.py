@@ -147,6 +147,8 @@ class CustomerDomainApiTests(unittest.TestCase):
 
 class OperatorDomainApiTests(unittest.TestCase):
     def setUp(self):
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         token = issue_access_token("operator@example.test", "operator",
             "test-only-secret-with-at-least-32-bytes")
@@ -154,6 +156,7 @@ class OperatorDomainApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
 
     @patch("app.main.admin_delete_domain", return_value=True)
     def test_operator_can_delete_pending_domain(self, delete_domain):

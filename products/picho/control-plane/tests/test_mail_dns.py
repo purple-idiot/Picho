@@ -29,6 +29,8 @@ class MailDnsBoundaryTests(unittest.TestCase):
             "PICHO_MAIL_SPF_RECORD": "v=spf1 mx -all",
         })
         self.env.start()
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(app)
         self.tenant_id = str(uuid4())
         self.headers = {"Authorization": "Bearer " + issue_access_token(
@@ -36,6 +38,7 @@ class MailDnsBoundaryTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
         self.env.stop()
 
     def test_dkim_dns_must_publish_the_generated_public_key(self):

@@ -281,8 +281,16 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                     (other_tenant, "Other E2E Tenant", "other-" + other_tenant[:10]),
                 )
         try:
+            from app.sessions import create_session
+            other_identity = {
+                "sub": "other-e2e@example.test",
+                "role": "customer",
+                "tenant_id": other_tenant,
+            }
+            other_session_id = create_session(other_identity, 3600)
             other_token = issue_access_token(
-                "other-e2e@example.test", "customer", SECRET, tenant_id=other_tenant,
+                "other-e2e@example.test", "customer", SECRET,
+                tenant_id=other_tenant, session_id=other_session_id,
             )
             other_headers = {"Authorization": "Bearer " + other_token}
             hidden = self.client.get(
@@ -299,6 +307,7 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 password=os.getenv("PGPASSWORD", ""),
             ) as connection:
                 with connection.cursor() as cursor:
+                    cursor.execute("DELETE FROM picho_auth_sessions WHERE tenant_id=%s", (other_tenant,))
                     cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (other_tenant,))
 
         # A verified domain can move to a live website, then be disabled and deleted safely.

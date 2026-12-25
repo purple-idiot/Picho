@@ -176,6 +176,8 @@ class StaticOriginTests(unittest.TestCase):
 
 class CustomerPublishingApiTests(unittest.TestCase):
     def setUp(self):
+        self.session_validation = patch("app.auth.validate_session")
+        self.session_validation.start()
         self.client = TestClient(control_plane_app)
         self.tenant_id = str(uuid4())
         token = issue_access_token("customer@example.test", "customer",
@@ -184,6 +186,7 @@ class CustomerPublishingApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.session_validation.stop()
 
     @patch("app.main.enqueue_publication")
     def test_publish_request_uses_authenticated_tenant(self, enqueue):
