@@ -184,6 +184,31 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "customer_self_registration_disabled")
         send_email.assert_not_called()
 
+    @patch("app.main.send_verification_email")
+    @patch("app.main.create_customer")
+    def test_operator_provisions_active_customer_without_email(self, create, send_email):
+        tenant_id = str(uuid4())
+        create.return_value = {
+            "customer_id": str(uuid4()), "email": "new-owner@example.test",
+            "tenant_id": tenant_id, "tenant_name": "Acme Workspace",
+            "tenant_slug": "acme-workspace", "hosting_plan_slug": "picho-test-shared",
+            "role": "customer",
+        }
+        token = issue_access_token("operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes")
+        response = self.client.post("/api/v1/admin/customers", json={
+            "email": "new-owner@example.test", "password": "temporary-password-123",
+            "workspace_name": "Acme Workspace", "workspace_slug": "acme-workspace",
+            "hosting_plan_slug": "picho-test-shared",
+        }, headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["status"], "active")
+        create.assert_called_once_with(
+            "new-owner@example.test", "temporary-password-123",
+            "Acme Workspace", "acme-workspace", "picho-test-shared"
+        )
+        send_email.assert_not_called()
+
     @patch("app.main.verify_customer_email_token", return_value=True)
     def test_verification_consumes_token_and_confirms_email(self, verify):
         response = self.client.post("/api/v1/customers/verify-email",
