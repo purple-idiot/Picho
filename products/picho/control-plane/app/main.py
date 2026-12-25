@@ -165,9 +165,22 @@ def platform_info() -> dict[str, object]:
         "hosting_modes": ["shared", "dedicated"],
         "customer_provisioning_enabled": False,
         "deployment_intents_enabled": True,
-        "cloudflare_integration": "planned",
+        "cloudflare_integration": "not_implemented",
         "tls_edge": "caddy_on_demand",
-        "mail_hosting": "planned",
+        # Mail components are present in the repository, but PH-MAIL-08
+        # production acceptance has not been completed. Keep the runtime gate
+        # separate from implementation status so clients cannot mistake code
+        # availability for an enabled customer service.
+        "mail_hosting": "implemented_not_production_qualified",
+        "mail_service_enabled": os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() == "true",
+        "mail_components": {
+            "postfix": "implemented_unqualified",
+            "dovecot": "implemented_unqualified",
+            "rspamd": "implemented_unqualified",
+            "provisioning_adapter": "implemented_unqualified",
+            "webmail": "implemented_unqualified",
+        },
+        "billing_enabled": False,
         "authentication": "operator_and_customer",
         "authentication_rate_limiting": "enabled",
         "customer_email_verification": "required_before_customer_session",

@@ -39,6 +39,13 @@ class PichoHealthTests(unittest.TestCase):
         self.assertEqual(payload["product"], "Picho Hosting")
         self.assertEqual(payload["hosting_modes"], ["shared", "dedicated"])
         self.assertFalse(payload["customer_provisioning_enabled"])
+        self.assertEqual(payload["mail_hosting"], "implemented_not_production_qualified")
+        self.assertFalse(payload["mail_service_enabled"])
+        self.assertEqual(payload["mail_components"]["postfix"], "implemented_unqualified")
+        self.assertEqual(payload["mail_components"]["dovecot"], "implemented_unqualified")
+        self.assertEqual(payload["mail_components"]["rspamd"], "implemented_unqualified")
+        self.assertFalse(payload["billing_enabled"])
+        self.assertEqual(payload["cloudflare_integration"], "not_implemented")
 
 
 if __name__ == "__main__":
