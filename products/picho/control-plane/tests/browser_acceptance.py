@@ -389,10 +389,12 @@ def main() -> int:
                 deployment_row.wait_for()
                 deployment_id = deployment_row.locator("[data-edit-deployment]").get_attribute("data-edit-deployment")
                 edit_values = iter(("browser-deploy-intent-edited", "https://github.com/example/browser-deploy-intent", "release", "node", "dedicated"))
-                customer.on("dialog", lambda dialog: dialog.accept(next(edit_values)))
+                def accept_deployment_edit(dialog):
+                    dialog.accept(next(edit_values))
+                customer.on("dialog", accept_deployment_edit)
                 deployment_row.locator("[data-edit-deployment]").click()
                 customer.locator("#toast").get_by_text("Deployment intent updated").wait_for()
-                customer.remove_listener("dialog", customer.listeners("dialog")[-1])
+                customer.remove_listener("dialog", accept_deployment_edit)
                 deployment_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-deploy-intent-edited")
                 deployment_row.wait_for()
                 with customer.expect_response(
