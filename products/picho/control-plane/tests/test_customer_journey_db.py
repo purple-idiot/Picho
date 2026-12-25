@@ -205,6 +205,7 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         self.assertEqual(verified_domain.json()["status"], "verified")
 
         release_ids = []
+        publication_jobs = []
         for version, html in (("v1", b"<h1>Version one</h1>"),
                               ("v2", b"<h1>Version two</h1>")):
             uploaded = self.client.post(
@@ -227,6 +228,8 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             self.assertEqual(queued.status_code, 200, queued.text)
             self.assertEqual(queued.json()["status"], "queued")
 
+            # Claim both jobs before completing either one. This models parallel
+            # workers and allows the newer release to finish before the older one.
             job = claim_publication("picho-e2e-publisher")
             self.assertIsNotNone(job)
             self.assertEqual(str(job["release_id"]), release_id)
@@ -235,7 +238,21 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 str(job["release_id"]), job["sha256"],
             )
             self.assertEqual((published_path / "index.html").read_bytes(), html)
-            complete_publication(job)
+            publication_jobs.append(job)
+
+        complete_publication(publication_jobs[1])
+        complete_publication(publication_jobs[0])
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT published_release_id FROM picho_sites WHERE tenant_id=%s AND id=%s",
+                               (self.tenant_id, site_id))
+                self.assertEqual(str(cursor.fetchone()[0]), release_ids[1])
 
         from app.auth import issue_access_token
         other_tenant = str(UUID(int=int.from_bytes(os.urandom(16), "big")))
