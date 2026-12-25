@@ -1,0 +1,89 @@
+{
+    email {$ACME_EMAIL}
+    on_demand_tls {
+        ask http://api:8000/internal/tls/authorize
+    }
+}
+
+:80 {
+    @api path /api/*
+    handle @api {
+        reverse_proxy api:8000
+    }
+
+    @root path /
+    handle @root {
+        redir /panel 302
+    }
+
+    handle /admin* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /panel* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /styles.css {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle /app.js {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle {
+        respond "Not found" 404
+    }
+}
+
+:443 {
+    tls {
+        on_demand
+    }
+
+    @api path /api/*
+    handle @api {
+        reverse_proxy api:8000
+    }
+
+    handle /admin* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /panel* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle /styles.css {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle /app.js {
+        root * /srv/picho-web
+        file_server
+    }
+
+    handle {
+        root * /var/lib/picho/releases/domains/{http.request.host}
+        try_files {path} {path}/ /index.html
+        file_server
+    }
+
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+        -Server
+    }
+}

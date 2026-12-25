@@ -1,0 +1,358 @@
+"""Real-browser acceptance test for the Picho customer and operator consoles.
+
+Run after migrations against a disposable PostgreSQL database:
+    python tests/browser_acceptance.py
+The test uses a local SMTP capture server; it does not contact a real mail relay.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+from email import message_from_string
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+# The test is launched from the control-plane directory, but Python places
+# tests/ at sys.path[0]. Add the application root for the in-process worker import.
+CONTROL_PLANE_ROOT = Path(__file__).resolve().parents[1]
+if str(CONTROL_PLANE_ROOT) not in sys.path:
+    sys.path.insert(0, str(CONTROL_PLANE_ROOT))
+
+import psycopg
+from aiosmtpd.controller import Controller
+from playwright.sync_api import sync_playwright
+
+
+BASE_URL = "http://127.0.0.1:8765"
+OPERATOR_EMAIL = "browser-operator@example.test"
+OPERATOR_PASSWORD = "browser-acceptance-password"
+
+
+class MailCapture:
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    async def handle_DATA(self, server, session, envelope):
+        self.messages.append(envelope.content.decode("utf-8", errors="replace"))
+        return "250 Message accepted"
+
+
+def wait_for_server(process: subprocess.Popen, timeout: float = 30) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Picho server exited early with code {process.returncode}")
+        try:
+            with urllib.request.urlopen(BASE_URL + "/health/ready", timeout=1) as response:
+                if response.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.25)
+    raise TimeoutError("Picho control plane did not become ready")
+
+
+def verification_url(message_text: str) -> str:
+    parsed = message_from_string(message_text)
+    body = parsed.get_body(preferencelist=("plain",)).get_content() if parsed.is_multipart() else parsed.get_payload(decode=True).decode("utf-8", errors="replace")
+    match = re.search(r"https?://[^\s]+/api/v1/customers/verify-email#token=[^\s]+", body)
+    if not match:
+        raise AssertionError("Verification email did not contain a verification link")
+    return match.group(0).rstrip(").,>")
+
+
+def main() -> int:
+    email = f"browser-{os.urandom(5).hex()}@example.test"
+    workspace_slug = "browser-" + os.urandom(5).hex()
+    site_slug = "browser-site-" + os.urandom(4).hex()
+    capture = MailCapture()
+    smtp = Controller(capture, hostname="127.0.0.1", port=1025)
+    smtp.start()
+
+    with tempfile.TemporaryDirectory(prefix="picho-browser-acceptance-") as temp:
+        root = Path(temp)
+        env = os.environ.copy()
+        env.update({
+            "PICHO_BOOTSTRAP_EMAIL": OPERATOR_EMAIL,
+            "PICHO_BOOTSTRAP_PASSWORD": OPERATOR_PASSWORD,
+            "PICHO_AUTH_SECRET": "picho-browser-acceptance-secret-at-least-32-bytes",
+            "PICHO_PUBLIC_BASE_URL": BASE_URL,
+            "PICHO_EMAIL_SMTP_HOST": "127.0.0.1",
+            "PICHO_EMAIL_SMTP_PORT": "1025",
+            "PICHO_EMAIL_SMTP_STARTTLS": "false",
+            "PICHO_EMAIL_FROM": "no-reply@example.test",
+            "PICHO_ARTIFACT_ROOT": str(root / "artifacts"),
+            "PICHO_SITE_ROOT": str(root / "published-sites"),
+        })
+        # The publication worker is exercised in this process after the browser queues a release.
+        os.environ.update({key: env[key] for key in ("PICHO_ARTIFACT_ROOT", "PICHO_SITE_ROOT", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD") if key in env})
+        server = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8765"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        tenant_id = None
+        try:
+            wait_for_server(server)
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                context = browser.new_context()
+                customer = context.new_page()
+                customer.goto(BASE_URL, wait_until="networkidle")
+
+                customer.locator("#register-email").fill(email)
+                customer.locator("#register-password").fill("browser-acceptance-password")
+                customer.locator("#picho-customer-register #register-workspace-name").fill("Browser Acceptance Workspace")
+                customer.locator("#workspace-slug").fill(workspace_slug)
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customers/register") and response.request.method == "POST",
+                    timeout=30000,
+                ) as registration_response_info:
+                    customer.locator("#picho-customer-register button[type=submit]").click()
+                registration_response = registration_response_info.value
+                try:
+                    registration_body = registration_response.json()
+                except Exception:
+                    registration_body = registration_response.text()
+                if registration_response.status != 202:
+                    raise AssertionError(
+                        "Customer registration API rejected request: HTTP "
+                        + str(registration_response.status) + " body=" + str(registration_body)
+                    )
+                customer.wait_for_function("""() => { const node=document.querySelector('#customer-register-error'); return node && node.textContent.trim() && !node.textContent.includes('Creating workspace'); }""", timeout=30000)
+                registration_feedback = customer.locator("#customer-register-error").inner_text()
+                if "Workspace created" not in registration_feedback:
+                    raise AssertionError(
+                        "Customer registration UI did not confirm success: "
+                        + registration_feedback + "; API body=" + str(registration_body)
+                    )
+
+                deadline = time.time() + 10
+                while not capture.messages and time.time() < deadline:
+                    time.sleep(0.1)
+                if not capture.messages:
+                    raise AssertionError("Registration did not deliver a verification email to the capture server")
+                link = verification_url(capture.messages[-1])
+                customer.goto(link, wait_until="networkidle")
+                customer.locator("#verify-button").click()
+                customer.get_by_role("heading", name="Email verified").wait_for()
+
+                customer.goto(BASE_URL, wait_until="networkidle")
+                customer.locator("#customer-email").fill(email)
+                customer.locator("#customer-password").fill("browser-acceptance-password")
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customers/token") and response.request.method == "POST",
+                    timeout=30000,
+                ) as login_response_info:
+                    customer.locator("#picho-customer-login button[type=submit]").click()
+                login_response = login_response_info.value
+                try:
+                    login_body = login_response.json()
+                except Exception:
+                    login_body = login_response.text()
+                if login_response.status != 200:
+                    feedback = customer.locator("#customer-login-error").inner_text()
+                    raise AssertionError(
+                        "Customer login API rejected verified account: HTTP "
+                        + str(login_response.status) + " body=" + str(login_body)
+                        + " UI=" + feedback
+                    )
+                try:
+                    customer.get_by_text("Browser Acceptance Workspace", exact=True).wait_for(timeout=15000)
+                except Exception as exc:
+                    raise AssertionError(
+                        "Customer login returned HTTP 200 but the authenticated workspace data did not render; "
+                        + "body=" + str(login_body)
+                    ) from exc
+                customer.locator('button[data-page="sites"]').first.click()
+                customer.locator("#site-name").fill("Browser Acceptance Site")
+                customer.locator("#site-slug").fill(site_slug)
+                customer.locator("#picho-site-form button[type=submit]").click()
+                customer.locator("#picho-site-feedback").get_by_text("Website project created").wait_for()
+
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/sites") and response.request.method == "GET",
+                    timeout=30000,
+                ) as release_sites_response_info:
+                    customer.locator('button[data-page="releases"]').first.click()
+                release_sites_response = release_sites_response_info.value
+                try:
+                    release_sites_body = release_sites_response.json()
+                except Exception:
+                    release_sites_body = release_sites_response.text()
+                if release_sites_response.status != 200 or not release_sites_body:
+                    raise AssertionError(
+                        "Release screen could not load customer websites: HTTP "
+                        + str(release_sites_response.status) + " body=" + str(release_sites_body)
+                    )
+                try:
+                    customer.wait_for_function(
+                        "() => { const select = document.querySelector('#release-site'); return !!select && select.options.length > 1; }",
+                        timeout=10000,
+                    )
+                except Exception as exc:
+                    selector_text = customer.locator("#release-site").inner_text()
+                    raise AssertionError(
+                        "Release screen received website API data but did not populate the selector: "
+                        + str(release_sites_body) + "; selector=" + selector_text
+                    ) from exc
+                archive = root / "browser-release.zip"
+                with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+                    bundle.writestr("index.html", "<h1>Picho browser acceptance</h1>")
+                customer.locator("#release-archive").set_input_files(str(archive))
+                customer.locator("#picho-release-form button[type=submit]").click()
+                customer.locator("#picho-release-feedback").get_by_text("Archive stored").wait_for()
+                customer.locator("[data-publish-release]").first.click()
+                customer.locator("#toast").get_by_text("Publication queued").wait_for()
+
+                # Exercise the same worker functions used by the publication worker.
+                from app.publishing import claim_publication, complete_publication, extract_release
+                job = claim_publication("picho-browser-acceptance")
+                if job is None:
+                    raise AssertionError("Browser-triggered publication was not claimable")
+                published = extract_release(
+                    job["storage_key"], str(job["tenant_id"]), str(job["site_id"]),
+                    str(job["release_id"]), job["sha256"],
+                )
+                if not (published / "index.html").is_file():
+                    raise AssertionError("Published static index.html was not created")
+                complete_publication(job)
+                customer.locator("#picho-refresh-releases").click()
+                customer.locator("#picho-release-list").get_by_text("Live", exact=True).first.wait_for()
+
+                # Create a tenant mail domain through the customer mail UI. DNS activation
+                # is intentionally not performed in this browser test.
+                mail_domain = "browser-" + workspace_slug + ".test"
+                customer.locator('button[data-page="mail"]').click()
+                customer.locator("#mail-domain").wait_for()
+                customer.locator("#mail-domain").fill(mail_domain)
+                customer.locator("#mail-domain-form button[type=submit]").click()
+                customer.locator("#toast").get_by_text("Mail domain added.").wait_for()
+
+                # A separate browser session verifies the operator console independently.
+                operator = context.new_page()
+                operator.goto(BASE_URL, wait_until="networkidle")
+                operator.locator("#picho-email").fill(OPERATOR_EMAIL)
+                operator.locator("#picho-password").fill(OPERATOR_PASSWORD)
+                operator.locator("#picho-login-form button[type=submit]").click()
+                operator.get_by_role("heading", name="Overview").wait_for()
+                operator.get_by_text(email).wait_for()
+
+                # Exercise the operator complaint and alert panels in a real browser.
+                operator.locator('button[data-page="mail"]').click()
+                operator.locator("#mail-complaint-form").wait_for()
+                target = operator.locator("#mail-complaint-target option").nth(1).get_attribute("value")
+                if not target or not target.startswith("domain:"):
+                    raise AssertionError("Operator mail complaint form did not list the customer's mail domain")
+                complaint_summary = "Browser acceptance complaint " + os.urandom(4).hex()
+                operator.locator("#mail-complaint-target").select_option(target)
+                operator.locator("#mail-complaint-source").select_option("provider_feedback_loop")
+                operator.locator("#mail-complaint-category").select_option("spam")
+                operator.locator("#mail-complaint-reference").fill("browser-feedback-" + os.urandom(6).hex())
+                operator.locator("#mail-complaint-recipient").fill("abuse@" + mail_domain)
+                operator.locator("#mail-complaint-summary").fill(complaint_summary)
+                operator.locator("#mail-complaint-form button[type=submit]").click()
+                complaint_row = operator.locator("tr").filter(has_text=complaint_summary)
+                complaint_row.wait_for()
+                complaint_id = complaint_row.locator('[data-mail-complaint-status="investigating"]').get_attribute("data-id")
+                with operator.expect_response(
+                    lambda response: response.request.method == "PATCH"
+                    and f"/api/v1/admin/mail/complaints/{complaint_id}" in response.url
+                ) as response_info:
+                    complaint_row.locator('[data-mail-complaint-status="investigating"]').click()
+                response = response_info.value
+                if not response.ok or response.json().get("status") != "investigating":
+                    raise AssertionError(f"Complaint investigation update failed: HTTP {response.status}, {response.text()}")
+                operator.wait_for_function(
+                    """summary => Array.from(document.querySelectorAll("tr")).some(
+                        row => row.textContent.includes(summary) && row.dataset.mailComplaintRowStatus === "investigating"
+                    )""",
+                    arg=complaint_summary,
+                    timeout=30000,
+                )
+                operator.once("dialog", lambda dialog: dialog.accept("Reviewed browser acceptance complaint."))
+                with operator.expect_response(
+                    lambda response: response.request.method == "PATCH"
+                    and f"/api/v1/admin/mail/complaints/{complaint_id}" in response.url
+                ) as response_info:
+                    complaint_row.locator('[data-mail-complaint-status="actioned"]').click()
+                response = response_info.value
+                if not response.ok or response.json().get("status") != "actioned":
+                    raise AssertionError(f"Complaint action update failed: HTTP {response.status}, {response.text()}")
+                operator.wait_for_function(
+                    """summary => Array.from(document.querySelectorAll("tr")).some(
+                        row => row.textContent.includes(summary) && row.dataset.mailComplaintRowStatus === "actioned"
+                    )""",
+                    arg=complaint_summary,
+                    timeout=30000,
+                )
+
+                from app.mail_operations import sync_alerts
+                alert_key = "mail-provisioning:browser-acceptance-" + os.urandom(5).hex()
+                alert_title = "Browser acceptance mail operations alert " + os.urandom(3).hex()
+                alert_condition = {
+                    "alert_key": alert_key,
+                    "severity": "critical",
+                    "title": alert_title,
+                    "details": "Browser acceptance synthetic queue alert; no customer content.",
+                }
+                sync_alerts([alert_condition])
+                operator.locator('button[data-page="mail"]').click()
+                alert_row = operator.locator("tr").filter(has_text=alert_title)
+                alert_row.wait_for()
+                alert_row.locator("[data-mail-alert-ack]").click()
+                alert_row = operator.locator("tr").filter(has_text=alert_title)
+                alert_row.get_by_text("acknowledged", exact=False).wait_for()
+
+                sync_alerts([])
+                operator.locator('button[data-page="mail"]').click()
+                alert_row = operator.locator("tr").filter(has_text=alert_title)
+                alert_row.get_by_text("resolved", exact=False).wait_for()
+
+                sync_alerts([alert_condition])
+                with psycopg.connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "UPDATE picho_mail_ops_alerts SET notification_status='dead' WHERE alert_key=%s",
+                            (alert_key,),
+                        )
+                operator.locator('button[data-page="mail"]').click()
+                alert_row = operator.locator("tr").filter(has_text=alert_title)
+                alert_row.locator("[data-mail-alert-retry]").click()
+                alert_row = operator.locator("tr").filter(has_text=alert_title)
+                alert_row.get_by_text("pending", exact=False).wait_for()
+
+                print("Picho browser acceptance passed: customer registration, email verification, login, site creation, ZIP upload, publication, operator visibility, mail complaint triage, and alert acknowledge/resolve/reopen/retry.")
+                browser.close()
+        finally:
+            try:
+                with psycopg.connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT id FROM picho_tenants WHERE slug=%s", (workspace_slug,))
+                        row = cursor.fetchone()
+                        if row:
+                            tenant_id = row[0]
+                        if tenant_id:
+                            cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (tenant_id,))
+                        cursor.execute("DELETE FROM picho_customers WHERE email=%s", (email,))
+            except Exception:
+                pass
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+            smtp.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,46 @@
+import os
+import unittest
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from app.origin_server import app
+
+class WebmailCertificateAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+    def tearDown(self):
+        self.client.close()
+    def test_webmail_hostname_is_denied_while_mail_is_disabled(self):
+        with patch.dict(os.environ, {"PICHO_MAIL_SERVICE_ENABLED":"false",
+                "PICHO_WEBMAIL_HOSTNAME":"webmail.example.test",
+                "PICHO_WEBMAIL_URL":"https://webmail.example.test"}):
+            with patch("app.origin_server.resolve_site", return_value={"hostname":"webmail.example.test"}) as resolve:
+                response=self.client.get("/internal/tls/authorize",params={"domain":"webmail.example.test"})
+        self.assertEqual(response.status_code,404)
+        resolve.assert_not_called()
+    def test_webmail_hostname_is_authorized_only_for_matching_https_url(self):
+        with patch.dict(os.environ, {"PICHO_MAIL_SERVICE_ENABLED":"true",
+                "PICHO_WEBMAIL_HOSTNAME":"webmail.example.test",
+                "PICHO_WEBMAIL_URL":"https://webmail.example.test"}):
+            with patch("app.origin_server.resolve_site") as resolve:
+                response=self.client.get("/internal/tls/authorize",params={"domain":"webmail.example.test"})
+        self.assertEqual(response.status_code,204)
+        resolve.assert_not_called()
+    def test_webmail_certificate_is_denied_for_mismatched_or_unsafe_url(self):
+        base={"PICHO_MAIL_SERVICE_ENABLED":"true","PICHO_WEBMAIL_HOSTNAME":"webmail.example.test"}
+        for url in ("http://webmail.example.test","https://other.example.test",
+                "https://user@webmail.example.test","https://webmail.example.test/path",
+                "https://webmail.example.test/?redirect=attacker"):
+            with self.subTest(url=url), patch.dict(os.environ,{**base,"PICHO_WEBMAIL_URL":url}):
+                response=self.client.get("/internal/tls/authorize",params={"domain":"webmail.example.test"})
+                self.assertEqual(response.status_code,404)
+    def test_non_webmail_domains_keep_existing_site_authorization(self):
+        with patch.dict(os.environ, {"PICHO_MAIL_SERVICE_ENABLED":"true",
+                "PICHO_WEBMAIL_HOSTNAME":"webmail.example.test",
+                "PICHO_WEBMAIL_URL":"https://webmail.example.test"}):
+            with patch("app.origin_server.resolve_site",return_value=None) as resolve:
+                response=self.client.get("/internal/tls/authorize",params={"domain":"customer.example.test"})
+        self.assertEqual(response.status_code,404)
+        resolve.assert_called_once_with("customer.example.test")
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,41 +1,132 @@
-"""Picho Hosting control-plane API.
+"""Picho Hosting control-plane service for PH-01, PH-02 and PH-03."""
 
-Authentication and tenant-scoped project/deployment records are enabled.
-Static-site publication is enabled through a separately isolated publisher; arbitrary customer code execution remains disabled.
-"""
-import hashlib
-import json
+import asyncio
 import os
-import re
-import secrets
-import tempfile
+import smtplib
+import time
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
-from typing import Any
 from uuid import UUID
 
-import dns.exception
-import dns.resolver
-import jwt
 import psycopg
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from app.security import create_access_token, decode_access_token, hash_password, verify_password
+from app.mail_admin import router as mail_router
+from app.mail_dns import router as mail_dns_router
+
+from app.auth import (
+    TOKEN_TTL_SECONDS,
+    auth_config,
+    authenticate_bootstrap_user,
+    current_identity,
+    issue_access_token,
+)
+from app.deployments import create_deployment, get_deployment, list_deployments, list_all_deployments, count_all_deployments
+from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_site, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
+from app.schemas import DeploymentRequest
+from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
+from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, admin_delete_domain
+from app.publishing import enqueue_publication, publication_status, rollback_release
+from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit
+from app.email_delivery import send_verification_email
+from app.tickets import (create_ticket, list_customer_tickets, list_admin_tickets, get_ticket, add_ticket_reply, update_ticket)
+from app.support_operations import notification_summary, list_notifications, retry_dead_notification
+from app.support_sla_dashboard import sla_dashboard_summary, list_sla_tickets, sla_ticket_audit
+from app.support_sla_rules import list_sla_rules, save_sla_rule, list_sla_rule_audit
+from app.live_chat import (create_or_get_customer_conversation, get_live_chat_conversation, list_live_chat_conversations, issue_live_chat_socket_ticket, consume_live_chat_socket_ticket, list_live_chat_messages_after, add_live_chat_message, update_live_chat_conversation)
 
 app = FastAPI(
     title="Picho Hosting Control Plane",
-    version="0.4.0",
-    description="Picho multi-tenant control plane with isolated static-site publication.",
+    version="0.6.0",
+    description=(
+        "Picho control plane for customer workspaces, static release publication, verified domains and managed TLS. "
+        "Customer code execution and dynamic runtimes are not enabled."
+    ),
 )
-_bearer = HTTPBearer(auto_error=False)
-_FQDN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
-_WRITER_ROLES = {"owner", "admin", "developer"}
+
+
+class TokenRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class CustomerEmailRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class CustomerRegistration(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=12, max_length=256)
+    workspace_name: str = Field(min_length=2, max_length=100)
+    workspace_slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
+
+
+class DomainRequest(BaseModel):
+    site_id: UUID
+    hostname: str = Field(min_length=3, max_length=253)
+
+
+class SiteRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
+    plan: str = Field(default="shared", pattern=r"^(shared|dedicated)$")
+
+
+class TicketCreateRequest(BaseModel):
+    subject: str = Field(min_length=5, max_length=160)
+    category: str = Field(pattern=r"^(website|domain|billing|account|technical|other)$")
+    priority: str = Field(default="normal", pattern=r"^(low|normal|high)$")
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class TicketReplyRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class AdminTicketReplyRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+    internal_note: bool = False
+
+
+class TicketUpdateRequest(BaseModel):
+    status: str | None = Field(default=None, pattern=r"^(open|in_progress|waiting_customer|resolved|closed)$")
+    priority: str | None = Field(default=None, pattern=r"^(low|normal|high|urgent)$")
+    assigned_to: str | None = Field(default=None, max_length=254)
+
+
+class SupportSlaRuleRequest(BaseModel):
+    priority: str = Field(pattern=r"^(low|normal|high|urgent)$")
+    metric: str = Field(pattern=r"^(response|resolution)$")
+    trigger_type: str = Field(pattern=r"^(before_deadline|after_breach)$")
+    threshold_business_minutes: int = Field(ge=1, le=525600)
+    escalation_level: int = Field(ge=1, le=10)
+    enabled: bool = True
+
+
+class LiveChatUpdateRequest(BaseModel):
+    status: str | None = Field(default=None, pattern=r"^(open|active|waiting_customer|closed)$")
+    assigned_to: str | None = Field(default=None, max_length=254)
+
+
+def customer_identity(identity: dict = Depends(current_identity)) -> dict:
+    if identity.get("role") != "customer" or not identity.get("tenant_id"):
+        raise HTTPException(status_code=403, detail="customer_account_required")
+    return identity
+
+
+
+
+
+def operator_identity(identity: dict = Depends(current_identity)) -> dict:
+    if identity.get("role") != "operator":
+        raise HTTPException(status_code=403, detail="operator_account_required")
+    return identity
 
 
 def database_is_ready() -> bool:
+    """Return whether PostgreSQL accepts a simple query."""
     try:
         with psycopg.connect(
             host=os.getenv("PGHOST", "127.0.0.1"),
@@ -51,856 +142,15 @@ def database_is_ready() -> bool:
     return True
 
 
-def get_user_by_email(email: str) -> tuple[Any, ...] | None:
-    with psycopg.connect() as connection:
-        return connection.execute(
-            """SELECT id, password_hash, is_active, is_platform_admin
-               FROM picho.users WHERE email = %s""",
-            (email,),
-        ).fetchone()
-
-
-def get_user_by_id(user_id: str) -> tuple[Any, ...] | None:
-    with psycopg.connect() as connection:
-        return connection.execute(
-            """SELECT id, email, display_name, is_active, is_platform_admin
-               FROM picho.users WHERE id = %s""",
-            (user_id,),
-        ).fetchone()
-
-
-def get_user_roles(user_id: str) -> list[str]:
-    with psycopg.connect() as connection:
-        rows = connection.execute(
-            """SELECT role::text FROM picho.customer_memberships
-               WHERE user_id = %s ORDER BY role::text""",
-            (user_id,),
-        ).fetchall()
-    return [row[0] for row in rows]
-
-
-class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
-
-
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int = 900
-
-
-class SiteCreateRequest(BaseModel):
-    hosting_service_id: UUID
-    name: str = Field(min_length=2, max_length=160)
-    slug: str = Field(min_length=3, max_length=64)
-
-    @field_validator("slug")
-    @classmethod
-    def validate_slug(cls, value: str) -> str:
-        if not _SLUG_RE.fullmatch(value):
-            raise ValueError("slug_must_be_lowercase_dns_safe")
-        return value
-
-
-class DomainCreateRequest(BaseModel):
-    hosting_service_id: UUID
-    fqdn: str = Field(min_length=3, max_length=253)
-
-    @field_validator("fqdn")
-    @classmethod
-    def normalize_fqdn(cls, value: str) -> str:
-        value = value.strip().lower().rstrip(".")
-        if not _FQDN_RE.fullmatch(value):
-            raise ValueError("fqdn_must_be_a_valid_ascii_domain_name")
-        return value
-
-
-class ArtifactUploadResponse(BaseModel):
-    sha256: str
-    size_bytes: int
-    validation_status: str
-
-
-class DeploymentCreateRequest(BaseModel):
-    site_id: UUID
-    domain_id: UUID | None = None
-    artifact_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    artifact_size_bytes: int = Field(gt=0, le=10 * 1024 * 1024 * 1024)
-
-
-class CustomerProvisionRequest(BaseModel):
-    name: str = Field(min_length=2, max_length=160)
-    slug: str = Field(min_length=3, max_length=64)
-    owner_email: EmailStr
-    owner_display_name: str = Field(min_length=1, max_length=160)
-    owner_password: str | None = Field(default=None, min_length=12, max_length=128)
-    hosting_plan_id: UUID
-
-    @field_validator("slug")
-    @classmethod
-    def validate_customer_slug(cls, value: str) -> str:
-        if not _SLUG_RE.fullmatch(value):
-            raise ValueError("slug_must_be_lowercase_dns_safe")
-        return value
-
-    @field_validator("name", "owner_display_name")
-    @classmethod
-    def trim_provisioning_names(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("name_must_not_be_blank")
-        return value
-
-
-def unauthenticated() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="invalid_credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-
-def current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-) -> dict[str, Any]:
-    if credentials is None:
-        raise unauthenticated()
-    try:
-        claims = decode_access_token(credentials.credentials)
-        user = get_user_by_id(claims["sub"])
-    except (jwt.InvalidTokenError, RuntimeError, ValueError, KeyError):
-        raise unauthenticated() from None
-    if user is None or not user[3]:
-        raise unauthenticated()
-    return {
-        "id": str(user[0]),
-        "email": user[1],
-        "display_name": user[2],
-        "is_platform_admin": bool(user[4]),
-    }
-
-
-def require_platform_admin(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    if not user["is_platform_admin"]:
-        raise HTTPException(status_code=403, detail="platform_admin_required")
-    return user
-
-
-def provision_customer_record(payload: CustomerProvisionRequest, actor_user_id: str) -> dict[str, Any]:
-    """Create a customer, owner membership and shared static-hosting service atomically."""
-    email = str(payload.owner_email).lower()
-    password_hash = None
-    with psycopg.connect() as connection:
-        plan = connection.execute(
-            """SELECT id,mode::text,is_active FROM picho.hosting_plans
-               WHERE id=%s""",
-            (payload.hosting_plan_id,),
-        ).fetchone()
-        if plan is None or not plan[2]:
-            raise HTTPException(status_code=404, detail="active_hosting_plan_not_found")
-        if plan[1] != "shared":
-            raise HTTPException(status_code=400, detail="private_beta_requires_shared_hosting_plan")
-
-        existing_user = connection.execute(
-            """SELECT id,is_active FROM picho.users WHERE email=%s FOR UPDATE""",
-            (email,),
-        ).fetchone()
-        if existing_user is None:
-            if payload.owner_password is None:
-                raise HTTPException(status_code=422, detail="owner_password_required_for_new_user")
-            password_hash = hash_password(payload.owner_password)
-        elif not existing_user[1]:
-            raise HTTPException(status_code=409, detail="owner_user_account_inactive")
-
-        try:
-            customer = connection.execute(
-                """INSERT INTO picho.customers(name,slug)
-                   VALUES (%s,%s) RETURNING id,name,slug,status,created_at""",
-                (payload.name, payload.slug),
-            ).fetchone()
-            if existing_user is None:
-                owner = connection.execute(
-                    """INSERT INTO picho.users(email,password_hash,display_name)
-                       VALUES (%s,%s,%s) RETURNING id,email,display_name""",
-                    (email, password_hash, payload.owner_display_name),
-                ).fetchone()
-                owner_is_new = True
-            else:
-                owner = connection.execute(
-                    """SELECT id,email,display_name FROM picho.users WHERE id=%s""",
-                    (existing_user[0],),
-                ).fetchone()
-                owner_is_new = False
-            connection.execute(
-                """INSERT INTO picho.customer_memberships(customer_id,user_id,role)
-                   VALUES (%s,%s,'owner')""",
-                (customer[0], owner[0]),
-            )
-            service = connection.execute(
-                """INSERT INTO picho.hosting_services
-                   (customer_id,plan_id,name,status,isolation)
-                   VALUES (%s,%s,'Static Hosting','active','container')
-                   RETURNING id,name,status,isolation::text""",
-                (customer[0], payload.hosting_plan_id),
-            ).fetchone()
-            connection.execute(
-                """INSERT INTO picho.audit_events
-                   (customer_id,actor_user_id,action,resource_type,resource_id,details)
-                   VALUES (%s,%s,'customer.provision','customer',%s,
-                           jsonb_build_object('owner_email',%s::text,'owner_user_id',%s::text,
-                                              'hosting_plan_id',%s::text,'hosting_service_id',%s::text,
-                                              'owner_user_created',%s))""",
-                (customer[0], actor_user_id, str(customer[0]), email, str(owner[0]),
-                 str(payload.hosting_plan_id), str(service[0]), owner_is_new),
-            )
-        except psycopg.errors.UniqueViolation:
-            raise HTTPException(
-                status_code=409, detail="customer_slug_or_owner_membership_conflict"
-            ) from None
-
-    return {
-        "customer": {
-            "id": str(customer[0]), "name": customer[1], "slug": customer[2],
-            "status": customer[3], "created_at": customer[4],
-        },
-        "owner": {
-            "user_id": str(owner[0]), "email": owner[1],
-            "display_name": owner[2], "account_created": owner_is_new,
-            "role": "owner",
-        },
-        "hosting_service": {
-            "id": str(service[0]), "name": service[1],
-            "status": service[2], "isolation": service[3],
-            "hosting_plan_id": str(payload.hosting_plan_id),
-        },
-        "onboarding": {
-            "method": "operator_led",
-            "password_delivery": "operator_must_deliver_securely_out_of_band" if owner_is_new
-                                 else "existing_account_password_unchanged",
-            "customer_console_enabled": True,
-        },
-    }
-
-
-def customer_membership(customer_id: UUID, user: dict[str, Any]) -> tuple[str, str]:
-    with psycopg.connect() as connection:
-        row = connection.execute(
-            """SELECT m.role::text, c.name
-               FROM picho.customer_memberships AS m
-               JOIN picho.customers AS c ON c.id = m.customer_id
-               WHERE m.customer_id = %s AND m.user_id = %s AND c.status = 'active'""",
-            (customer_id, user["id"]),
-        ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=403, detail="customer_membership_required")
-    return row[0], row[1]
-
-
-def require_writer(customer_id: UUID, user: dict[str, Any]) -> tuple[str, str]:
-    membership = customer_membership(customer_id, user)
-    if membership[0] not in _WRITER_ROLES:
-        raise HTTPException(status_code=403, detail="customer_developer_role_required")
-    return membership
-
-
-def create_site_record(customer_id: UUID, user_id: str, payload: SiteCreateRequest) -> dict[str, Any]:
-    with psycopg.connect() as connection:
-        service = connection.execute(
-            """SELECT id FROM picho.hosting_services
-               WHERE id=%s AND customer_id=%s AND status='active'""",
-            (payload.hosting_service_id, customer_id),
-        ).fetchone()
-        if service is None:
-            raise HTTPException(status_code=404, detail="active_hosting_service_not_found")
-        try:
-            row = connection.execute(
-                """INSERT INTO picho.sites(customer_id,hosting_service_id,name,slug,created_by)
-                   VALUES (%s,%s,%s,%s,%s)
-                   RETURNING id,customer_id,hosting_service_id,name,slug,status,created_at""",
-                (customer_id, payload.hosting_service_id, payload.name.strip(), payload.slug, user_id),
-            ).fetchone()
-        except psycopg.errors.UniqueViolation:
-            raise HTTPException(status_code=409, detail="site_slug_already_exists") from None
-        connection.execute(
-            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
-               VALUES (%s,%s,'site.create','site',%s)""",
-            (customer_id, user_id, str(row[0])),
-        )
-    return {
-        "id": str(row[0]), "customer_id": str(row[1]), "hosting_service_id": str(row[2]),
-        "name": row[3], "slug": row[4], "status": row[5], "created_at": row[6],
-    }
-
-
-def list_site_records(customer_id: UUID) -> list[dict[str, Any]]:
-    with psycopg.connect() as connection:
-        rows = connection.execute(
-            """SELECT id,customer_id,hosting_service_id,name,slug,status,created_at
-               FROM picho.sites WHERE customer_id=%s ORDER BY created_at DESC""",
-            (customer_id,),
-        ).fetchall()
-    return [{
-        "id": str(r[0]), "customer_id": str(r[1]), "hosting_service_id": str(r[2]),
-        "name": r[3], "slug": r[4], "status": r[5], "created_at": r[6],
-    } for r in rows]
-
-
-def create_domain_record(customer_id: UUID, user_id: str, payload: DomainCreateRequest) -> dict[str, Any]:
-    with psycopg.connect() as connection:
-        service = connection.execute(
-            """SELECT id FROM picho.hosting_services
-               WHERE id=%s AND customer_id=%s AND status='active'""",
-            (payload.hosting_service_id, customer_id),
-        ).fetchone()
-        if service is None:
-            raise HTTPException(status_code=404, detail="active_hosting_service_not_found")
-        try:
-            row = connection.execute(
-                """INSERT INTO picho.domains(customer_id,hosting_service_id,fqdn)
-                   VALUES (%s,%s,%s) RETURNING id,customer_id,hosting_service_id,fqdn,status,created_at""",
-                (customer_id, payload.hosting_service_id, payload.fqdn),
-            ).fetchone()
-        except psycopg.errors.UniqueViolation:
-            raise HTTPException(status_code=409, detail="domain_already_registered") from None
-        token = secrets.token_urlsafe(32)
-        txt_name = f"_picho-verification.{payload.fqdn}"
-        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
-        connection.execute(
-            """INSERT INTO picho.domain_verification_challenges
-               (domain_id,customer_id,txt_name,token_sha256,expires_at)
-               VALUES (%s,%s,%s,%s,%s)""",
-            (row[0], customer_id, txt_name, hashlib.sha256(token.encode()).hexdigest(), expires_at),
-        )
-        connection.execute(
-            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
-               VALUES (%s,%s,'domain.create','domain',%s)""",
-            (customer_id, user_id, str(row[0])),
-        )
-    return {
-        "id": str(row[0]), "customer_id": str(row[1]), "hosting_service_id": str(row[2]),
-        "fqdn": row[3], "status": row[4], "created_at": row[5],
-        "verification": {
-            "record_type": "TXT", "name": txt_name, "value": f"picho-verification={token}",
-            "expires_at": expires_at,
-        },
-    }
-
-
-def list_domain_records(customer_id: UUID) -> list[dict[str, Any]]:
-    with psycopg.connect() as connection:
-        rows = connection.execute(
-            """SELECT id,customer_id,hosting_service_id,fqdn,status,verified_at,created_at
-               FROM picho.domains WHERE customer_id=%s ORDER BY created_at DESC""",
-            (customer_id,),
-        ).fetchall()
-    return [{
-        "id": str(r[0]), "customer_id": str(r[1]), "hosting_service_id": str(r[2]),
-        "fqdn": r[3], "status": r[4], "verified_at": r[5], "created_at": r[6],
-    } for r in rows]
-
-
-def verify_domain_dns(customer_id: UUID, domain_id: UUID, user_id: str) -> dict[str, Any]:
-    with psycopg.connect() as connection:
-        domain = connection.execute(
-            """SELECT id,fqdn,status FROM picho.domains
-               WHERE id=%s AND customer_id=%s""",
-            (domain_id, customer_id),
-        ).fetchone()
-        if domain is None:
-            raise HTTPException(status_code=404, detail="domain_not_found")
-        if domain[2] in ("verified", "active"):
-            return {"domain_id": str(domain[0]), "fqdn": domain[1], "status": domain[2]}
-        challenges = connection.execute(
-            """SELECT id,txt_name,token_sha256 FROM picho.domain_verification_challenges
-               WHERE domain_id=%s AND customer_id=%s AND verified_at IS NULL AND expires_at > now()
-               ORDER BY created_at DESC""",
-            (domain_id, customer_id),
-        ).fetchall()
-        if not challenges:
-            raise HTTPException(status_code=409, detail="domain_verification_challenge_expired")
-        try:
-            answers = dns.resolver.resolve(challenges[0][1], "TXT", lifetime=4)
-            values = []
-            for answer in answers:
-                chunks = getattr(answer, "strings", None)
-                values.append(b"".join(chunks).decode("utf-8") if chunks else answer.to_text().strip('"'))
-        except dns.resolver.NXDOMAIN:
-            values = []
-        except dns.resolver.NoAnswer:
-            values = []
-        except (dns.exception.DNSException, TimeoutError):
-            raise HTTPException(status_code=503, detail="dns_lookup_temporarily_unavailable") from None
-        verified_challenge = None
-        for challenge in challenges:
-            expected_hash = challenge[2].strip()
-            for value in values:
-                candidate = value.removeprefix("picho-verification=")
-                if hashlib.sha256(candidate.encode()).hexdigest() == expected_hash:
-                    verified_challenge = challenge[0]
-                    break
-            if verified_challenge:
-                break
-        if verified_challenge is None:
-            raise HTTPException(status_code=409, detail="domain_verification_record_not_found")
-        connection.execute(
-            """UPDATE picho.domain_verification_challenges SET verified_at=now() WHERE id=%s""",
-            (verified_challenge,),
-        )
-        connection.execute(
-            """UPDATE picho.domains SET status='verified',verified_at=now(),updated_at=now()
-               WHERE id=%s AND customer_id=%s""",
-            (domain_id, customer_id),
-        )
-        connection.execute(
-            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
-               VALUES (%s,%s,'domain.verify','domain',%s)""",
-            (customer_id, user_id, str(domain_id)),
-        )
-    return {"domain_id": str(domain[0]), "fqdn": domain[1], "status": "verified"}
-
-
-async def persist_artifact(customer_id: UUID, user_id: str, upload: UploadFile) -> dict[str, Any]:
-    max_bytes = 100 * 1024 * 1024
-    root = Path(os.getenv("PICHO_ARTIFACT_ROOT", "/var/lib/picho/artifacts"))
-    customer_dir = root / str(customer_id)
-    customer_dir.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256()
-    size = 0
-    temporary_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(prefix=".upload-", dir=customer_dir, delete=False) as handle:
-            temporary_path = Path(handle.name)
-            while True:
-                chunk = await upload.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > max_bytes:
-                    raise HTTPException(status_code=413, detail="artifact_exceeds_100_mib_limit")
-                digest.update(chunk)
-                handle.write(chunk)
-        if size == 0:
-            raise HTTPException(status_code=400, detail="empty_artifact")
-        sha256 = digest.hexdigest()
-        storage_key = f"{customer_id}/{sha256}"
-        destination = root / storage_key
-        if destination.exists():
-            temporary_path.unlink(missing_ok=True)
-        else:
-            os.replace(temporary_path, destination)
-        with psycopg.connect() as connection:
-            row = connection.execute(
-                """INSERT INTO picho.artifacts(customer_id,sha256,size_bytes,storage_key,uploaded_by)
-                   VALUES (%s,%s,%s,%s,%s)
-                   ON CONFLICT (customer_id,sha256) DO UPDATE
-                   SET sha256=EXCLUDED.sha256
-                   WHERE picho.artifacts.size_bytes=EXCLUDED.size_bytes
-                   RETURNING sha256,size_bytes,validation_status""",
-                (customer_id, sha256, size, storage_key, user_id),
-            ).fetchone()
-            if row is None:
-                raise HTTPException(status_code=409, detail="artifact_digest_size_conflict")
-            connection.execute(
-                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
-                   VALUES (%s,%s,'artifact.upload','artifact',%s)""",
-                (customer_id, user_id, sha256),
-            )
-        return {"sha256": row[0].strip(), "size_bytes": row[1], "validation_status": row[2]}
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-        await upload.close()
-
-
-def create_deployment_record(
-    customer_id: UUID, user_id: str, payload: DeploymentCreateRequest, idempotency_key: str
-) -> dict[str, Any]:
-    canonical = {
-        "site_id": str(payload.site_id),
-        "domain_id": str(payload.domain_id) if payload.domain_id else None,
-        "artifact_sha256": payload.artifact_sha256,
-        "artifact_size_bytes": payload.artifact_size_bytes,
-    }
-    fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
-    with psycopg.connect() as connection:
-        site = connection.execute(
-            """SELECT s.id,s.hosting_service_id FROM picho.sites s
-               JOIN picho.hosting_services hs
-                 ON hs.id=s.hosting_service_id AND hs.customer_id=s.customer_id
-               WHERE s.id=%s AND s.customer_id=%s AND s.status='active' AND hs.status='active'""",
-            (payload.site_id, customer_id),
-        ).fetchone()
-        if site is None:
-            raise HTTPException(status_code=404, detail="active_site_not_found")
-        artifact = connection.execute(
-            """SELECT size_bytes,validation_status FROM picho.artifacts
-               WHERE customer_id=%s AND sha256=%s""",
-            (customer_id, payload.artifact_sha256),
-        ).fetchone()
-        if artifact is None or artifact[0] != payload.artifact_size_bytes:
-            raise HTTPException(status_code=409, detail="uploaded_artifact_and_size_required")
-        if artifact[1] == "rejected":
-            raise HTTPException(status_code=409, detail="artifact_validation_rejected")
-        if payload.domain_id is not None:
-            domain = connection.execute(
-                """SELECT id FROM picho.domains
-                   WHERE id=%s AND customer_id=%s AND hosting_service_id=%s
-                     AND status IN ('verified','active')""",
-                (payload.domain_id, customer_id, site[1]),
-            ).fetchone()
-            if domain is None:
-                raise HTTPException(status_code=409, detail="verified_domain_for_site_required")
-        inserted = connection.execute(
-            """INSERT INTO picho.deployments
-               (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
-                idempotency_key,request_fingerprint,requested_by)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (customer_id,idempotency_key) DO NOTHING
-               RETURNING id""",
-            (customer_id, payload.site_id, payload.domain_id, payload.artifact_sha256,
-             payload.artifact_size_bytes, idempotency_key, fingerprint, user_id),
-        ).fetchone()
-        row = connection.execute(
-            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
-                      status,idempotency_key,request_fingerprint,created_at
-               FROM picho.deployments WHERE customer_id=%s AND idempotency_key=%s""",
-            (customer_id, idempotency_key),
-        ).fetchone()
-        if row[8] != fingerprint:
-            raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
-        if artifact[1] == "validated" and row[6] == "requested":
-            connection.execute(
-                """UPDATE picho.deployments SET status='validated',updated_at=now()
-                   WHERE id=%s AND customer_id=%s AND status='requested'""",
-                (row[0], customer_id),
-            )
-            row = connection.execute(
-                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
-                          status,idempotency_key,request_fingerprint,created_at
-                   FROM picho.deployments WHERE id=%s AND customer_id=%s""",
-                (row[0], customer_id),
-            ).fetchone()
-        if inserted is not None:
-            connection.execute(
-                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id)
-                   VALUES (%s,%s,'deployment.request','deployment',%s)""",
-                (customer_id, user_id, str(row[0])),
-            )
-    return {
-        "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
-        "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
-        "artifact_size_bytes": row[5], "status": row[6], "idempotency_key": row[7],
-        "created_at": row[9], "execution_enabled": True,
-        "published_path": f"/published/{customer_id}/{payload.site_id}/current/" if row[6] == "active" else None,
-    }
-
-
-
-
-def cancel_deployment_record(customer_id: UUID, user_id: str, deployment_id: UUID) -> dict[str, Any]:
-    """Cancel a deployment only while it is waiting for publisher execution."""
-    with psycopg.connect() as connection:
-        row = connection.execute(
-            """SELECT id,site_id,status FROM picho.deployments
-               WHERE id=%s AND customer_id=%s FOR UPDATE""",
-            (deployment_id, customer_id),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="deployment_not_found")
-        if row[2] == "cancelled":
-            return {"id": str(row[0]), "site_id": str(row[1]), "status": "cancelled"}
-        if row[2] not in ("requested", "validated", "queued", "ready_to_publish"):
-            raise HTTPException(status_code=409, detail="deployment_not_cancellable")
-        updated = connection.execute(
-            """UPDATE picho.deployments SET status='cancelled',updated_at=now()
-               WHERE id=%s AND customer_id=%s
-                 AND status IN ('requested','validated','queued','ready_to_publish')
-               RETURNING id,site_id,status""",
-            (deployment_id, customer_id),
-        ).fetchone()
-        if updated is None:
-            raise HTTPException(status_code=409, detail="deployment_state_changed")
-        connection.execute(
-            """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id,details)
-               VALUES (%s,%s,'deployment.cancel','deployment',%s,%s::jsonb)""",
-            (customer_id, user_id, str(deployment_id), json.dumps({"previous_status": row[2]})),
-        )
-    return {"id": str(updated[0]), "site_id": str(updated[1]), "status": updated[2]}
-
-
-def retry_deployment_record(
-    customer_id: UUID, user_id: str, deployment_id: UUID, idempotency_key: str
-) -> dict[str, Any]:
-    """Create a new immutable deployment attempt for a failed operation."""
-    fingerprint = hashlib.sha256(
-        json.dumps({"action": "retry", "deployment_id": str(deployment_id)}, sort_keys=True).encode()
-    ).hexdigest()
-    with psycopg.connect() as connection:
-        source = connection.execute(
-            """SELECT d.id,d.site_id,d.domain_id,d.artifact_sha256,d.artifact_size_bytes,
-                      d.publication_action,d.rollback_target_id,d.status,s.status,
-                      COALESCE(dom.status::text,'missing')
-               FROM picho.deployments d
-               JOIN picho.sites s ON s.id=d.site_id AND s.customer_id=d.customer_id
-               JOIN picho.hosting_services hs
-                 ON hs.id=s.hosting_service_id AND hs.customer_id=s.customer_id
-               LEFT JOIN picho.domains dom ON dom.id=d.domain_id AND dom.customer_id=d.customer_id
-               WHERE d.id=%s AND d.customer_id=%s AND hs.status='active'""",
-            (deployment_id, customer_id),
-        ).fetchone()
-        if source is None:
-            raise HTTPException(status_code=404, detail="deployment_not_found")
-        if source[7] != "failed":
-            raise HTTPException(status_code=409, detail="only_failed_deployments_can_be_retried")
-        if source[8] != "active":
-            raise HTTPException(status_code=409, detail="site_not_active")
-        if source[2] is not None and source[9] not in ("verified", "active"):
-            raise HTTPException(status_code=409, detail="retry_domain_not_verified")
-        artifact = connection.execute(
-            """SELECT validation_status FROM picho.artifacts
-               WHERE customer_id=%s AND sha256=%s""",
-            (customer_id, source[3]),
-        ).fetchone()
-        if artifact is None or artifact[0] != "validated":
-            raise HTTPException(status_code=409, detail="retry_artifact_not_validated")
-        inserted = connection.execute(
-            """INSERT INTO picho.deployments
-               (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,
-                idempotency_key,request_fingerprint,requested_by,publication_action,
-                rollback_target_id,retry_of_deployment_id)
-               VALUES (%s,%s,%s,%s,%s,'validated',%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (customer_id,idempotency_key) DO NOTHING
-               RETURNING id""",
-            (customer_id, source[1], source[2], source[3], source[4],
-             idempotency_key, fingerprint, user_id, source[5], source[6], deployment_id),
-        ).fetchone()
-        row = connection.execute(
-            """SELECT id,site_id,status,publication_action,rollback_target_id,retry_of_deployment_id,
-                      request_fingerprint
-               FROM picho.deployments WHERE customer_id=%s AND idempotency_key=%s""",
-            (customer_id, idempotency_key),
-        ).fetchone()
-        if row is None or row[6] != fingerprint:
-            raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
-        if inserted is not None:
-            connection.execute(
-                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id,details)
-                   VALUES (%s,%s,'deployment.retry','deployment',%s,%s::jsonb)""",
-                (customer_id, user_id, str(row[0]),
-                 json.dumps({"retry_of_deployment_id": str(deployment_id)})),
-            )
-    return {
-        "id": str(row[0]), "site_id": str(row[1]), "status": row[2],
-        "publication_action": row[3],
-        "rollback_target_id": str(row[4]) if row[4] else None,
-        "retry_of_deployment_id": str(row[5]) if row[5] else None,
-        "idempotency_key": idempotency_key, "execution_enabled": True,
-    }
-
-
-def create_rollback_record(
-    customer_id: UUID, user_id: str, deployment_id: UUID, idempotency_key: str
-) -> dict[str, Any]:
-    canonical = {"action": "rollback", "target_deployment_id": str(deployment_id)}
-    fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
-    with psycopg.connect() as connection:
-        target = connection.execute(
-            """SELECT d.id,d.site_id,d.domain_id,d.artifact_sha256,d.artifact_size_bytes,d.status,d.published_at,
-                      COALESCE(d.rollback_target_id,d.id)
-               FROM picho.deployments d
-               JOIN picho.sites site ON site.id=d.site_id AND site.customer_id=d.customer_id
-               JOIN picho.hosting_services hs
-                 ON hs.id=site.hosting_service_id AND hs.customer_id=site.customer_id
-               WHERE d.id=%s AND d.customer_id=%s AND d.published_at IS NOT NULL
-                 AND d.status IN ('active','rolled_back')
-                 AND site.status='active' AND hs.status='active'""",
-            (deployment_id, customer_id),
-        ).fetchone()
-        if target is None:
-            raise HTTPException(status_code=404, detail="published_rollback_target_not_found")
-        if target[5] == "active":
-            raise HTTPException(status_code=409, detail="deployment_is_already_active")
-        if target[2] is not None:
-            domain = connection.execute(
-                """SELECT status FROM picho.domains
-                   WHERE id=%s AND customer_id=%s""",
-                (target[2], customer_id),
-            ).fetchone()
-            if domain is None or domain[0] not in ("verified", "active"):
-                raise HTTPException(status_code=409, detail="rollback_domain_not_verified")
-        artifact = connection.execute(
-            """SELECT validation_status FROM picho.artifacts
-               WHERE customer_id=%s AND sha256=%s""",
-            (customer_id, target[3]),
-        ).fetchone()
-        if artifact is None or artifact[0] != "validated":
-            raise HTTPException(status_code=409, detail="rollback_artifact_not_validated")
-        inserted = connection.execute(
-            """INSERT INTO picho.deployments
-               (customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,
-                idempotency_key,request_fingerprint,requested_by,publication_action,rollback_target_id)
-               VALUES (%s,%s,%s,%s,%s,'validated',%s,%s,%s,'rollback',%s)
-               ON CONFLICT (customer_id,idempotency_key) DO NOTHING
-               RETURNING id""",
-            (customer_id, target[1], target[2], target[3], target[4],
-             idempotency_key, fingerprint, user_id, target[7]),
-        ).fetchone()
-        row = connection.execute(
-            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,
-                      status,idempotency_key,request_fingerprint,created_at,rollback_target_id
-               FROM picho.deployments WHERE customer_id=%s AND idempotency_key=%s""",
-            (customer_id, idempotency_key),
-        ).fetchone()
-        if row is None or row[8] != fingerprint:
-            raise HTTPException(status_code=409, detail="idempotency_key_reused_with_different_request")
-        if inserted is not None:
-            connection.execute(
-                """INSERT INTO picho.audit_events(customer_id,actor_user_id,action,resource_type,resource_id,details)
-                   VALUES (%s,%s,'deployment.rollback.request','deployment',%s,%s::jsonb)""",
-                (customer_id, user_id, str(row[0]), json.dumps({"rollback_target_id": str(deployment_id)})),
-            )
-    return {
-        "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
-        "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
-        "artifact_size_bytes": row[5], "status": row[6], "idempotency_key": row[7],
-        "created_at": row[9], "publication_action": "rollback",
-        "rollback_target_id": str(row[10]), "execution_enabled": True,
-    }
-
-
-def list_deployment_records(customer_id: UUID, site_id: UUID | None) -> list[dict[str, Any]]:
-    with psycopg.connect() as connection:
-        if site_id:
-            rows = connection.execute(
-                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                          publication_action,rollback_target_id,published_at,publication_error,
-                          health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
-                   FROM picho.deployments WHERE customer_id=%s AND site_id=%s ORDER BY created_at DESC""",
-                (customer_id, site_id),
-            ).fetchall()
-        else:
-            rows = connection.execute(
-                """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                          publication_action,rollback_target_id,published_at,publication_error,
-                          health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
-                   FROM picho.deployments WHERE customer_id=%s ORDER BY created_at DESC""",
-                (customer_id,),
-            ).fetchall()
-    return [{
-        "id": str(r[0]), "customer_id": str(r[1]), "site_id": str(r[2]),
-        "domain_id": str(r[3]) if r[3] else None, "artifact_sha256": r[4],
-        "artifact_size_bytes": r[5], "status": r[6], "created_at": r[7],
-        "execution_enabled": True,
-        "published_path": f"/published/{r[1]}/{r[2]}/current/" if r[6] == "active" else None,
-        "publication_action": r[8], "rollback_target_id": str(r[9]) if r[9] else None,
-        "published_at": r[10], "publication_error": r[11], "health_check_status": r[12],
-        "health_checked_at": r[13], "health_http_status": r[14], "health_duration_ms": r[15],
-        "health_error": r[16],
-    } for r in rows]
-
-
-
-
-def get_site_deployment_status(customer_id: UUID, site_id: UUID, limit: int = 20) -> dict[str, Any]:
-    """Return a tenant-scoped operational snapshot and recent deployment history."""
-    columns = """id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                 publication_action,rollback_target_id,published_at,publication_error,
-                 health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error"""
-
-    def serialize(row: tuple[Any, ...] | None) -> dict[str, Any] | None:
-        if row is None:
-            return None
-        return {
-            "id": str(row[0]), "domain_id": str(row[1]) if row[1] else None,
-            "artifact_sha256": row[2], "artifact_size_bytes": row[3], "status": row[4],
-            "created_at": row[5], "publication_action": row[6],
-            "rollback_target_id": str(row[7]) if row[7] else None, "published_at": row[8],
-            "publication_error": row[9], "health_check_status": row[10],
-            "health_checked_at": row[11], "health_http_status": row[12],
-            "health_duration_ms": row[13], "health_error": row[14],
-        }
-
-    with psycopg.connect() as connection:
-        site = connection.execute(
-            """SELECT id,name,slug,status,hosting_service_id,created_at
-               FROM picho.sites WHERE id=%s AND customer_id=%s""",
-            (site_id, customer_id),
-        ).fetchone()
-        if site is None:
-            raise HTTPException(status_code=404, detail="site_not_found")
-        rows = connection.execute(
-            f"""SELECT {columns} FROM picho.deployments
-                WHERE customer_id=%s AND site_id=%s
-                ORDER BY created_at DESC,id DESC LIMIT %s""",
-            (customer_id, site_id, limit),
-        ).fetchall()
-        active_row = connection.execute(
-            f"""SELECT {columns} FROM picho.deployments
-                WHERE customer_id=%s AND site_id=%s AND status='active'
-                ORDER BY published_at DESC NULLS LAST,created_at DESC,id DESC LIMIT 1""",
-            (customer_id, site_id),
-        ).fetchone()
-        successful_row = connection.execute(
-            f"""SELECT {columns} FROM picho.deployments
-                WHERE customer_id=%s AND site_id=%s AND published_at IS NOT NULL
-                  AND health_check_status='healthy'
-                ORDER BY published_at DESC,created_at DESC,id DESC LIMIT 1""",
-            (customer_id, site_id),
-        ).fetchone()
-    history = [serialize(row) for row in rows]
-    return {
-        "site": {
-            "id": str(site[0]), "name": site[1], "slug": site[2],
-            "status": site[3], "hosting_service_id": str(site[4]), "created_at": site[5],
-        },
-        "current_deployment": serialize(active_row),
-        "last_successful_deployment": serialize(successful_row),
-        "history": history,
-        "history_limit": limit,
-        "returned_count": len(history),
-        "failed_count": sum(1 for item in history if item["status"] == "failed"),
-        "rollback_count": sum(1 for item in history if item["publication_action"] == "rollback"),
-    }
-
-
-@app.get("/internal/tls/authorize", include_in_schema=False)
-def authorize_tls_domain(domain: str) -> dict[str, bool]:
-    """Caddy on-demand TLS authorization; only live, DNS-verified domains qualify."""
-    fqdn = domain.strip().lower().rstrip(".")
-    if not _FQDN_RE.fullmatch(fqdn):
-        raise HTTPException(status_code=404, detail="tls_domain_not_authorized")
-    with psycopg.connect() as connection:
-        eligible = connection.execute(
-            """SELECT 1
-               FROM picho.domains d
-               JOIN picho.customers c ON c.id=d.customer_id
-               JOIN picho.hosting_services hs
-                 ON hs.id=d.hosting_service_id AND hs.customer_id=d.customer_id
-               WHERE d.fqdn=%s AND d.status IN ('verified','active')
-                 AND c.status='active' AND hs.status='active'
-                 AND EXISTS (
-                     SELECT 1 FROM picho.deployments dep
-                     JOIN picho.sites s ON s.id=dep.site_id AND s.customer_id=dep.customer_id
-                     WHERE dep.domain_id=d.id AND dep.customer_id=d.customer_id
-                       AND dep.status='active' AND dep.published_at IS NOT NULL
-                       AND s.status='active'
-                 )
-               LIMIT 1""",
-            (fqdn,),
-        ).fetchone()
-    if eligible is None:
-        raise HTTPException(status_code=404, detail="tls_domain_not_authorized")
-    return {"authorized": True}
-
-
 @app.get("/health/live", tags=["health"])
 def liveness() -> dict[str, str]:
+    """Process liveness; intentionally independent of external dependencies."""
     return {"status": "ok", "service": "picho-control-plane"}
 
 
 @app.get("/health/ready", tags=["health"])
 def readiness() -> dict[str, str]:
+    """Readiness requires a successful PostgreSQL connectivity check."""
     if not database_is_ready():
         raise HTTPException(status_code=503, detail="database_unavailable")
     return {"status": "ready", "service": "picho-control-plane"}
@@ -908,302 +158,680 @@ def readiness() -> dict[str, str]:
 
 @app.get("/api/v1/platform", tags=["platform"])
 def platform_info() -> dict[str, object]:
+    """Describe the current product boundary without exposing infrastructure secrets."""
     return {
         "product": "Picho Hosting",
-        "phase": "PH-04",
+        "phase": "PH-10.3.5.1",
         "hosting_modes": ["shared", "dedicated"],
-        "customer_provisioning_enabled": True,
-        "customer_provisioning_scope": "platform_admin_operator_led_shared_static_beta",
-        "authentication_routes_enabled": True,
-        "site_project_api_enabled": True,
-        "deployment_request_api_enabled": True,
-        "artifact_ingestion_enabled": True,
-        "isolated_artifact_validation_enabled": True,
-        "static_publication_enabled": True,
-        "deployment_rollback_enabled": True,
-        "deployment_cancellation_enabled": True,
-        "deployment_retry_enabled": True,
-        "verified_domain_http_routing_enabled": True,
-        "tls_automation_enabled": True,
-        "deployment_execution_enabled": True,
-        "domain_dns_verification_enabled": True,
+        "customer_provisioning_enabled": False,
+        "deployment_intents_enabled": True,
         "cloudflare_integration": "planned",
+        "tls_edge": "caddy_on_demand",
         "mail_hosting": "planned",
+        "authentication": "operator_and_customer",
+        "authentication_rate_limiting": "enabled",
+        "customer_email_verification": "required_before_customer_session",
+        "support_ticketing_enabled": True,
+        "support_email_operations_dashboard_enabled": True,
+        "support_sla_dashboard_enabled": True,
+        "support_sla_lifecycle_integration_enabled": True,
+        "live_support_chat_enabled": True,
+        "mfa": "not_enabled",
+        "customer_workspaces_enabled": True,
+        "release_archive_registry_enabled": True,
+        "domain_ownership_verification_enabled": True,
+        "static_website_publication_enabled": True,
+        "dynamic_workload_execution_enabled": False,
     }
 
 
-@app.post("/api/v1/auth/login", response_model=TokenResponse, tags=["authentication"])
-def login(payload: LoginRequest) -> TokenResponse:
-    row = get_user_by_email(str(payload.email).lower())
-    if row is None or not row[2] or not verify_password(payload.password, row[1]):
-        raise unauthenticated()
-    user_id = str(row[0])
-    if row[3]:
-        roles = ["platform_admin"]
-    else:
-        roles = get_user_roles(user_id)
-        if not roles:
-            raise unauthenticated()
-    token = create_access_token(subject=user_id, roles=roles)
-    return TokenResponse(access_token=token)
+@app.post("/api/v1/auth/token", tags=["authentication"])
+def create_token(request: TokenRequest, http_request: Request) -> dict[str, object]:
+    """Exchange the configured bootstrap operator credentials for a short-lived token."""
+    enforce_login_rate_limit(http_request, request.email)
+    identity = authenticate_bootstrap_user(request.email, request.password)
+    _, _, secret = auth_config()
+    token = issue_access_token(identity["sub"], identity["role"], secret)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": TOKEN_TTL_SECONDS,
+    }
 
 
 @app.get("/api/v1/auth/me", tags=["authentication"])
-def who_am_i(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return user
-
-
-@app.post(
-    "/api/v1/admin/customers/provision",
-    status_code=201,
-    tags=["platform-admin"],
-)
-def provision_customer(
-    payload: CustomerProvisionRequest,
-    user: dict[str, Any] = Depends(require_platform_admin),
-) -> dict[str, Any]:
-    return provision_customer_record(payload, user["id"])
-
-
-@app.get("/api/v1/admin/overview", tags=["platform-admin"])
-def admin_overview(_user: dict[str, Any] = Depends(require_platform_admin)) -> dict[str, int]:
-    with psycopg.connect() as connection:
-        counts = {}
-        for table, key in (
-            ("customers", "customers"), ("hosting_services", "hosting_services"),
-            ("server_nodes", "server_nodes"), ("users", "users"),
-            ("sites", "sites"), ("deployments", "deployment_requests"),
-        ):
-            counts[key] = connection.execute(f"SELECT count(*) FROM picho.{table}").fetchone()[0]
-    counts["provisioning_enabled"] = 1
-    counts["deployment_execution_enabled"] = 1
-    return counts
-
-
-@app.get("/api/v1/customers/{customer_id}/context", tags=["customer"])
-def customer_context(customer_id: UUID, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
-    role, customer_name = customer_membership(customer_id, user)
-    return {"customer_id": str(customer_id), "customer_name": customer_name, "role": role}
-
-
-@app.post("/api/v1/customers/{customer_id}/sites", status_code=201, tags=["sites"])
-def create_site(
-    customer_id: UUID, payload: SiteCreateRequest, user: dict[str, Any] = Depends(current_user)
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return create_site_record(customer_id, user["id"], payload)
-
-
-@app.get("/api/v1/customers/{customer_id}/sites", tags=["sites"])
-def list_sites(customer_id: UUID, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    customer_membership(customer_id, user)
-    return list_site_records(customer_id)
-
-
-@app.post("/api/v1/customers/{customer_id}/domains", status_code=201, tags=["domains"])
-def create_domain(
-    customer_id: UUID, payload: DomainCreateRequest, user: dict[str, Any] = Depends(current_user)
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return create_domain_record(customer_id, user["id"], payload)
-
-
-@app.get("/api/v1/customers/{customer_id}/domains", tags=["domains"])
-def list_domains(
-    customer_id: UUID, user: dict[str, Any] = Depends(current_user)
-) -> list[dict[str, Any]]:
-    customer_membership(customer_id, user)
-    return list_domain_records(customer_id)
-
-
-@app.post("/api/v1/customers/{customer_id}/domains/{domain_id}/verify", tags=["domains"])
-def verify_domain(
-    customer_id: UUID, domain_id: UUID, user: dict[str, Any] = Depends(current_user)
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return verify_domain_dns(customer_id, domain_id, user["id"])
-
-
-@app.post("/api/v1/customers/{customer_id}/artifacts", status_code=201, tags=["artifacts"])
-async def upload_artifact(
-    customer_id: UUID,
-    file: UploadFile = File(...),
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return await persist_artifact(customer_id, user["id"], file)
+def read_current_identity(identity: dict = Depends(current_identity)) -> dict[str, str]:
+    """Return the authenticated operator identity."""
+    result = {"email": identity["sub"], "role": identity["role"]}
+    if identity.get("tenant_id"):
+        result["tenant_id"] = identity["tenant_id"]
+    return result
 
 
 
 
-@app.get(
-    "/api/v1/customers/{customer_id}/sites/{site_id}/deployment-status",
-    tags=["deployments"],
-)
-def site_deployment_status(
-    customer_id: UUID,
+
+
+
+
+
+
+
+@app.get("/api/v1/customer/workspace", tags=["customer workspace"])
+def customer_workspace(identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    workspace = get_workspace(identity["tenant_id"])
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="workspace_not_found")
+    return workspace
+
+@app.post("/api/v1/customer/domains", status_code=201, tags=["customer domains"])
+def customer_add_domain(request: DomainRequest, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    try:
+        return create_domain(identity["tenant_id"], request.site_id, request.hostname)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="site_not_found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="domain_already_registered") from exc
+
+
+@app.get("/api/v1/customer/domains", tags=["customer domains"])
+def customer_list_domains(identity: dict = Depends(customer_identity)) -> list[dict[str, object]]:
+    return list_domains(identity["tenant_id"])
+
+
+@app.post("/api/v1/customer/domains/{domain_id}/verify", tags=["customer domains"])
+def customer_verify_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    result = verify_domain(identity["tenant_id"], domain_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="domain_not_found")
+    return result
+
+
+@app.post("/api/v1/customer/domains/{domain_id}/regenerate-token", tags=["customer domains"])
+def customer_regenerate_domain_token(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    result = regenerate_domain_token(identity["tenant_id"], domain_id, identity["sub"])
+    if result is None:
+        raise HTTPException(status_code=404, detail="pending_domain_not_found")
+    return result
+
+
+@app.delete("/api/v1/customer/domains/{domain_id}", tags=["customer domains"])
+def customer_delete_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    if not delete_pending_domain(identity["tenant_id"], domain_id, identity["sub"]):
+        raise HTTPException(status_code=409, detail="domain_not_found_or_already_verified")
+    return {"deleted": True, "domain_id": str(domain_id)}
+
+
+@app.delete("/api/v1/admin/domains/{domain_id}", tags=["admin"])
+def operator_delete_domain(domain_id: UUID, force: bool = Query(default=False), identity: dict = Depends(operator_identity)) -> dict[str, object]:
+    if not admin_delete_domain(domain_id, actor=identity["sub"], force=force):
+        raise HTTPException(status_code=404, detail="domain_not_found_or_force_required")
+    return {"deleted": True, "domain_id": str(domain_id)}
+
+@app.post("/api/v1/customer/sites/{site_id}/releases", status_code=201, tags=["customer releases"])
+async def customer_upload_release(
     site_id: UUID,
-    limit: int = Query(default=20, ge=1, le=100),
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    customer_membership(customer_id, user)
-    return get_site_deployment_status(customer_id, site_id, limit)
-
-@app.post("/api/v1/customers/{customer_id}/deployments", status_code=202, tags=["deployments"])
-def create_deployment(
-    customer_id: UUID,
-    payload: DeploymentCreateRequest,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return create_deployment_record(customer_id, user["id"], payload, idempotency_key)
-
-
-
-@app.post(
-    "/api/v1/customers/{customer_id}/deployments/{deployment_id}/rollback",
-    status_code=202, tags=["deployments"],
-)
-def rollback_deployment(
-    customer_id: UUID,
-    deployment_id: UUID,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return create_rollback_record(customer_id, user["id"], deployment_id, idempotency_key)
+    file: UploadFile = File(...),
+    identity: dict = Depends(customer_identity),
+) -> dict[str, object]:
+    if not file.filename or not file.filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=422, detail="zip_archive_required")
+    chunks = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_ARCHIVE_BYTES:
+            raise HTTPException(status_code=413, detail="archive_too_large")
+        chunks.append(chunk)
+    try:
+        release = store_release(identity["tenant_id"], site_id, file.filename, b"".join(chunks))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="site_not_found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await file.close()
+    return release
 
 
-
-@app.post(
-    "/api/v1/customers/{customer_id}/deployments/{deployment_id}/cancel",
-    tags=["deployments"],
-)
-def cancel_deployment(
-    customer_id: UUID,
-    deployment_id: UUID,
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return cancel_deployment_record(customer_id, user["id"], deployment_id)
+@app.get("/api/v1/customer/sites/{site_id}/releases", tags=["customer releases"])
+def customer_list_releases(site_id: UUID, identity: dict = Depends(customer_identity)) -> list[dict[str, object]]:
+    return list_releases(identity["tenant_id"], site_id)
 
 
-@app.post(
-    "/api/v1/customers/{customer_id}/deployments/{deployment_id}/retry",
-    status_code=202,
-    tags=["deployments"],
-)
-def retry_deployment(
-    customer_id: UUID,
-    deployment_id: UUID,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    require_writer(customer_id, user)
-    return retry_deployment_record(customer_id, user["id"], deployment_id, idempotency_key)
+@app.post("/api/v1/customer/sites/{site_id}/releases/{release_id}/select", tags=["customer releases"])
+def customer_select_release(
+    site_id: UUID, release_id: UUID, identity: dict = Depends(customer_identity)
+) -> dict[str, object]:
+    release = select_release(identity["tenant_id"], site_id, release_id)
+    if release is None:
+        raise HTTPException(status_code=404, detail="release_not_found")
+    return release
 
 
-@app.get("/api/v1/customers/{customer_id}/deployments/{deployment_id}", tags=["deployments"])
-def get_deployment(
-    customer_id: UUID,
-    deployment_id: UUID,
-    user: dict[str, Any] = Depends(current_user),
-) -> dict[str, Any]:
-    customer_membership(customer_id, user)
-    with psycopg.connect() as connection:
-        row = connection.execute(
-            """SELECT id,customer_id,site_id,domain_id,artifact_sha256,artifact_size_bytes,status,created_at,
-                      publication_action,rollback_target_id,published_at,publication_error,
-                      health_check_status,health_checked_at,health_http_status,health_duration_ms,health_error
-               FROM picho.deployments WHERE customer_id=%s AND id=%s""",
-            (customer_id, deployment_id),
-        ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="deployment_not_found")
+
+
+
+@app.get("/api/v1/customer/sites/{site_id}/publications", tags=["customer publishing"])
+def customer_publications(site_id: UUID, identity: dict = Depends(customer_identity)) -> list[dict[str, object]]:
+    return publication_status(identity["tenant_id"], site_id)
+
+
+@app.post("/api/v1/customer/sites/{site_id}/releases/{release_id}/publish", tags=["customer publishing"])
+def customer_publish_release(
+    site_id: UUID, release_id: UUID, identity: dict = Depends(customer_identity)
+) -> dict[str, object]:
+    result = enqueue_publication(identity["tenant_id"], site_id, release_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="release_not_found")
+    return result
+
+
+@app.post("/api/v1/customer/sites/{site_id}/releases/{release_id}/rollback", tags=["customer publishing"])
+def customer_rollback_release(
+    site_id: UUID, release_id: UUID, identity: dict = Depends(customer_identity)
+) -> dict[str, object]:
+    try:
+        result = rollback_release(identity["tenant_id"], site_id, release_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="release_not_found")
+    return result
+
+@app.get("/api/v1/admin/domains", tags=["admin"])
+def admin_domains(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_all_domains()
+
+@app.get("/api/v1/admin/summary", tags=["admin"])
+def admin_summary(identity: dict = Depends(operator_identity)) -> dict[str, int]:
+    customers = list_customers()
+    tenants = list_tenants()
+    sites = list_all_sites()
+    deployments = count_all_deployments()
+    return {"customers": len(customers), "tenants": len(tenants), "sites": len(sites),
+            "deployments": deployments}
+
+
+@app.get("/api/v1/admin/customers", tags=["admin"])
+def admin_customers(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_customers()
+
+
+@app.get("/api/v1/admin/tenants", tags=["admin"])
+def admin_tenants(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_tenants()
+
+
+@app.get("/api/v1/admin/sites", tags=["admin"])
+def admin_sites(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_all_sites()
+
+
+@app.get("/api/v1/admin/deployments", tags=["admin"])
+def admin_deployments(limit: int = Query(default=100, ge=1, le=500),
+                      identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_all_deployments(limit)
+
+@app.post("/api/v1/customers/register", status_code=202, tags=["customers"])
+def register_customer(request: CustomerRegistration, http_request: Request) -> dict[str, object]:
+    """Create a pending customer and send a one-time email verification link."""
+    enforce_registration_rate_limit(http_request)
+    try:
+        customer, verification_token = create_customer_pending_verification(
+            request.email, request.password, request.workspace_name, request.workspace_slug
+        )
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="email_or_workspace_slug_already_exists") from exc
+    try:
+        send_verification_email(customer["email"], verification_token)
+    except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
+        # The pending account and token remain available for a later resend.
+        raise HTTPException(status_code=503, detail="verification_email_delivery_unavailable") from exc
+    return {"status": "verification_required", "message": "Check your email for a verification link.",
+            "customer": {k: customer[k] for k in ("email", "tenant_id", "tenant_name", "tenant_slug", "role")}}
+
+
+@app.get("/api/v1/customers/verify-email", response_class=HTMLResponse, tags=["customers"])
+def verification_confirmation_page() -> str:
+    """Show a confirmation form; link scanners cannot consume or transmit the token."""
+    return ("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Verify Picho email</title></head><body style='font-family:system-ui;max-width:34rem;margin:4rem auto;padding:1rem'>"
+            "<h1>Verify your Picho email</h1><p>Confirm to activate your customer account.</p>"
+            "<form method='post' action='/api/v1/customers/verify-email'>"
+            "<input id='verification-token' type='hidden' name='token' value=''>"
+            "<button id='verify-button' type='submit' disabled>Verify email address</button></form>"
+            "<p id='verification-error' role='alert'></p>"
+            "<script>const token=new URLSearchParams(location.hash.slice(1)).get('token');"
+            "if(token){document.getElementById('verification-token').value=token;"
+            "document.getElementById('verify-button').disabled=false;}else{"
+            "document.getElementById('verification-error').textContent='Verification token missing. Request a new email.';}"
+            "</script></body></html>")
+
+
+@app.post("/api/v1/customers/verify-email", response_class=HTMLResponse, tags=["customers"])
+def verify_email(token: str = Form(..., min_length=20, max_length=256)) -> str:
+    if not verify_customer_email_token(token):
+        raise HTTPException(status_code=400, detail="verification_link_invalid_or_expired")
+    return ("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Email verified</title></head><body style='font-family:system-ui;max-width:34rem;margin:4rem auto;padding:1rem'>"
+            "<h1>Email verified</h1><p>Your Picho account is active. You can now sign in.</p></body></html>")
+
+
+@app.post("/api/v1/customers/resend-verification", status_code=202, tags=["customers"])
+def resend_customer_verification(request: CustomerEmailRequest, http_request: Request) -> dict[str, str]:
+    """Resend a verification email without disclosing whether an address is registered."""
+    enforce_verification_resend_rate_limit(http_request, request.email)
+    pending = create_pending_customer_verification_for_email(request.email)
+    if pending is not None:
+        recipient, verification_token = pending
+        try:
+            send_verification_email(recipient, verification_token)
+        except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="verification_email_delivery_unavailable") from exc
+    return {"status": "accepted", "message": "If the account needs verification, an email will be sent."}
+
+
+@app.post("/api/v1/customers/token", tags=["customers"])
+def customer_token(request: TokenRequest, http_request: Request) -> dict[str, object]:
+    """Exchange verified customer credentials for a tenant-scoped access token."""
+    enforce_login_rate_limit(http_request, request.email)
+    _, _, secret = auth_config()
+    customer = authenticate_customer(request.email, request.password)
+    if customer is None:
+        raise HTTPException(status_code=401, detail="invalid_credentials",
+                            headers={"WWW-Authenticate": "Bearer"})
+    if not customer.get("email_verified"):
+        raise HTTPException(status_code=403, detail="customer_email_verification_required")
+    token = issue_access_token(customer["sub"], "customer", secret, tenant_id=customer["tenant_id"])
+    return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL_SECONDS}
+
+
+@app.get("/api/v1/customer/sites", tags=["customer sites"])
+def customer_sites(identity: dict = Depends(customer_identity)) -> list[dict[str, object]]:
+    return list_sites(identity["tenant_id"])
+
+
+@app.post("/api/v1/customer/sites", status_code=201, tags=["customer sites"])
+def customer_create_site(request: SiteRequest, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    try:
+        return create_site(identity["tenant_id"], request.name, request.slug, request.plan)
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="site_slug_already_exists") from exc
+
+@app.post("/api/v1/customer/tickets", status_code=201, tags=["customer support"])
+def customer_create_ticket(request: TicketCreateRequest, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    try:
+        return create_ticket(identity["tenant_id"], identity["sub"], request.subject,
+                             request.category, request.priority, request.body)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/customer/tickets", tags=["customer support"])
+def customer_tickets(identity: dict = Depends(customer_identity)) -> list[dict[str, object]]:
+    return list_customer_tickets(identity["tenant_id"])
+
+
+@app.get("/api/v1/customer/tickets/{ticket_id}", tags=["customer support"])
+def customer_ticket_detail(ticket_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    ticket = get_ticket(ticket_id, tenant_id=identity["tenant_id"], include_internal=False)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="ticket_not_found")
+    return ticket
+
+
+@app.post("/api/v1/customer/tickets/{ticket_id}/replies", status_code=201, tags=["customer support"])
+def customer_ticket_reply(ticket_id: UUID, request: TicketReplyRequest,
+                          identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    try:
+        reply = add_ticket_reply(ticket_id, identity["tenant_id"], identity["sub"],
+                                 "customer", request.body, internal_note=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reply is None:
+        raise HTTPException(status_code=404, detail="ticket_not_found")
+    return reply
+
+
+@app.get("/api/v1/admin/tickets", tags=["admin support"])
+def admin_tickets(status: str | None = Query(default=None, pattern=r"^(open|in_progress|waiting_customer|resolved|closed)$"),
+                  limit: int = Query(default=100, ge=1, le=200),
+                  identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_admin_tickets(status=status, limit=limit)
+
+
+@app.get("/api/v1/admin/tickets/{ticket_id}", tags=["admin support"])
+def admin_ticket_detail(ticket_id: UUID, identity: dict = Depends(operator_identity)) -> dict[str, object]:
+    ticket = get_ticket(ticket_id, include_internal=True)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="ticket_not_found")
+    return ticket
+
+
+@app.patch("/api/v1/admin/tickets/{ticket_id}", tags=["admin support"])
+def admin_update_ticket(ticket_id: UUID, request: TicketUpdateRequest,
+                        identity: dict = Depends(operator_identity)) -> dict[str, object]:
+    fields = request.model_fields_set
+    try:
+        ticket = update_ticket(ticket_id, status=request.status, priority=request.priority,
+                               assigned_to=request.assigned_to, set_assigned_to="assigned_to" in fields,
+                               actor_role="operator", actor_identifier=identity["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="ticket_not_found")
+    return ticket
+
+
+@app.post("/api/v1/admin/tickets/{ticket_id}/replies", status_code=201, tags=["admin support"])
+def admin_ticket_reply(ticket_id: UUID, request: AdminTicketReplyRequest,
+                       identity: dict = Depends(operator_identity)) -> dict[str, object]:
+    try:
+        reply = add_ticket_reply(ticket_id, None, identity["sub"], "operator",
+                                 request.body, internal_note=request.internal_note)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reply is None:
+        raise HTTPException(status_code=404, detail="ticket_not_found")
+    return reply
+
+
+@app.post("/api/v1/customer/live-chat/session", status_code=201, tags=["customer live chat"])
+def customer_start_live_chat(identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    conversation = create_or_get_customer_conversation(identity["tenant_id"], identity["sub"])
+    if conversation["status"] == "closed":
+        raise HTTPException(status_code=409, detail="live_chat_conversation_closed")
+    token = issue_live_chat_socket_ticket(
+        UUID(conversation["id"]), identity["sub"], "customer", identity["tenant_id"])
+    if token is None:
+        raise HTTPException(status_code=404, detail="live_chat_conversation_not_found")
+    detail = get_live_chat_conversation(UUID(conversation["id"]), tenant_id=identity["tenant_id"])
+    messages = detail.get("messages", []) if detail else []
+    last_sequence = max((int(item["sequence_id"]) for item in messages), default=0)
+    return {"conversation": detail, "socket_token": token,
+            "socket_expires_in": 90, "last_sequence": last_sequence}
+
+
+@app.get("/api/v1/admin/live-chat/conversations", tags=["admin live chat"])
+def admin_live_chat_conversations(
+    status: str | None = Query(default=None, pattern=r"^(open|active|waiting_customer|closed)$"),
+    limit: int = Query(default=100, ge=1, le=200),
+    identity: dict = Depends(operator_identity),
+) -> list[dict[str, object]]:
+    return list_live_chat_conversations(status=status, limit=limit)
+
+
+@app.post("/api/v1/admin/live-chat/conversations/{conversation_id}/connect", tags=["admin live chat"])
+def admin_connect_live_chat(
+    conversation_id: UUID, identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    conversation = get_live_chat_conversation(conversation_id, include_messages=True)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="live_chat_conversation_not_found")
+    if conversation["status"] == "closed":
+        raise HTTPException(status_code=409, detail="live_chat_conversation_closed")
+    conversation = update_live_chat_conversation(conversation_id, status="active", assigned_to=identity["sub"], set_assigned_to=True)
+    token = issue_live_chat_socket_ticket(conversation_id, identity["sub"], "operator")
+    detail = get_live_chat_conversation(conversation_id, include_messages=True)
+    messages = detail.get("messages", []) if detail else []
+    last_sequence = max((int(item["sequence_id"]) for item in messages), default=0)
+    return {"conversation": detail, "socket_token": token,
+            "socket_expires_in": 90, "last_sequence": last_sequence}
+
+
+@app.patch("/api/v1/admin/live-chat/conversations/{conversation_id}", tags=["admin live chat"])
+def admin_update_live_chat(
+    conversation_id: UUID, request: LiveChatUpdateRequest,
+    identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    if not request.model_fields_set:
+        raise HTTPException(status_code=422, detail="no_live_chat_updates")
+    conversation = update_live_chat_conversation(
+        conversation_id, status=request.status, assigned_to=request.assigned_to,
+        set_assigned_to="assigned_to" in request.model_fields_set)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="live_chat_conversation_not_found")
+    return conversation
+
+
+@app.websocket("/api/v1/live-chat/ws")
+async def live_chat_websocket(websocket: WebSocket, token: str = Query(...),
+                              after: int = Query(default=0, ge=0)) -> None:
+    ticket = await asyncio.to_thread(consume_live_chat_socket_ticket, token)
+    if ticket is None:
+        await websocket.close(code=4401)
+        return
+    conversation_id = UUID(ticket["conversation_id"])
+    tenant_id = ticket["tenant_id"] if ticket["principal_role"] == "customer" else None
+    conversation = await asyncio.to_thread(
+        get_live_chat_conversation, conversation_id, tenant_id, False)
+    if conversation is None:
+        await websocket.close(code=4404)
+        return
+    await websocket.accept()
+    await websocket.send_json({"type": "connected", "conversation_id": str(conversation_id),
+                               "status": conversation["status"]})
+    cursor = after
+    last_poll = 0.0
+    last_message_at = 0.0
+    last_status = conversation["status"]
+    try:
+        while True:
+            payload = None
+            try:
+                payload = await asyncio.wait_for(websocket.receive_json(), timeout=0.25)
+            except asyncio.TimeoutError:
+                pass
+            except ValueError:
+                await websocket.send_json({"type": "error", "detail": "invalid_message_payload"})
+            if isinstance(payload, dict):
+                kind = payload.get("type")
+                if kind == "ping":
+                    await websocket.send_json({"type": "pong"})
+                elif kind == "message":
+                    body = payload.get("body")
+                    now = time.monotonic()
+                    if not isinstance(body, str) or not body.strip() or len(body) > 4000:
+                        await websocket.send_json({"type": "error", "detail": "live_chat_message_length_invalid"})
+                    elif now - last_message_at < 0.5:
+                        await websocket.send_json({"type": "error", "detail": "live_chat_rate_limited"})
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                add_live_chat_message, conversation_id,
+                                ticket["principal_email"], ticket["principal_role"],
+                                body, tenant_id)
+                            last_message_at = now
+                            await websocket.send_json({"type": "accepted"})
+                        except ValueError as exc:
+                            await websocket.send_json({"type": "error", "detail": str(exc)})
+                else:
+                    await websocket.send_json({"type": "error", "detail": "unsupported_live_chat_event"})
+            if time.monotonic() - last_poll >= 0.75:
+                messages = await asyncio.to_thread(
+                    list_live_chat_messages_after, conversation_id, cursor)
+                for message in messages:
+                    await websocket.send_json({"type": "message", "message": message})
+                    cursor = int(message["sequence_id"])
+                current = await asyncio.to_thread(
+                    get_live_chat_conversation, conversation_id, tenant_id, False)
+                if current is None:
+                    await websocket.close(code=4404)
+                    return
+                if current["status"] != last_status:
+                    last_status = current["status"]
+                    await websocket.send_json({"type": "status", "status": last_status})
+                if last_status == "closed":
+                    await websocket.close(code=4409)
+                    return
+                last_poll = time.monotonic()
+    except WebSocketDisconnect:
+        return
+
+
+@app.get("/api/v1/admin/support/sla/summary", tags=["admin support"])
+def admin_support_sla_summary(
+    approaching_minutes: int = Query(default=60, ge=1, le=1440),
+    identity: dict = Depends(operator_identity),
+) -> dict[str, int | float]:
+    return sla_dashboard_summary(approaching_minutes=approaching_minutes)
+
+
+@app.get("/api/v1/admin/support/sla/tickets", tags=["admin support"])
+def admin_support_sla_tickets(
+    bucket: str = Query(default="all", pattern=r"^(all|breached|approaching|on_track|completed|paused)$"),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    approaching_minutes: int = Query(default=60, ge=1, le=1440),
+    identity: dict = Depends(operator_identity),
+) -> list[dict[str, object]]:
+    return list_sla_tickets(
+        bucket=bucket, limit=limit, offset=offset,
+        approaching_minutes=approaching_minutes,
+    )
+
+
+@app.get("/api/v1/admin/support/sla/tickets/{ticket_id}/audit", tags=["admin support"])
+def admin_support_sla_ticket_audit(
+    ticket_id: UUID,
+    limit: int = Query(default=100, ge=1, le=200),
+    identity: dict = Depends(operator_identity),
+) -> list[dict[str, object]]:
+    events = sla_ticket_audit(ticket_id, limit=limit)
+    if events is None:
+        raise HTTPException(status_code=404, detail="ticket_sla_not_found")
+    return events
+
+
+@app.get("/api/v1/admin/support/sla/rules", tags=["admin support"])
+def admin_support_sla_rules(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
+    return list_sla_rules()
+
+
+@app.post("/api/v1/admin/support/sla/rules", status_code=201, tags=["admin support"])
+def admin_create_support_sla_rule(
+    request: SupportSlaRuleRequest,
+    identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    try:
+        return save_sla_rule(**request.model_dump(), actor_identifier=identity["sub"])
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="sla_rule_already_exists") from exc
+
+
+@app.patch("/api/v1/admin/support/sla/rules/{rule_id}", tags=["admin support"])
+def admin_update_support_sla_rule(
+    rule_id: UUID,
+    request: SupportSlaRuleRequest,
+    identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    try:
+        rule = save_sla_rule(**request.model_dump(), actor_identifier=identity["sub"], rule_id=rule_id)
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="sla_rule_already_exists") from exc
+    if rule is None:
+        raise HTTPException(status_code=404, detail="sla_rule_not_found")
+    return rule
+
+
+@app.get("/api/v1/admin/support/sla/rules/audit", tags=["admin support"])
+def admin_support_sla_rule_audit(
+    rule_id: UUID | None = None,
+    limit: int = Query(default=100, ge=1, le=200),
+    identity: dict = Depends(operator_identity),
+) -> list[dict[str, object]]:
+    return list_sla_rule_audit(rule_id=rule_id, limit=limit)
+
+
+@app.get("/api/v1/admin/support/notifications/summary", tags=["admin support"])
+def admin_support_notification_summary(identity: dict = Depends(operator_identity)) -> dict[str, int]:
+    return notification_summary()
+
+
+@app.get("/api/v1/admin/support/notifications", tags=["admin support"])
+def admin_support_notifications(
+    status: str | None = Query(default=None, pattern=r"^(pending|processing|sent|dead)$"),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    identity: dict = Depends(operator_identity),
+) -> list[dict[str, object]]:
+    return list_notifications(status=status, limit=limit, offset=offset)
+
+
+@app.post("/api/v1/admin/support/notifications/{notification_id}/retry", tags=["admin support"])
+def admin_retry_support_notification(
+    notification_id: UUID,
+    identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    event = retry_dead_notification(notification_id)
+    if event is None:
+        raise HTTPException(status_code=409, detail="notification_not_dead_or_not_found")
+    return event
+
+
+@app.post("/api/v1/deployments", status_code=202, tags=["deployments"])
+def submit_deployment(
+    request: DeploymentRequest,
+    idempotency_key: str = Header(
+        alias="Idempotency-Key",
+        min_length=8,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+    ),
+    identity: dict = Depends(current_identity),
+) -> dict[str, object]:
+    """Persist a deployment intent. This endpoint never provisions a workload."""
+    try:
+        record, created = create_deployment(identity.get("tenant_id", identity["sub"]), idempotency_key, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
-        "id": str(row[0]), "customer_id": str(row[1]), "site_id": str(row[2]),
-        "domain_id": str(row[3]) if row[3] else None, "artifact_sha256": row[4],
-        "artifact_size_bytes": row[5], "status": row[6], "created_at": row[7],
-        "execution_enabled": True,
-        "publication_action": row[8],
-        "rollback_target_id": str(row[9]) if row[9] else None,
-        "published_at": row[10], "publication_error": row[11], "health_check_status": row[12],
-        "health_checked_at": row[13], "health_http_status": row[14], "health_duration_ms": row[15],
-        "health_error": row[16],
+        "deployment_id": str(record["id"]),
+        "status": record.get("status", "queued"),
+        "provisioning_enabled": False,
+        "created": created,
+        "message": (
+            "Deployment intent recorded; workload execution is not enabled."
+            if created
+            else "Matching deployment intent already exists."
+        ),
     }
 
 
-@app.get("/api/v1/customers/{customer_id}/deployments", tags=["deployments"])
-def list_deployments(
-    customer_id: UUID,
-    site_id: UUID | None = None,
-    user: dict[str, Any] = Depends(current_user),
-) -> list[dict[str, Any]]:
-    customer_membership(customer_id, user)
-    return list_deployment_records(customer_id, site_id)
+@app.get("/api/v1/deployments", tags=["deployments"])
+def read_deployments(
+    limit: int = Query(default=50, ge=1, le=100),
+    identity: dict = Depends(current_identity),
+) -> list[dict[str, object]]:
+    """List only deployments owned by the authenticated principal."""
+    return list_deployments(identity.get("tenant_id", identity["sub"]), limit)
 
 
-
-@app.get("/api/v1/customers", tags=["customer"])
-def list_my_customers(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    """Return only customer workspaces attached to the authenticated identity."""
-    with psycopg.connect() as connection:
-        rows = connection.execute(
-            """SELECT c.id,c.name,c.slug,c.status,m.role::text,hs.id,hs.name,hs.status
-               FROM picho.customer_memberships m
-               JOIN picho.customers c ON c.id=m.customer_id
-               LEFT JOIN picho.hosting_services hs
-                 ON hs.customer_id=c.id AND hs.status='active'
-               WHERE m.user_id=%s AND c.status='active'
-               ORDER BY c.name""",
-            (user["id"],),
-        ).fetchall()
-    workspaces: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        key = str(row[0])
-        if key not in workspaces:
-            workspaces[key] = {
-                "id": key, "name": row[1], "slug": row[2], "status": row[3],
-                "role": row[4], "hosting_services": [],
-            }
-        if row[5] is not None:
-            workspaces[key]["hosting_services"].append({
-                "id": str(row[5]), "name": row[6], "status": row[7],
-            })
-    return list(workspaces.values())
+@app.get("/api/v1/deployments/{deployment_id}", tags=["deployments"])
+def read_deployment(
+    deployment_id: UUID,
+    identity: dict = Depends(current_identity),
+) -> dict[str, object]:
+    """Read one deployment only when it belongs to the authenticated principal."""
+    record = get_deployment(identity.get("tenant_id", identity["sub"]), deployment_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="deployment_not_found")
+    return record
 
 
-@app.get("/api/v1/admin/customers", tags=["platform-admin"])
-def admin_customers(_user: dict[str, Any] = Depends(require_platform_admin)) -> list[dict[str, Any]]:
-    """Operator view of customer accounts and their active hosting services."""
-    with psycopg.connect() as connection:
-        rows = connection.execute(
-            """SELECT c.id,c.name,c.slug,c.status,c.created_at,
-                      count(DISTINCT m.user_id),count(DISTINCT s.id),
-                      count(DISTINCT d.id),min(hs.name)
-               FROM picho.customers c
-               LEFT JOIN picho.customer_memberships m ON m.customer_id=c.id
-               LEFT JOIN picho.hosting_services hs ON hs.customer_id=c.id
-               LEFT JOIN picho.sites s ON s.customer_id=c.id
-               LEFT JOIN picho.deployments d ON d.customer_id=c.id
-               GROUP BY c.id,c.name,c.slug,c.status,c.created_at
-               ORDER BY c.created_at DESC"""
-        ).fetchall()
-    return [{
-        "id": str(r[0]), "name": r[1], "slug": r[2], "status": r[3],
-        "created_at": r[4], "members": r[5], "sites": r[6],
-        "deployments": r[7], "hosting_service": r[8],
-    } for r in rows]
+app.include_router(mail_router)
+app.include_router(mail_dns_router)
+
+app.mount("/", StaticFiles(directory=Path(__file__).resolve().parent.parent / "console", html=True), name="picho-console")
 
 
+if __name__ == "__main__":
+    import uvicorn
 
-@app.get("/api/v1/admin/hosting-plans", tags=["platform-admin"])
-def admin_hosting_plans(_user: dict[str, Any] = Depends(require_platform_admin)) -> list[dict[str, str]]:
-    """Expose only active plan identifiers and supported hosting modes to operators."""
-    with psycopg.connect() as connection:
-        rows = connection.execute(
-            """SELECT id,mode::text FROM picho.hosting_plans
-               WHERE is_active=true ORDER BY mode::text,id"""
-        ).fetchall()
-    return [{"id": str(row[0]), "mode": row[1]} for row in rows]
+    uvicorn.run(app, host="127.0.0.1", port=8000)

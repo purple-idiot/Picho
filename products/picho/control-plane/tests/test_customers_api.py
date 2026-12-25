@@ -1,0 +1,185 @@
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from app.auth import issue_access_token, verify_access_token
+from app.customers import hash_password, verify_password
+from app.main import app
+
+
+class CustomerIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {
+            "PICHO_BOOTSTRAP_EMAIL":"operator@example.test",
+            "PICHO_BOOTSTRAP_PASSWORD":"operator-test-password",
+            "PICHO_AUTH_SECRET":"test-only-secret-with-at-least-32-bytes",
+        })
+        self.env.start()
+        self.login_limit = patch("app.main.enforce_login_rate_limit")
+        self.registration_limit = patch("app.main.enforce_registration_rate_limit")
+        self.resend_limit = patch("app.main.enforce_verification_resend_rate_limit")
+        self.login_limit.start()
+        self.registration_limit.start()
+        self.resend_limit.start()
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.client.close()
+        self.login_limit.stop()
+        self.registration_limit.stop()
+        self.resend_limit.stop()
+        self.env.stop()
+
+    def test_password_hash_is_salted_and_verifiable(self):
+        first = hash_password("long-customer-password")
+        second = hash_password("long-customer-password")
+        self.assertNotEqual(first, second)
+        self.assertTrue(verify_password("long-customer-password", first))
+        self.assertFalse(verify_password("incorrect-password", first))
+
+    def test_customer_token_requires_tenant_claim(self):
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        payload = verify_access_token(token, "test-only-secret-with-at-least-32-bytes")
+        self.assertEqual(payload["role"], "customer")
+        self.assertTrue(payload["tenant_id"])
+
+    @patch("app.main.send_verification_email")
+    @patch("app.main.create_customer_pending_verification")
+    def test_registration_creates_pending_account_without_session(self, create, send_email):
+        tenant_id = str(uuid4())
+        create.return_value = ({"customer_id":str(uuid4()), "email":"customer@example.test",
+            "tenant_id":tenant_id, "tenant_name":"Acme Workspace", "tenant_slug":"acme",
+            "role":"customer"}, "one-time-test-token-value")
+        response = self.client.post("/api/v1/customers/register", json={
+            "email":"customer@example.test", "password":"long-customer-password",
+            "workspace_name":"Acme Workspace", "workspace_slug":"acme"
+        })
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "verification_required")
+        self.assertNotIn("access_token", response.json())
+        send_email.assert_called_once_with("customer@example.test", "one-time-test-token-value")
+
+    @patch("app.main.verify_customer_email_token", return_value=True)
+    def test_verification_consumes_token_and_confirms_email(self, verify):
+        response = self.client.post("/api/v1/customers/verify-email",
+            data={"token":"a-valid-test-verification-token"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Email verified", response.text)
+        verify.assert_called_once_with("a-valid-test-verification-token")
+
+    @patch("app.main.authenticate_customer", return_value={
+        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":False})
+    def test_customer_login_is_blocked_until_email_verified(self, authenticate):
+        response = self.client.post("/api/v1/customers/token", json={
+            "email":"customer@example.test","password":"long-customer-password"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["detail"], "customer_email_verification_required")
+
+    @patch("app.main.authenticate_customer", return_value={
+        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":True})
+    def test_verified_customer_can_login(self, authenticate):
+        response = self.client.post("/api/v1/customers/token", json={
+            "email":"customer@example.test","password":"long-customer-password"})
+        self.assertEqual(response.status_code, 200)
+        payload = verify_access_token(response.json()["access_token"],
+            "test-only-secret-with-at-least-32-bytes")
+        self.assertTrue(payload["email_verified"])
+
+    @patch("app.main.create_pending_customer_verification_for_email", return_value=None)
+    def test_resend_verification_does_not_disclose_unknown_email(self, create_token):
+        response = self.client.post("/api/v1/customers/resend-verification",
+            json={"email":"unknown@example.test"})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "accepted")
+
+    @patch("app.main.enforce_registration_rate_limit", side_effect=HTTPException(
+        status_code=429, detail="too_many_registration_attempts",
+        headers={"Retry-After":"120"}))
+    def test_registration_rate_limit_returns_retry_after(self, rate_limit):
+        response = self.client.post("/api/v1/customers/register", json={
+            "email":"customer@example.test", "password":"long-customer-password",
+            "workspace_name":"Acme Workspace", "workspace_slug":"acme"
+        })
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["retry-after"], "120")
+
+    @patch("app.main.enforce_login_rate_limit", side_effect=HTTPException(
+        status_code=429, detail="too_many_authentication_attempts",
+        headers={"Retry-After":"60"}))
+    def test_customer_login_rate_limit_returns_retry_after(self, rate_limit):
+        response = self.client.post("/api/v1/customers/token", json={
+            "email":"customer@example.test", "password":"long-customer-password"
+        })
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["retry-after"], "60")
+
+    def test_customer_registration_rejects_short_password(self):
+        response = self.client.post("/api/v1/customers/register", json={
+            "email":"customer@example.test", "password":"short",
+            "workspace_name":"Acme Workspace", "workspace_slug":"acme"
+        })
+        self.assertEqual(response.status_code, 422)
+
+    @patch("app.main.create_site")
+    def test_customer_can_create_site_in_own_tenant(self, create):
+        tenant_id = str(uuid4())
+        create.return_value = {"id":str(uuid4()), "name":"Marketing site", "slug":"marketing",
+            "plan":"shared", "status":"created"}
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id)
+        response = self.client.post("/api/v1/customer/sites",
+            headers={"Authorization":"Bearer "+token},
+            json={"name":"Marketing site","slug":"marketing","plan":"shared"})
+        self.assertEqual(response.status_code, 201)
+        create.assert_called_once_with(tenant_id, "Marketing site", "marketing", "shared")
+
+
+
+    @patch("app.main.get_workspace")
+    def test_customer_workspace_is_scoped_to_token_tenant(self, workspace):
+        tenant_id = str(uuid4())
+        workspace.return_value = {"id":tenant_id,"name":"Example","slug":"example"}
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id)
+        response = self.client.get("/api/v1/customer/workspace",
+            headers={"Authorization":"Bearer "+token})
+        self.assertEqual(response.status_code, 200)
+        workspace.assert_called_once_with(tenant_id)
+
+    @patch("app.main.list_customers")
+    @patch("app.main.list_tenants")
+    @patch("app.main.list_all_sites")
+    @patch("app.main.count_all_deployments")
+    def test_admin_summary_is_operator_only(self, deployments, sites, tenants, customers):
+        customers.return_value = [{"id":"c1"}]
+        tenants.return_value = [{"id":"t1"}]
+        sites.return_value = [{"id":"s1"}]
+        deployments.return_value = 1
+        token = issue_access_token("operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes")
+        response = self.client.get("/api/v1/admin/summary",
+            headers={"Authorization":"Bearer "+token})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"customers":1,"tenants":1,"sites":1,"deployments":1})
+
+    def test_customer_cannot_access_admin_collections(self):
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        response = self.client.get("/api/v1/admin/customers",
+            headers={"Authorization":"Bearer "+token})
+        self.assertEqual(response.status_code, 403)
+
+    def test_operator_cannot_use_customer_site_endpoint(self):
+        token = issue_access_token("operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes")
+        response = self.client.get("/api/v1/customer/sites",
+            headers={"Authorization":"Bearer "+token})
+        self.assertEqual(response.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

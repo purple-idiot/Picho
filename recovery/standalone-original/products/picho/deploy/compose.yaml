@@ -1,0 +1,206 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: picho
+      POSTGRES_USER: picho
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - picho_pgdata:/var/lib/postgresql/data
+    networks:
+      - picho_data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U picho -d picho"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  migrate:
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    command: ["python", "-m", "app.migrate"]
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_JWT_SECRET: ${PICHO_JWT_SECRET:?Set PICHO_JWT_SECRET in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - picho_edge
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  artifact-worker:
+    build:
+      context: ../worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+      PICHO_WORKER_POLL_SECONDS: "3"
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+
+  static-publisher:
+    build:
+      context: ../publisher
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+      PICHO_RELEASE_ROOT: /var/lib/picho/releases
+      PICHO_PUBLISHER_POLL_SECONDS: "3"
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts:ro
+      - picho_releases:/var/lib/picho/releases
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for certificate notifications}
+      PICHO_PUBLIC_HTTPS_PORT: ${PICHO_HTTPS_PORT:-8443}
+    ports:
+      - "${PICHO_HTTP_BIND:-127.0.0.1}:${PICHO_HTTP_PORT:-8080}:80"
+      - "${PICHO_HTTPS_BIND:-127.0.0.1}:${PICHO_HTTPS_PORT:-8443}:443"
+      - "${PICHO_HTTPS_BIND:-127.0.0.1}:${PICHO_HTTPS_PORT:-8443}:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - picho_releases:/var/lib/picho/releases:ro
+      - picho_caddy_data:/data
+      - picho_caddy_config:/config
+      - ../web:/srv/picho-web:ro
+    networks:
+      - picho_edge
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+networks:
+  picho_edge:
+    driver: bridge
+  picho_data:
+    driver: bridge
+    internal: true
+
+volumes:
+  picho_pgdata:
+  picho_artifacts:
+  picho_releases:
+  picho_caddy_data:
+  picho_caddy_config:

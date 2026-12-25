@@ -1,63 +1,93 @@
-"""HTTP authentication and authorization tests; database access is mocked."""
 import os
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from app.auth import issue_access_token, verify_access_token
 from app.main import app
-from app.security import hash_password
 
 
-class AuthenticationRouteTests(unittest.TestCase):
+class PichoAuthenticationTests(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {"PICHO_JWT_SECRET": "t" * 48})
-        self.env.start()
+        self.environment = patch.dict(
+            os.environ,
+            {
+                "PICHO_BOOTSTRAP_EMAIL": "operator@example.test",
+                "PICHO_BOOTSTRAP_PASSWORD": "a-long-test-password",
+                "PICHO_AUTH_SECRET": "test-only-secret-with-at-least-32-bytes",
+            },
+        )
+        self.environment.start()
+        self.rate_limit = patch("app.main.enforce_login_rate_limit")
+        self.rate_limit.start()
         self.client = TestClient(app)
 
     def tearDown(self):
         self.client.close()
-        self.env.stop()
+        self.rate_limit.stop()
+        self.environment.stop()
 
-    @patch("app.main.get_user_by_email", return_value=None)
-    def test_login_rejects_unknown_user(self, _lookup):
+    def test_login_returns_short_lived_bearer_token(self):
         response = self.client.post(
-            "/api/v1/auth/login",
-            json={"email": "nobody@example.com", "password": "not-a-real-password"},
-        )
-        self.assertEqual(response.status_code, 401)
-
-    @patch("app.main.get_user_roles", return_value=["owner", "viewer"])
-    @patch("app.main.get_user_by_email")
-    def test_login_returns_short_lived_bearer_token(self, lookup, _roles):
-        lookup.return_value = ("user-1", hash_password("correct-horse-battery-123"), True, False)
-        response = self.client.post(
-            "/api/v1/auth/login",
-            json={"email": "owner@example.com", "password": "correct-horse-battery-123"},
+            "/api/v1/auth/token",
+            json={"email": "OPERATOR@example.test", "password": "a-long-test-password"},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["token_type"], "bearer")
-        self.assertEqual(response.json()["expires_in"], 900)
-        self.assertTrue(response.json()["access_token"])
+        payload = response.json()
+        self.assertEqual(payload["token_type"], "bearer")
+        self.assertEqual(payload["expires_in"], 3600)
+        self.assertTrue(payload["access_token"])
 
-    @patch("app.main.get_user_by_id", return_value=None)
-    def test_me_rejects_invalid_token_subject(self, _lookup):
-        response = self.client.get(
-            "/api/v1/auth/me",
-            headers={"Authorization": "Bearer invalid"},
+    def test_invalid_credentials_are_rejected(self):
+        response = self.client.post(
+            "/api/v1/auth/token",
+            json={"email": "operator@example.test", "password": "wrong-password"},
         )
         self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "invalid_credentials")
 
-    @patch("app.main.get_user_by_id")
-    def test_me_reloads_active_user_from_database(self, lookup):
-        lookup.return_value = ("user-1", "admin@example.com", "Admin", True, True)
-        from app.security import create_access_token
-        access = create_access_token(subject="user-1", roles=["platform_admin"])
+    def test_identity_endpoint_requires_bearer_token(self):
+        response = self.client.get("/api/v1/auth/me")
+        self.assertEqual(response.status_code, 401)
+
+    def test_valid_token_returns_operator_identity(self):
+        login = self.client.post(
+            "/api/v1/auth/token",
+            json={"email": "operator@example.test", "password": "a-long-test-password"},
+        )
+        token = login.json()["access_token"]
         response = self.client.get(
-            "/api/v1/auth/me", headers={"Authorization": f"Bearer {access}"}
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
         )
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["is_platform_admin"])
+        self.assertEqual(response.json(), {"email": "operator@example.test", "role": "operator"})
+
+    def test_tampered_token_is_rejected(self):
+        token = issue_access_token(
+            "operator@example.test", "operator", "test-only-secret-with-at-least-32-bytes"
+        )
+        with self.assertRaises(Exception):
+            verify_access_token(token + "x", "test-only-secret-with-at-least-32-bytes")
+
+    def test_expired_token_is_rejected(self):
+        token = issue_access_token(
+            "operator@example.test",
+            "operator",
+            "test-only-secret-with-at-least-32-bytes",
+            now=100,
+        )
+        with self.assertRaises(Exception):
+            verify_access_token(token, "test-only-secret-with-at-least-32-bytes", now=3700)
+
+    def test_missing_auth_configuration_fails_closed(self):
+        with patch.dict(os.environ, {"PICHO_AUTH_SECRET": ""}):
+            response = self.client.post(
+                "/api/v1/auth/token",
+                json={"email": "operator@example.test", "password": "a-long-test-password"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], "authentication_not_configured")
 
 
 if __name__ == "__main__":

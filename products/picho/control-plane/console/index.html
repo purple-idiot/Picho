@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <title>Picho Console</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="Picho home"><span class="brand-mark">p</span><span>picho<span class="brand-dot">.</span><small>HOSTING PLATFORM</small></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace"><span class="workspace-avatar">P</span><span><b id="workspace-name">Platform operations</b><small id="workspace-subtitle">Admin workspace</small></span><span class="chevron">⌄</span></div>
+      <div class="nav-label">OVERVIEW</div>
+      <nav id="navigation" aria-label="Main navigation"></nav>
+      <div class="sidebar-bottom"><div class="status-dot"></div><span>Control plane</span><b>Connected UI</b></div>
+      <div class="profile"><div class="profile-avatar">A</div><span><b>Account</b><small>Session integration pending</small></span><span class="more">···</span></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div class="breadcrumbs"><span>Picho</span><span>/</span><b id="crumb">Overview</b></div><div class="top-actions"><span class="env-pill"><i></i> PRODUCT UI</span><button class="icon-btn" aria-label="Notifications">♧</button><div class="profile-avatar small">A</div></div></header>
+      <section class="content">
+        <div class="page-heading"><div><div class="eyebrow" id="eyebrow">PLATFORM OPERATIONS</div><h1 id="page-title">Overview</h1><p id="page-description">A clear view of your Picho hosting platform.</p></div><div class="heading-actions" id="heading-actions"></div></div>
+        <div id="page-content"></div>
+        <footer>© Picho Hosting <span>·</span> Built by Purple Idiot</footer>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+  <script src="./picho-api.js"></script>
+  <script src="./picho-tickets.js"></script>
+  <script src="./picho-customer-home.js"></script>
+  <script src="./picho-notifications.js"></script>
+  <script src="./picho-sla.js"></script>
+  <script src="./picho-live-chat.js"></script>
+  <script src="./picho-mail.js"></script>
+</body>
+</html>

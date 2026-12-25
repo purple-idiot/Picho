@@ -1,0 +1,167 @@
+import os
+import unittest
+from contextlib import contextmanager
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from app.auth import issue_access_token
+from app.main import app
+from app.mail_dns import (
+    SELECTOR_PATTERN,
+    _dmarc_is_valid,
+    _dkim_encryption_key,
+    _spf_is_valid,
+    dkim_txt_matches,
+)
+
+SECRET = "test-only-secret-with-at-least-32-bytes"
+
+
+class MailDnsBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {
+            "PICHO_AUTH_SECRET": SECRET,
+            "PICHO_BOOTSTRAP_EMAIL": "operator@example.test",
+            "PICHO_BOOTSTRAP_PASSWORD": "test-only-password",
+            "PICHO_MAIL_HOSTNAME": "mx.picho.example",
+            "PICHO_MAIL_SPF_RECORD": "v=spf1 mx -all",
+        })
+        self.env.start()
+        self.client = TestClient(app)
+        self.tenant_id = str(uuid4())
+        self.headers = {"Authorization": "Bearer " + issue_access_token(
+            "mail-owner@example.test", "customer", SECRET, tenant_id=self.tenant_id)}
+
+    def tearDown(self):
+        self.client.close()
+        self.env.stop()
+
+    def test_dkim_dns_must_publish_the_generated_public_key(self):
+        expected = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"
+        self.assertTrue(dkim_txt_matches('v=DKIM1; k=rsa; p=' + expected, expected))
+        self.assertTrue(dkim_txt_matches('"v=DKIM1; p=' + expected + '"', expected))
+        self.assertFalse(dkim_txt_matches('v=DKIM1; p=DIFFERENT', expected))
+        self.assertFalse(dkim_txt_matches('v=DKIM1; p=', expected))
+
+    def test_spf_requires_one_complete_policy(self):
+        self.assertTrue(_spf_is_valid(["v=spf1 mx include:sender.example -all"]))
+        self.assertFalse(_spf_is_valid(["v=spf1 mx", "v=spf1 -all"]))
+        self.assertFalse(_spf_is_valid(["v=spf1 mx"]))
+        self.assertFalse(_spf_is_valid(["not-spf"]))
+
+    def test_dmarc_requires_one_valid_policy(self):
+        self.assertTrue(_dmarc_is_valid(["v=DMARC1; p=none; adkim=r"]))
+        self.assertTrue(_dmarc_is_valid(["v=DMARC1; p=reject"]))
+        self.assertFalse(_dmarc_is_valid(["v=DMARC1; p=invalid"]))
+        self.assertFalse(_dmarc_is_valid(["v=DMARC1; p=none", "v=DMARC1; p=reject"]))
+
+    def test_dkim_encryption_key_accepts_unpadded_urlsafe_base64(self):
+        import base64
+        raw = bytes(range(32))
+        encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        with patch.dict(os.environ, {"PICHO_MAIL_DKIM_ENCRYPTION_KEY": encoded}):
+            self.assertEqual(_dkim_encryption_key(), raw)
+
+    def test_dkim_selector_rejects_dot_and_edge_hyphens(self):
+        self.assertTrue(SELECTOR_PATTERN.fullmatch("picho-2026"))
+        self.assertFalse(SELECTOR_PATTERN.fullmatch("-picho"))
+        self.assertFalse(SELECTOR_PATTERN.fullmatch("picho.2026"))
+
+    def test_mail_dns_challenge_requires_authentication(self):
+        response = self.client.post("/api/v1/customer/mail/domains/" + str(uuid4()) + "/dns/challenge")
+        self.assertEqual(response.status_code, 401)
+
+    def test_dkim_generation_fails_closed_without_encryption_key(self):
+        with patch.dict(os.environ, {"PICHO_MAIL_DKIM_ENCRYPTION_KEY": ""}):
+            response = self.client.post(
+                "/api/v1/customer/mail/domains/" + str(uuid4()) + "/dkim",
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], "mail_dkim_encryption_key_not_configured")
+
+    def test_dns_status_requires_customer_role(self):
+        operator = {"Authorization": "Bearer " + issue_access_token(
+            "operator@example.test", "operator", SECRET)}
+        response = self.client.get(
+            "/api/v1/customer/mail/domains/" + str(uuid4()) + "/dns/status",
+            headers=operator,
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_dns_record_plan_is_tenant_scoped_and_never_contains_private_key(self):
+        domain_id = uuid4()
+        row = {
+            "domain_name": "customer.example",
+            "status": "verified",
+            "verification_token": "challenge-token",
+            "dkim_selector": "picho",
+            "dkim_public_key": "PUBLICKEY",
+            "dkim_status": "configured",
+        }
+
+        class Cursor:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def execute(self, query, params):
+                self.params = params
+            def fetchone(self):
+                return row
+
+        class Connection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def cursor(self):
+                return Cursor()
+
+        with patch("app.mail_dns.connect", return_value=Connection()):
+            response = self.client.get(
+                f"/api/v1/customer/mail/domains/{domain_id}/dns/records",
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result["domain"], "customer.example")
+        by_type = {(r["type"], r["name"]): r for r in result["records"]}
+        self.assertEqual(by_type[("MX", "customer.example")]["value"], "mx.picho.example.")
+        self.assertEqual(by_type[("TXT", "customer.example")]["value"], "v=spf1 mx -all")
+        self.assertIn(("TXT", "picho._domainkey.customer.example"), by_type)
+        self.assertNotIn("private_key", response.text)
+
+    def test_dns_record_plan_does_not_leak_other_tenant_domain(self):
+        domain_id = uuid4()
+
+        class Cursor:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def execute(self, query, params):
+                self.params = params
+            def fetchone(self):
+                return None
+
+        class Connection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def cursor(self):
+                return Cursor()
+
+        with patch("app.mail_dns.connect", return_value=Connection()):
+            response = self.client.get(
+                f"/api/v1/customer/mail/domains/{domain_id}/dns/records",
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

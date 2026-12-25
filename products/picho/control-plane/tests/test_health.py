@@ -32,14 +32,13 @@ class PichoHealthTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "database_unavailable")
         database_check.assert_called_once_with()
 
-    def test_platform_reports_operator_provisioning_enabled(self):
+    def test_platform_reports_provisioning_is_disabled(self):
         response = self.client.get("/api/v1/platform")
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["product"], "Picho Hosting")
         self.assertEqual(payload["hosting_modes"], ["shared", "dedicated"])
-        self.assertTrue(payload["customer_provisioning_enabled"])
-        self.assertEqual(payload["customer_provisioning_scope"], "platform_admin_operator_led_shared_static_beta")
+        self.assertFalse(payload["customer_provisioning_enabled"])
 
 
 if __name__ == "__main__":
