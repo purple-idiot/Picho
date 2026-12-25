@@ -179,10 +179,16 @@ def main() -> int:
 
                 # Exercise customer website metadata editing through the real panel.
                 customer.locator("[data-edit-site]").first.wait_for()
-                for value in ("Browser Acceptance Site Updated", site_slug + "-updated", "dedicated"):
-                    customer.once("dialog", lambda dialog, value=value: dialog.accept(value))
-                    customer.locator("[data-edit-site]").first.click()
-                customer.get_by_text("Browser Acceptance Site Updated", exact=True).wait_for()
+                edit_values = iter(("Browser Acceptance Site Updated", site_slug + "-updated", "dedicated"))
+                def accept_site_edit(dialog):
+                    dialog.accept(next(edit_values))
+                customer.on("dialog", accept_site_edit)
+                customer.locator("[data-edit-site]").first.click()
+                customer.wait_for_function(
+                    "() => document.querySelector('#picho-sites-list')?.textContent.includes('Browser Acceptance Site Updated')",
+                    timeout=15000,
+                )
+                customer.remove_listener("dialog", accept_site_edit)
                 site_slug = site_slug + "-updated"
 
                 # Verify the exact TXT challenge is visible, copyable, regenerable and removable while pending.
