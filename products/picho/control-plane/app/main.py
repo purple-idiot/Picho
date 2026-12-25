@@ -521,7 +521,7 @@ def customer_create_site(request: SiteRequest, identity: dict = Depends(customer
 def customer_update_site(site_id: UUID, request: SiteUpdateRequest,
                          identity: dict = Depends(customer_identity)) -> dict[str, object]:
     try:
-        result = update_site(identity["tenant_id"], str(site_id), request.name, request.slug, request.plan)
+        result = update_site(identity["tenant_id"], str(site_id), request.name, request.slug, request.plan, identity["sub"])
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(status_code=409, detail="site_slug_already_exists") from exc
     if result is None:
@@ -530,7 +530,7 @@ def customer_update_site(site_id: UUID, request: SiteUpdateRequest,
 
 @app.delete("/api/v1/customer/sites/{site_id}", tags=["customer sites"])
 def customer_delete_site(site_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    result = delete_empty_site(identity["tenant_id"], str(site_id))
+    result = delete_empty_site(identity["tenant_id"], str(site_id), identity["sub"])
     if result == "not_found":
         raise HTTPException(status_code=404, detail="site_not_found")
     if result == "has_dependencies":
@@ -539,7 +539,7 @@ def customer_delete_site(site_id: UUID, identity: dict = Depends(customer_identi
 
 @app.post("/api/v1/customer/sites/{site_id}/suspend", tags=["customer sites"])
 def customer_suspend_site(site_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    result = transition_site_status(identity["tenant_id"], str(site_id), "suspended")
+    result = transition_site_status(identity["tenant_id"], str(site_id), "suspended", identity["sub"])
     if result == "not_found":
         raise HTTPException(status_code=404, detail="site_not_found")
     if result != "suspended":
@@ -549,7 +549,7 @@ def customer_suspend_site(site_id: UUID, identity: dict = Depends(customer_ident
 
 @app.post("/api/v1/customer/sites/{site_id}/reactivate", tags=["customer sites"])
 def customer_reactivate_site(site_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    result = transition_site_status(identity["tenant_id"], str(site_id), "active")
+    result = transition_site_status(identity["tenant_id"], str(site_id), "active", identity["sub"])
     if result == "not_found":
         raise HTTPException(status_code=404, detail="site_not_found")
     if result != "active":
