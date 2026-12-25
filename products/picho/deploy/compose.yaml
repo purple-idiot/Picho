@@ -563,6 +563,7 @@ services:
       - "${PICHO_PUBLIC_HTTP_BIND:-0.0.0.0}:443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../control-plane/console:/srv/picho-web:ro
       - picho_caddy_data:/data
       - picho_caddy_config:/config
     networks:
