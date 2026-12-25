@@ -28,6 +28,11 @@ class CustomerIdentityTests(unittest.TestCase):
         self.session_validation.start()
         self.session_creation = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
         self.session_creation.start()
+        self.account_status = patch("app.main.set_customer_account_status", return_value={
+            "status": "updated", "customer_id": str(uuid4()), "previous_status": "active",
+            "account_status": "suspended", "revoked_sessions": 1,
+        })
+        self.account_status.start()
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -37,6 +42,7 @@ class CustomerIdentityTests(unittest.TestCase):
         self.resend_limit.stop()
         self.session_validation.stop()
         self.session_creation.stop()
+        self.account_status.stop()
         self.env.stop()
 
     def test_password_verifier_rejects_unbounded_or_malformed_parameters(self):
@@ -263,6 +269,37 @@ class CustomerIdentityTests(unittest.TestCase):
             headers={"Authorization":"Bearer "+token})
         self.assertEqual(response.status_code, 200)
         workspace.assert_called_once_with(tenant_id)
+
+    def test_operator_can_suspend_customer_account(self):
+        customer_id = uuid4()
+        token = issue_access_token("operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes")
+        response = self.client.patch(f"/api/v1/admin/customers/{customer_id}/status",
+            headers={"Authorization": "Bearer " + token},
+            json={"status": "suspended", "reason": "Abuse investigation"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["account_status"], "suspended")
+        self.account_status.assert_called_once_with(
+            str(customer_id), "suspended", "operator@example.test", "Abuse investigation"
+        )
+
+    def test_customer_cannot_change_account_status(self):
+        customer_id = uuid4()
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        response = self.client.patch(f"/api/v1/admin/customers/{customer_id}/status",
+            headers={"Authorization": "Bearer " + token},
+            json={"status": "suspended", "reason": "Abuse investigation"})
+        self.assertEqual(response.status_code, 403)
+        self.account_status.assert_not_called()
+
+    def test_account_status_change_requires_reason(self):
+        token = issue_access_token("operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes")
+        response = self.client.patch(f"/api/v1/admin/customers/{uuid4()}/status",
+            headers={"Authorization": "Bearer " + token},
+            json={"status": "closed", "reason": " "})
+        self.assertEqual(response.status_code, 422)
 
     @patch("app.main.list_customers")
     @patch("app.main.list_tenants")

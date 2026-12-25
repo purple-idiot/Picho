@@ -79,3 +79,19 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 **Commits:** migration `f3fd212f195d2c7c4be90ecc7fbf5e3a3a43c7d5`; session service `676854c22dbe88ddc0605816eeed2e8c866dc353`; auth enforcement `f232b37519f3219a501bde0a69918fd8642a0fae`; token session binding `b60df10731ca4ae989c3075d65d43b2d571620d9`; login/logout wiring and tests are in subsequent branch commits.
 
 **Current status:** implementation slice pushed; full CI qualification is pending. Account-state enforcement, password recovery, MFA, full permission matrix, session inventory UX and security runbook remain open. PH-12 is not complete.
+
+
+### Slice 2 — Customer account state and session invalidation
+
+**Implementation pushed to `feature/picho-hosting`:**
+- Migration `031_customer_account_lifecycle.sql` adds explicit `active`, `suspended` and terminal `closed` states, transition timestamps and a durable operator-reason audit table.
+- Customer authentication returns account state and blocks login for suspended or closed accounts after valid credentials are proven.
+- Persistent session validation checks that a customer is still active and still has membership in the session tenant. This check runs on every authenticated request; it does not rely only on the suspension endpoint's revocation update.
+- Operator-only API `PATCH /api/v1/admin/customers/{customer_id}/status` supports suspend, reactivate and close transitions. Suspension and closure revoke all active customer sessions in the same database transaction as the state change and audit event.
+- Reactivation does not restore previously revoked sessions; the customer must authenticate again. Closed accounts are terminal.
+- Admin customer listing now includes account state and last state-change timestamp.
+- Added API permission/validation tests and PostgreSQL lifecycle integration coverage for suspension, immediate session invalidation, blocked login, audit history and reactivation.
+
+**Scope boundary:** the operator identity remains the deployment-managed bootstrap credential configured through protected environment variables. Persistent operator account provisioning and lifecycle still need their own design and are not claimed complete by this slice.
+
+**Qualification:** pending CI run for migration upgrade/idempotency, API, PostgreSQL integration and browser regression. PH-12 remains IN PROGRESS.

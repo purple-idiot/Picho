@@ -70,15 +70,26 @@ def validate_session(session_id: str, identity: dict[str, Any]) -> None:
         with _connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """UPDATE picho_auth_sessions
+                    """UPDATE picho_auth_sessions AS s
                        SET last_seen_at = NOW()
-                     WHERE session_hash = %s
-                       AND subject = %s
-                       AND role = %s
-                       AND tenant_id IS NOT DISTINCT FROM %s::uuid
-                       AND revoked_at IS NULL
-                       AND expires_at > NOW()
-                    RETURNING session_hash""",
+                     WHERE s.session_hash = %s
+                       AND s.subject = %s
+                       AND s.role = %s
+                       AND s.tenant_id IS NOT DISTINCT FROM %s::uuid
+                       AND s.revoked_at IS NULL
+                       AND s.expires_at > NOW()
+                       AND (
+                           s.role <> 'customer'
+                           OR EXISTS (
+                               SELECT 1
+                                 FROM picho_customers c
+                                 JOIN picho_tenant_memberships m ON m.customer_id = c.id
+                                WHERE LOWER(c.email) = LOWER(s.subject)
+                                  AND m.tenant_id = s.tenant_id
+                                  AND c.account_status = 'active'
+                           )
+                       )
+                    RETURNING s.session_hash""",
                     (digest, identity.get("sub"), identity.get("role"), identity.get("tenant_id")),
                 )
                 valid = cursor.fetchone() is not None

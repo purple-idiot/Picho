@@ -57,7 +57,7 @@ def authenticate_customer(email: str, password: str) -> dict[str, Any] | None:
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute("""SELECT c.id AS customer_id,c.email,c.password_hash,
-                c.email_verified_at,t.id AS tenant_id
+                c.email_verified_at,c.account_status,t.id AS tenant_id
                 FROM picho_customers c JOIN picho_tenant_memberships m ON m.customer_id=c.id
                 JOIN picho_tenants t ON t.id=m.tenant_id WHERE LOWER(c.email)=LOWER(%s)
                 ORDER BY m.created_at ASC LIMIT 1""", (email.strip(),))
@@ -70,7 +70,8 @@ def authenticate_customer(email: str, password: str) -> dict[str, Any] | None:
     if not verify_password(password, record["password_hash"]):
         return None
     return {"sub":record["email"], "role":"customer", "tenant_id":str(record["tenant_id"]),
-        "customer_id":str(record["customer_id"]), "email_verified":record["email_verified_at"] is not None}
+        "customer_id":str(record["customer_id"]), "email_verified":record["email_verified_at"] is not None,
+        "account_status":record["account_status"]}
 
 def list_sites(tenant_id: str) -> list[dict[str, Any]]:
     with _connect() as connection:
@@ -165,7 +166,8 @@ def delete_empty_site(tenant_id: str, site_id: str, actor: str) -> str:
 def list_customers() -> list[dict[str, Any]]:
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("""SELECT c.id,c.email,c.created_at,COUNT(DISTINCT m.tenant_id) AS tenant_count
+            cursor.execute("""SELECT c.id,c.email,c.created_at,c.account_status,c.account_status_updated_at,
+                COUNT(DISTINCT m.tenant_id) AS tenant_count
                 FROM picho_customers c LEFT JOIN picho_tenant_memberships m ON m.customer_id=c.id
                 GROUP BY c.id ORDER BY c.created_at DESC""")
             return list(cursor.fetchall())

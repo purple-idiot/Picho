@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Secure account/session lifecycle, authorization and security controls |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation and customer account-state enforcement implemented; password recovery, MFA, operator identity lifecycle, permission matrix and runbook remain open |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -379,3 +379,12 @@ For each milestone, append:
 - **Kickoff documentation commit:** `6988d0e7d51b0b7842828cdd07947cf3f0dff5c9`.
 - **Next implementation slice:** persistent server-side sessions with immediate revocation, fail-closed validation, and migration/integration tests. Then account state, recovery, MFA and permission matrix.
 - **Qualification:** not yet run for PH-12 implementation; no PH-12 feature completion is claimed.
+
+
+#### PH-12 execution update — customer account state
+- Implemented migration 031 for active/suspended/closed customer account state and immutable transition history.
+- Added operator-only account-state API, login enforcement, per-request persistent-session enforcement, same-transaction session revocation and audit evidence.
+- Reactivation requires a fresh login; closed accounts cannot be reopened through this API.
+- PostgreSQL integration test covers suspension, old-session rejection, blocked login, audit attribution, reactivation and fresh login.
+- Operator identities remain deployment-managed bootstrap credentials; persistent operator identity lifecycle is still an open PH-12 requirement.
+- PH-12 remains IN PROGRESS pending CI qualification and the remaining password-reset, MFA, permissions and operational controls.

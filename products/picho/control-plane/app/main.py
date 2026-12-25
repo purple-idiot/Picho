@@ -31,6 +31,7 @@ from app.domains import create_domain, list_domains, list_all_domains, verify_do
 from app.publishing import enqueue_publication, publication_status, rollback_release
 from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit
 from app.sessions import create_session, revoke_session, revoke_all_sessions
+from app.account_lifecycle import set_customer_account_status
 from app.email_delivery import send_verification_email
 from app.tickets import (create_ticket, list_customer_tickets, list_admin_tickets, get_ticket, add_ticket_reply, update_ticket)
 from app.support_operations import notification_summary, list_notifications, retry_dead_notification
@@ -55,6 +56,11 @@ class TokenRequest(BaseModel):
 
 class CustomerEmailRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
+
+
+class CustomerAccountStatusRequest(BaseModel):
+    status: str = Field(pattern=r"^(active|suspended|closed)$")
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class CustomerRegistration(BaseModel):
@@ -440,6 +446,26 @@ def admin_customers(identity: dict = Depends(operator_identity)) -> list[dict[st
     return list_customers()
 
 
+@app.patch("/api/v1/admin/customers/{customer_id}/status", tags=["admin"])
+def admin_update_customer_status(
+    customer_id: UUID,
+    request: CustomerAccountStatusRequest,
+    identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    """Suspend, reactivate or permanently close a customer account."""
+    try:
+        result = set_customer_account_status(
+            str(customer_id), request.status, identity["sub"], request.reason.strip()
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid_customer_account_status") from exc
+    if result["status"] == "not_found":
+        raise HTTPException(status_code=404, detail="customer_not_found")
+    if result["status"] == "invalid_transition":
+        raise HTTPException(status_code=409, detail="customer_account_transition_not_allowed")
+    return result
+
+
 @app.get("/api/v1/admin/tenants", tags=["admin"])
 def admin_tenants(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
     return list_tenants()
@@ -527,6 +553,8 @@ def customer_token(request: TokenRequest, http_request: Request, response: Respo
                             headers={"WWW-Authenticate": "Bearer"})
     if not customer.get("email_verified"):
         raise HTTPException(status_code=403, detail="customer_email_verification_required")
+    if customer.get("account_status") != "active":
+        raise HTTPException(status_code=403, detail="customer_account_inactive")
     session_identity = {"sub": customer["sub"], "role": "customer", "tenant_id": customer["tenant_id"]}
     session_id = create_session(session_identity, TOKEN_TTL_SECONDS)
     token = issue_access_token(customer["sub"], "customer", secret,
