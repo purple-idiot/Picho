@@ -105,6 +105,28 @@ def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str) -
             return cursor.fetchone()
 
 
+def transition_site_status(tenant_id: str, site_id: str, target_status: str) -> str:
+    """Suspend an active site or reactivate a suspended site with a published release."""
+    if target_status not in {"active", "suspended"}:
+        raise ValueError("invalid_site_status_transition")
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT id,status,published_release_id FROM picho_sites
+                WHERE tenant_id=%s AND id=%s FOR UPDATE""", (tenant_id, site_id))
+            site = cursor.fetchone()
+            if site is None:
+                return "not_found"
+            if target_status == "suspended":
+                if site["status"] != "active":
+                    return "invalid_state"
+            elif site["status"] != "suspended" or site["published_release_id"] is None:
+                return "not_reactivatable"
+            cursor.execute("""UPDATE picho_sites SET status=%s
+                WHERE tenant_id=%s AND id=%s RETURNING id,status""",
+                (target_status, tenant_id, site_id))
+            return target_status
+
+
 def delete_empty_site(tenant_id: str, site_id: str) -> str:
     """Delete only a tenant-owned site with no domain, release, or publication dependencies."""
     with _connect() as connection:
