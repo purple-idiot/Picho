@@ -25,6 +25,7 @@ if str(CONTROL_PLANE_ROOT) not in sys.path:
     sys.path.insert(0, str(CONTROL_PLANE_ROOT))
 
 import psycopg
+from psycopg.rows import dict_row
 from aiosmtpd.controller import Controller
 from playwright.sync_api import sync_playwright
 
@@ -173,13 +174,13 @@ def main() -> int:
                     ) from exc
                 # Capture the authenticated workspace tenant before lifecycle assertions.
                 # The cleanup block also queries this value, but it runs only after the browser flow.
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute("SELECT id FROM picho_tenants WHERE slug=%s", (workspace_slug,))
                         tenant_row = cursor.fetchone()
                 if tenant_row is None:
                     raise AssertionError("Authenticated customer workspace has no persisted tenant row")
-                tenant_id = str(tenant_row[0])
+                tenant_id = str(tenant_row["id"])
                 customer.locator('button[data-page="sites"]').first.click()
                 customer.locator("#site-name").fill("Browser Acceptance Site")
                 customer.locator("#site-slug").fill(site_slug)
@@ -353,7 +354,7 @@ def main() -> int:
                         f"HTTP {retry_publish_response.status}, body={retry_publish_body!r}"
                     )
                 customer.locator("#toast").get_by_text("Publication queued").wait_for()
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute(
                             """
@@ -368,10 +369,10 @@ def main() -> int:
                         retry_job_state = cursor.fetchone()
                 if (
                     retry_job_state is None
-                    or retry_job_state[0] != "queued"
-                    or retry_job_state[1] != 0
-                    or retry_job_state[2] is not None
-                    or retry_job_state[3] != "queued"
+                    or retry_job_state["job_status"] != "queued"
+                    or retry_job_state["attempts"] != 0
+                    or retry_job_state["lease_token"] is not None
+                    or retry_job_state["publish_status"] != "queued"
                 ):
                     raise AssertionError(
                         "Customer retry API response was queued but persisted publication state is not claimable: "
@@ -404,7 +405,7 @@ def main() -> int:
                 customer.locator("#domain-site").select_option(label="Browser Acceptance Site Updated")
                 customer.locator("#picho-domain-form button[type=submit]").click()
                 customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
                 # Leave and re-enter Domains so this assertion is tied to a fresh page load and API read.
@@ -433,7 +434,7 @@ def main() -> int:
                 customer.locator("[data-verify-domain]").wait_for()
                 # DNS itself is covered with a mocked TXT resolver in the PostgreSQL journey test.
                 # This browser response verifies the re-check control and the subsequent UI refresh.
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
                 customer.route("**/api/v1/customer/domains/*/verify", lambda route: route.fulfill(
@@ -532,7 +533,7 @@ def main() -> int:
                 retry_row = customer.locator("#picho-deployment-list tr").filter(has_text="browser-retry-intent")
                 retry_row.wait_for()
                 retry_id = retry_row.locator("[data-edit-deployment]").get_attribute("data-edit-deployment")
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute(
                             """
@@ -544,7 +545,7 @@ def main() -> int:
                             (retry_id,),
                         )
                         forced_status = cursor.fetchone()
-                        if forced_status is None or forced_status[0] != "failed":
+                        if forced_status is None or forced_status["status"] != "failed":
                             raise AssertionError(f"Could not prepare failed deployment retry fixture: {forced_status!r}")
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/deployments?limit=100")
@@ -651,7 +652,7 @@ def main() -> int:
                 alert_row.get_by_text("resolved", exact=False).wait_for()
 
                 sync_alerts([alert_condition])
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute(
                             "UPDATE picho_mail_ops_alerts SET notification_status='dead' WHERE alert_key=%s",
@@ -667,12 +668,12 @@ def main() -> int:
                 browser.close()
         finally:
             try:
-                with psycopg.connect() as connection:
+                with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute("SELECT id FROM picho_tenants WHERE slug=%s", (workspace_slug,))
                         row = cursor.fetchone()
                         if row:
-                            tenant_id = row[0]
+                            tenant_id = row["id"]
                         if tenant_id:
                             cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (tenant_id,))
                         cursor.execute("DELETE FROM picho_customers WHERE email=%s", (email,))
