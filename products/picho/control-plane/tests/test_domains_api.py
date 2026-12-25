@@ -76,6 +76,36 @@ class CustomerDomainApiTests(unittest.TestCase):
         response = self.client.delete(f"/api/v1/customer/domains/{uuid4()}", headers=self.headers)
         self.assertEqual(response.status_code, 409)
 
+    @patch("app.main.disable_customer_domain")
+    def test_customer_can_disable_verified_domain_with_tenant_scope(self, disable):
+        domain_id = uuid4()
+        disable.return_value = {"id": str(domain_id), "status": "disabled"}
+        response = self.client.post(f"/api/v1/customer/domains/{domain_id}/disable",
+                                    headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        disable.assert_called_once_with(self.tenant_id, domain_id, "customer@example.test")
+
+    @patch("app.main.delete_disabled_domain", return_value=True)
+    def test_customer_can_delete_disabled_domain_with_tenant_scope(self, delete_domain):
+        domain_id = uuid4()
+        response = self.client.delete(f"/api/v1/customer/domains/{domain_id}/disabled",
+                                      headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        delete_domain.assert_called_once_with(self.tenant_id, domain_id, "customer@example.test")
+
+    @patch("app.main.delete_disabled_domain", return_value=False)
+    def test_customer_cannot_delete_domain_without_disabling(self, delete_domain):
+        response = self.client.delete(f"/api/v1/customer/domains/{uuid4()}/disabled",
+                                      headers=self.headers)
+        self.assertEqual(response.status_code, 409)
+
+    def test_domain_disable_and_disabled_delete_require_customer_identity(self):
+        domain_id = uuid4()
+        self.assertEqual(self.client.post(
+            f"/api/v1/customer/domains/{domain_id}/disable").status_code, 401)
+        self.assertEqual(self.client.delete(
+            f"/api/v1/customer/domains/{domain_id}/disabled").status_code, 401)
+
     def test_customer_domain_recovery_routes_require_customer_identity(self):
         domain_id = uuid4()
         self.assertEqual(self.client.delete(f"/api/v1/customer/domains/{domain_id}").status_code, 401)
