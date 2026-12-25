@@ -175,20 +175,14 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertTrue(payload["tenant_id"])
 
     @patch("app.main.send_verification_email")
-    @patch("app.main.create_customer_pending_verification")
-    def test_registration_creates_pending_account_without_session(self, create, send_email):
-        tenant_id = str(uuid4())
-        create.return_value = ({"customer_id":str(uuid4()), "email":"customer@example.test",
-            "tenant_id":tenant_id, "tenant_name":"Acme Workspace", "tenant_slug":"acme",
-            "role":"customer"}, "one-time-test-token-value")
+    def test_public_customer_registration_is_disabled(self, send_email):
         response = self.client.post("/api/v1/customers/register", json={
             "email":"customer@example.test", "password":"long-customer-password",
             "workspace_name":"Acme Workspace", "workspace_slug":"acme"
         })
-        self.assertEqual(response.status_code, 202)
-        self.assertEqual(response.json()["status"], "verification_required")
-        self.assertNotIn("access_token", response.json())
-        send_email.assert_called_once_with("customer@example.test", "one-time-test-token-value")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["detail"], "customer_self_registration_disabled")
+        send_email.assert_not_called()
 
     @patch("app.main.verify_customer_email_token", return_value=True)
     def test_verification_consumes_token_and_confirms_email(self, verify):
@@ -199,12 +193,14 @@ class CustomerIdentityTests(unittest.TestCase):
         verify.assert_called_once_with("a-valid-test-verification-token")
 
     @patch("app.main.authenticate_customer", return_value={
-        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":False})
-    def test_customer_login_is_blocked_until_email_verified(self, authenticate):
-        response = self.client.post("/api/v1/customers/token", json={
+        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":False,
+        "account_status":"active"})
+    def test_active_customer_can_login_without_email_verification(self, authenticate):
+        response = self.client.post("/api/v1/auth/login", json={
             "email":"customer@example.test","password":"long-customer-password"})
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json()["detail"], "customer_email_verification_required")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["role"], "customer")
+        self.assertIn("access_token", response.json())
 
     @patch("app.main.authenticate_customer", return_value={
         "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":True,
