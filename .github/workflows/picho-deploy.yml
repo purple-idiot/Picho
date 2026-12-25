@@ -81,4 +81,4 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$VM_USER@$VM_HOST" \
-            "bash ~/Picho/products/picho/deploy/ops/deploy-release.sh '$GITHUB_SHA'"
+            "set -eu; cd ~/Picho; test \"\$(git branch --show-current)\" = feature/picho-hosting; test -z \"\$(git status --porcelain)\"; git fetch --no-tags origin feature/picho-hosting; git merge --ff-only '$GITHUB_SHA'; bash products/picho/deploy/ops/deploy-release.sh '$GITHUB_SHA'"
