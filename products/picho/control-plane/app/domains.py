@@ -114,6 +114,40 @@ def regenerate_domain_token(tenant_id: str, domain_id: UUID, actor: str) -> dict
             return record
 
 
+def disable_customer_domain(tenant_id: str, domain_id: UUID, actor: str) -> dict[str, Any] | None:
+    """Disable verified customer routing before allowing a verified domain to be removed."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""UPDATE picho_domains SET status='disabled'
+                WHERE tenant_id=%s AND id=%s AND status='verified'
+                RETURNING id,tenant_id,hostname,status""", (tenant_id, str(domain_id)))
+            record = cursor.fetchone()
+            if record is None:
+                return None
+            cursor.execute("""INSERT INTO picho_domain_audit
+                (domain_id,tenant_id,hostname,action,actor)
+                VALUES (%s,%s,%s,'customer_domain_disabled',%s)""",
+                (str(domain_id), record["tenant_id"], record["hostname"], actor))
+            return record
+
+
+def delete_disabled_domain(tenant_id: str, domain_id: UUID, actor: str) -> bool:
+    """Remove a customer-owned domain only after routing has been disabled."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""DELETE FROM picho_domains
+                WHERE tenant_id=%s AND id=%s AND status='disabled'
+                RETURNING id,tenant_id,hostname""", (tenant_id, str(domain_id)))
+            record = cursor.fetchone()
+            if record is None:
+                return False
+            cursor.execute("""INSERT INTO picho_domain_audit
+                (domain_id,tenant_id,hostname,action,actor)
+                VALUES (%s,%s,%s,'disabled_domain_deleted',%s)""",
+                (str(domain_id), record["tenant_id"], record["hostname"], actor))
+            return True
+
+
 def delete_pending_domain(tenant_id: str, domain_id: UUID, actor: str) -> bool:
     """Delete only an unverified domain owned by the authenticated tenant."""
     with _connect() as connection:
