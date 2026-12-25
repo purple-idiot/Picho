@@ -1,0 +1,327 @@
+# Picho Hosting — Production Readiness Master Plan
+
+**Plan ID:** PICHO-PROD-READINESS-2026-01  
+**Repository:** `purple-idiot/Picho`  
+**Execution branch:** `feature/picho-hosting`  
+**Baseline HEAD at plan creation:** `3d3adf5f3b88e980a63f01d7adbd3ac7b68cab8f`  
+**Protected branch:** `main` — do not modify or merge into it as part of this programme.  
+**Status:** Approved execution baseline; milestones are not complete until their acceptance gates pass.
+
+This document is the authoritative continuation record for the Picho production-readiness programme. It is deliberately committed to the repository so work can continue across chats without relying on conversational history. Update this document after every milestone, material discovery, commit and CI run.
+
+## 1. Mission and completion standard
+
+Deliver a secure, reliable, commercially operable hosting platform with customer and operator experiences for website hosting, domains/DNS/TLS, business email, billing, support, backup/recovery and platform operations.
+
+“Industry-standard” is an acceptance target, not a claim based on feature presence. Picho may be declared production-ready only after all mandatory milestones below are implemented, independently tested, documented and evidenced. Any external dependency that cannot be qualified in the repository (for example, public DNS, SMTP reputation, payment-provider settlement, or a real restore target) must have an explicit operational acceptance test and evidence. A feature must not be marked complete merely because an API, database table, mock, placeholder, or UI control exists.
+
+## 2. Execution invariants — no exceptions
+
+1. Work only in `purple-idiot/Picho`, branch `feature/picho-hosting`.
+2. Do not modify, push to, reset, merge into, or otherwise disturb `main`.
+3. Do not resume Picho work in `purple-idiot/purpleidiot`. That repository is not the Picho execution repository.
+4. Verify the branch name and current HEAD before every work session and before every push. Use expected-old-SHA protection for ref updates.
+5. Preserve existing customer data, tenant boundaries, published sites, mailboxes, audit records and migration compatibility. Destructive schema or resource changes require explicit safe lifecycle design, backup/rollback strategy and tests.
+6. No placeholder controls, fake success messages, mocked production paths, dead buttons, or undocumented manual database edits as a substitute for product functionality.
+7. Every customer-visible action must be backed by an authorized API, tenant-scoped persistence, clear error handling, auditability where appropriate, and browser acceptance coverage.
+8. Every milestone must have written acceptance criteria before implementation and must pass its full test/CI gate before being marked complete.
+9. Fix failures and regressions before advancing. Do not skip, defer silently, waive, or relabel a failed acceptance criterion. If an external prerequisite blocks a test, record the blocker and keep the milestone open.
+10. Do not claim a capability is production-qualified based solely on unit tests. Use database integration, security, browser, deployment/Compose and operational tests appropriate to the feature.
+11. Do not invent test results, deployment evidence, commits, environment state, or provider capabilities. Report only observed evidence.
+12. Update this plan and the product README/docs when scope, implementation status, test evidence, dependencies or acceptance outcomes change.
+13. Commit and push each completed milestone (or a clearly bounded implementation slice when a milestone is too large), preserving traceability. A slice is not milestone completion.
+14. No production launch, public onboarding or commercial readiness declaration before PH-20 passes and all mandatory external acceptance evidence is recorded.
+
+## 3. Baseline and known findings
+
+The initial broad audit found a substantial existing foundation: FastAPI/PostgreSQL control plane, tenant/customer records, static website release storage and publishing, custom-domain verification, Caddy TLS integration, customer/operator consoles, support tickets, SLA lifecycle and live chat, mail control-plane/provisioning foundations, Postfix/Dovecot/Rspamd integration work, migration tooling, backup scripts and automated CI.
+
+Known gaps or qualification needs include:
+- Customer resource lifecycle is incomplete: domain TXT instructions and regeneration, customer domain deletion (including verified domains with safe safeguards), website edit/delete, and complete release/deployment lifecycle UX are not consistently exposed end-to-end.
+- Authentication lifecycle gaps include persistent session revocation/logout, MFA, secure password recovery and account suspension/deactivation enforcement.
+- Dynamic application workload execution is currently disabled; static hosting must not be represented as dynamic hosting.
+- Billing/subscription/payment lifecycle is missing or not qualified.
+- Mail production acceptance remains pending, including real inbound/outbound delivery, DNS alignment, abuse and spam tests, monitoring and recovery.
+- Backup scripts exist, but successful independent restore and disaster-recovery evidence is required.
+- Resource quota enforcement, abuse controls, infrastructure monitoring and operational qualification need completion.
+- Existing UI/API/documentation claims must be reconciled against real, tested behaviour.
+
+The current branch baseline includes P0.1 capability truthfulness, P0.2 migration documentation, P0.3 locked/checksum-verified migration runner, and P0.4 initial token/password verification hardening. Confirm current CI status for the baseline and retain the evidence in this file before treating those slices as qualified.
+
+## 4. Milestone register
+
+Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FAIL**. Only PASS means the milestone is complete. At plan creation, the new milestones are NOT STARTED; earlier work is recorded as existing foundation, not assumed to satisfy these acceptance gates.
+
+| Milestone | Name | Initial status | Required outcome |
+|---|---|---|---|
+| PH-11 | Customer Resource Lifecycle Management | NOT STARTED | Complete customer lifecycle management for websites, domains, releases and deployment resources |
+| PH-12 | Identity, Access and Security Lifecycle | NOT STARTED | Secure account/session lifecycle, authorization and security controls |
+| PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
+| PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
+| PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
+| PH-16 | Billing and Commercial Lifecycle | NOT STARTED | Plans, subscriptions, payments, invoices, renewals and account state integration |
+| PH-17 | Backup, Restore and Disaster Recovery | NOT STARTED | Tested backup/restore, retention, off-site protection and recovery objectives |
+| PH-18 | Observability and Platform Operations | NOT STARTED | Metrics, logs, traces where appropriate, alerting, capacity and incident operations |
+| PH-19 | Customer and Operator Experience Completion | NOT STARTED | Coherent, accessible and complete customer/admin workflows across all product areas |
+| PH-20 | Independent Production Qualification | NOT STARTED | End-to-end, security, load, recovery and operational acceptance with evidence |
+
+## 5. Detailed milestone definitions
+
+### PH-11 — Customer Resource Lifecycle Management
+
+**Objective:** Make every customer-created hosting resource manageable from the customer panel, with safe APIs and complete lifecycle semantics.
+
+**Scope**
+- Websites: list, view details, edit allowed metadata/settings, change supported plan/settings, suspend/reactivate where supported, delete with explicit confirmation and safe cleanup/retention semantics.
+- Domains: list and show hostname, linked website, status, timestamps, DNS instructions, exact TXT record owner/name/type/value, and copy controls; regenerate pending verification challenge and show the new value immediately; re-check verification; edit supported association/settings; safely detach/delete pending and verified domains with clear preconditions and warnings.
+- Releases: list release history and status; upload, publish, select/rollback; define safe deletion/retention rules for live and historical releases; show actionable failure states.
+- Deployments: show intent/execution state, edit/retry/cancel where valid, and distinguish queued intent from actual build/deployment execution.
+- Ensure tenant ownership is checked in every read/write/delete path. Prevent deletion of a site with live domain/release dependencies unless an explicit, safe detach/retire workflow is completed.
+- Add operator visibility and audited support actions where required.
+- Replace all placeholder buttons and static copy that contradicts implemented capability.
+
+**Acceptance**
+- API tests cover create/read/update/delete and lifecycle transitions, authorization, tenant-crossing attempts, not-found/conflict states, concurrency and audit events.
+- Database integration tests validate cascades/restrictive dependencies, transaction rollback and data retention.
+- Browser tests prove all actions work from the customer panel, including TXT display/copy/regeneration, verification refresh, edit and delete confirmations.
+- No orphaned DNS/TLS routing, published release pointer, artifact or tenant data after lifecycle operations; cleanup is deterministic and observable.
+- Documentation and OpenAPI reflect actual behaviour.
+
+### PH-12 — Identity, Access and Security Lifecycle
+
+**Objective:** Complete secure customer/operator identity and session lifecycle.
+
+**Scope**
+- Persistent sessions with unique identifiers, expiry, logout and individual/all-session revocation.
+- Enforce account active/suspended/closed states at authentication and authorization boundaries.
+- Secure password reset/recovery with short-lived single-use hashed tokens, anti-enumeration behaviour, rate limits and notifications.
+- MFA for operator accounts at minimum and customer MFA support; recovery codes and secure factor reset/recovery.
+- Role and permission matrix for customer, tenant member, support operator and platform administrator; least privilege and tenant isolation.
+- Secret/key rotation procedures, token/session invalidation semantics, security event audit trail.
+- Rate-limit expiry/retention cleanup and abuse protections.
+- Security headers, CSRF/origin protections where applicable, secure cookies/storage, input validation and dependency vulnerability controls.
+
+**Acceptance**
+- Tests cover session expiry/revocation/logout, password reset replay/expiry, MFA enrollment/challenge/recovery, suspension, role escalation attempts, cross-tenant access and brute-force/rate-limit behaviour.
+- Security tests fail closed on database/session-store errors.
+- Operator actions and sensitive customer account changes are auditable.
+- Threat model and security runbook updated; no unresolved critical/high security finding without an approved, documented compensating control (such a finding blocks PASS).
+
+### PH-13 — Hosting Runtime and Workload Platform
+
+**Objective:** Deliver real, isolated hosting execution and deployment rather than accepting deployment intents only.
+
+**Scope**
+- Define and implement supported runtime catalogue and version lifecycle (static, Node.js and Python at minimum if product commitments retain these runtimes).
+- Build/deploy pipeline from supported source/artifact input through validation, build, release and activation.
+- Per-tenant isolation, non-root execution, filesystem/network boundaries, resource limits, process supervision and secrets handling.
+- Enforce storage, bandwidth, CPU, memory, build and concurrency quotas; provide usage accounting.
+- Health checks, restart policy, deployment rollback and failed-build diagnostics.
+- Operator controls for runtime availability, maintenance and abuse suspension.
+- Keep static publishing robust and independently qualified.
+
+**Acceptance**
+- End-to-end tests deploy representative applications for every advertised runtime and verify public HTTPS behaviour.
+- Isolation tests attempt cross-tenant filesystem, network, secret and process access and demonstrate denial.
+- Quota and abuse tests prove hard enforcement, not just metadata display.
+- Deployment failure, rollback, restart and node/service interruption tests pass.
+- Documentation, pricing and UI list only actually supported runtimes.
+
+### PH-14 — Domains, DNS and TLS Operations
+
+**Objective:** Provide a complete and safe domain lifecycle and reliable TLS operations.
+
+**Scope**
+- Customer domain add, verify, reverify, token regeneration, edit/association, detach and delete flows.
+- DNS record guidance and management model (A/AAAA/CNAME/TXT/MX and required mail records), with provider integration only where supported and accurately disclosed.
+- DNS propagation/readiness diagnostics, conflicting-record detection and actionable instructions.
+- TLS issuance, renewal, expiry monitoring, certificate status, retry/recovery and safe domain removal.
+- Domain uniqueness, ownership, tenant isolation, audit and operator override controls.
+- Document registrar delegation and external DNS workflows.
+
+**Acceptance**
+- Automated tests cover supported record validation, verification challenge rotation, ownership, duplicate/conflict handling and lifecycle transitions.
+- Staging/public-DNS tests demonstrate real challenge visibility and verification.
+- TLS tests demonstrate issuance, renewal, failure recovery and removal behaviour with evidence.
+- No claim of automatic DNS changes unless a provider integration actually performs and verifies them.
+
+### PH-15 — Production Mail Hosting
+
+**Objective:** Qualify business email as a real production service, not only control-plane records and containers.
+
+**Scope**
+- Complete Postfix SMTP reception/submission/outbound delivery and policy.
+- Complete Dovecot IMAP, mailbox authentication, LMTP and mailbox storage.
+- Rspamd spam/virus policy as supported, DKIM signing and verification.
+- Mailbox create/edit/quota/suspend/restore/delete lifecycle and provisioning reconciliation.
+- SPF, DKIM, DMARC, MX, PTR/rDNS and TLS alignment; bounce and complaint processing.
+- Queue monitoring, retries, dead-letter handling, abuse controls, rate limits and operator workflows.
+- Roundcube/webmail customer integration, mailbox authentication and session security.
+- Mail backups, restore and retention.
+
+**Acceptance**
+- Real external inbound and outbound delivery tests with evidence from independent mailboxes/providers.
+- Verify SPF, DKIM and DMARC alignment on delivered messages; verify MX/PTR/TLS and DNS.
+- Test spam positives/false positives, bounces, retries, queue recovery, mailbox quota and abuse cases.
+- Customer/operator browser flows pass for mailbox lifecycle and webmail.
+- PH-MAIL-08 production acceptance checklist passes; until then mail is not labelled production-qualified.
+
+### PH-16 — Billing and Commercial Lifecycle
+
+**Objective:** Implement a complete commercial account lifecycle.
+
+**Scope**
+- Product plans, feature/limit entitlements, pricing and versioned plan changes.
+- Subscription creation, upgrade/downgrade, renewal, cancellation and proration policy.
+- Payment-provider integration, payment intent/order, webhook signature verification, idempotency and reconciliation.
+- Invoices, receipts, tax fields and customer billing history.
+- Failed payment retry/dunning, grace periods, suspension and reactivation.
+- Usage metering and quota enforcement integration for sites, runtimes, storage, bandwidth and mailboxes.
+- Operator refunds/adjustments with permissions and audit.
+
+**Acceptance**
+- Sandbox integration tests cover successful, failed, duplicate, delayed and out-of-order payment events.
+- Billing records reconcile against provider events and immutable invoice history.
+- Entitlement enforcement is tested at API and runtime boundaries.
+- Customer and operator billing journeys pass browser acceptance.
+- No real charges in test environments; production provider credentials and compliance prerequisites are documented separately.
+
+### PH-17 — Backup, Restore and Disaster Recovery
+
+**Objective:** Prove that customer and platform data can be recovered.
+
+**Scope**
+- Inventory all state: PostgreSQL, uploaded archives, published releases, mailboxes, configuration, keys/secrets and operational metadata.
+- Define RPO/RTO per service, retention, encryption, off-site/independent storage and access controls.
+- Automated backup schedules, integrity checks, monitoring and failure alerts.
+- Point-in-time database recovery where supported, artifact restore, mailbox restore and full-service recovery runbooks.
+- Restore into isolated environment and validate data/application consistency.
+- Document backup deletion/retention and customer data lifecycle alignment.
+
+**Acceptance**
+- Successful timed restore drills for database, website artifacts/releases and mail data.
+- Evidence records restore duration, data-loss window, integrity and service validation.
+- Backup corruption, missing credentials and destination outage alerts tested.
+- Recovery runbook is executable by an operator other than its author.
+
+### PH-18 — Observability and Platform Operations
+
+**Objective:** Make the platform measurable, diagnosable and operable.
+
+**Scope**
+- Service and infrastructure metrics: availability, latency, errors, saturation, queue depth, storage, resource use and capacity.
+- Structured logs with correlation/request IDs and secret/PII redaction.
+- Distributed tracing where service topology warrants it.
+- SLOs, alert thresholds, alert routing, deduplication, acknowledgement, escalation and maintenance suppression.
+- Health/readiness checks and dependency status.
+- Incident response, on-call, maintenance, capacity planning and status communication runbooks.
+- Monitor backup, mail delivery, provisioning, deployment, billing webhooks and TLS renewal.
+
+**Acceptance**
+- Injected failures trigger actionable alerts and are visible in dashboards.
+- Alert noise, deduplication, acknowledgement and recovery lifecycle tested.
+- No secrets or sensitive customer content leak into logs/metrics.
+- Documented SLOs and runbooks exist for all production-critical services.
+
+### PH-19 — Customer and Operator Experience Completion
+
+**Objective:** Ensure the customer and operator panels expose all qualified product functionality coherently.
+
+**Scope**
+- Complete customer onboarding, workspace/profile, websites, releases, deployments, domains/DNS/TLS, mail, billing, support tickets, live chat, notifications and security settings.
+- Complete operator customer/tenant/resource management, mail operations, billing operations, abuse/security, support/SLA, service health, audit and recovery workflows.
+- Accessible responsive layouts, keyboard navigation, clear validation, loading/empty/error/success states and confirmation for destructive operations.
+- Remove stale notices, dead controls, misleading feature claims and inconsistent terminology.
+- Provide contextual help and customer-facing operational status.
+
+**Acceptance**
+- Browser acceptance covers primary and failure journeys for each role and each product area.
+- Accessibility checks and responsive viewport tests pass.
+- Every visible control has a verified action or is explicitly disabled with a truthful explanation.
+- UI content matches backend capability flags and documentation.
+
+### PH-20 — Independent Production Qualification
+
+**Objective:** Establish evidence-based readiness and release approval.
+
+**Scope**
+- Independent review of architecture, threat model, tenant isolation, authorization, data lifecycle and secrets.
+- Full unit, database integration, API contract, browser E2E, Compose/deployment and migration upgrade tests.
+- Load, soak, resource exhaustion, concurrency, failure injection and recovery tests.
+- External DNS/TLS, mail deliverability, payment sandbox and backup restore acceptance.
+- Dependency/license/security scan and remediation of findings.
+- Production runbooks, incident response, support operations, customer terms, privacy/data retention, service limits and status communications.
+- Release checklist, rollback plan and explicit go/no-go record.
+
+**Acceptance**
+- All prior milestones are PASS with linked commits and test evidence.
+- No open critical/high security or data-loss defects.
+- Load and soak results meet documented capacity/SLO targets.
+- Recovery objectives are demonstrated.
+- External service acceptance evidence is recorded.
+- Independent reviewer signs the qualification report.
+- Production launch is explicitly approved; otherwise status remains BLOCKED/FAIL.
+
+## 6. Cross-milestone engineering requirements
+
+Every milestone must consider:
+- API schemas, authorization, validation, idempotency and error contracts.
+- PostgreSQL migrations, transaction boundaries, indexes, rollback/upgrade safety and least-privilege DB roles.
+- Tenant isolation and data lifecycle.
+- Audit logging and operational observability.
+- Customer/admin UI and accessibility.
+- Security, abuse, privacy and secret handling.
+- Documentation, configuration examples and upgrade instructions.
+- Automated regression tests and CI coverage.
+- Backup/restore implications and operational runbooks.
+
+## 7. Standard milestone workflow
+
+For each milestone, follow this exact sequence:
+
+1. Verify repository, branch, HEAD and working tree/remote state.
+2. Read this plan and all relevant implementation, tests, migrations, docs and UI files.
+3. Produce a gap matrix: requirement, existing implementation, missing work, risk, test evidence.
+4. Define acceptance tests before implementation.
+5. Implement the smallest coherent vertical slice without weakening acceptance criteria.
+6. Add/update migrations and upgrade/fresh-install tests where needed.
+7. Add unit, API, PostgreSQL integration, security and browser tests as appropriate.
+8. Run the complete relevant CI workflow; inspect job-level results and logs.
+9. Perform regression and adversarial review, including tenant-boundary and destructive-operation cases.
+10. Update README/docs and this plan with actual status, commit SHA, workflow run URL, job outcomes and any external evidence.
+11. Commit and push to `feature/picho-hosting` using expected-old-SHA protection.
+12. Mark PASS only after every acceptance criterion is evidenced. Otherwise keep IN PROGRESS/BLOCKED/FAIL and continue remediation.
+
+## 8. Chat-to-chat continuation protocol
+
+At the start of every new chat:
+1. Open this file first: `products/picho/docs/PRODUCTION-READINESS-MASTER-PLAN.md`.
+2. Verify the live `feature/picho-hosting` branch HEAD and compare it with the recorded baseline/last completed commit.
+3. Read the latest milestone status and the last execution log below.
+4. Inspect the referenced commit and CI run rather than trusting conversational summaries.
+5. Resume the first milestone that is not PASS. Do not jump ahead or change scope without updating this plan.
+6. Never repeat completed work unless regression or new evidence requires it.
+7. Never treat chat history as the source of truth; this committed file and repository evidence are authoritative.
+
+## 9. Execution log and current checkpoint
+
+### Plan creation
+- Plan baseline branch: `feature/picho-hosting`
+- Baseline HEAD verified: `3d3adf5f3b88e980a63f01d7adbd3ac7b68cab8f`
+- Current active milestone: **PH-11 — Customer Resource Lifecycle Management**
+- New milestone register: PH-11 through PH-20 are NOT STARTED at plan creation.
+- Existing P0.1–P0.4 changes are present in the baseline; PH-20 must independently verify their complete qualification evidence.
+- Next action: perform the PH-11 gap matrix against current customer/domain/site/release/deployment APIs, PostgreSQL schema, console implementation and browser tests. Implement and qualify PH-11 before starting PH-12.
+
+### Append-only milestone completion record
+For each milestone, append:
+- Status and date
+- Commit SHA and changed files
+- CI workflow/run URL and every job result
+- Test counts and skipped tests
+- Security/regression review findings
+- External acceptance evidence
+- Remaining blockers (must be empty for PASS)
+- Reviewer/qualification result
+
+**Current programme status: IN PROGRESS — no production-readiness claim.**
