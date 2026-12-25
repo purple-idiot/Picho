@@ -24,7 +24,7 @@ from app.auth import (
     issue_access_token,
 )
 from app.deployments import create_deployment, get_deployment, list_deployments, list_all_deployments, count_all_deployments
-from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_site, update_site, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
+from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_site, update_site, delete_empty_site, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
 from app.schemas import DeploymentRequest
 from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
 from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, disable_customer_domain, delete_disabled_domain, admin_delete_domain
@@ -510,6 +510,15 @@ def customer_update_site(site_id: UUID, request: SiteUpdateRequest,
     if result is None:
         raise HTTPException(status_code=404, detail="site_not_found")
     return result
+
+@app.delete("/api/v1/customer/sites/{site_id}", tags=["customer sites"])
+def customer_delete_site(site_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
+    result = delete_empty_site(identity["tenant_id"], str(site_id))
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="site_not_found")
+    if result == "has_dependencies":
+        raise HTTPException(status_code=409, detail="site_has_domains_releases_or_publication_jobs")
+    return {"deleted": True, "site_id": str(site_id)}
 
 @app.post("/api/v1/customer/tickets", status_code=201, tags=["customer support"])
 def customer_create_ticket(request: TicketCreateRequest, identity: dict = Depends(customer_identity)) -> dict[str, object]:
