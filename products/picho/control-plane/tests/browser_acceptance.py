@@ -270,10 +270,11 @@ def main() -> int:
 
                 # Exercise a real publication failure, customer retry, and successful worker completion.
                 from app.publishing import claim_publication, complete_publication, extract_release, fail_publication
-                job = claim_publication("picho-browser-acceptance")
-                if job is None:
-                    raise AssertionError("Browser-triggered publication was not claimable")
-                fail_publication(job, "simulated_browser_failure")
+                for attempt in range(3):
+                    job = claim_publication("picho-browser-acceptance-attempt-" + str(attempt + 1))
+                    if job is None:
+                        raise AssertionError("Browser-triggered publication attempt " + str(attempt + 1) + " was not claimable")
+                    fail_publication(job, "simulated_browser_failure")
                 customer.locator("#picho-refresh-releases").click()
                 retry_button = customer.locator("[data-publish-release]").filter(has_text="Retry publication")
                 retry_button.wait_for()
