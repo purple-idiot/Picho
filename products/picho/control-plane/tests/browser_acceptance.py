@@ -226,6 +226,11 @@ def main() -> int:
                 customer.once("dialog", lambda dialog: dialog.accept())
                 domain_row.locator("[data-regenerate-domain]").click()
                 customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
+                customer.wait_for_function(
+                    "(original) => { const node = document.querySelector(\"#picho-domain-list code\"); return node && node.textContent.trim() !== original; }",
+                    arg=original_txt_value,
+                    timeout=15000,
+                )
                 rotated_txt_value = customer.locator("#picho-domain-list code").first.inner_text()
                 if rotated_txt_value == original_txt_value:
                     raise AssertionError("TXT regeneration retained the old verification token")
