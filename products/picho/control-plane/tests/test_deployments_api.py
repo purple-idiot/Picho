@@ -106,5 +106,95 @@ class PichoDeploymentApiTests(unittest.TestCase):
         listing.assert_called_once_with("operator@example.test", 50)
 
 
+    @patch("app.main.update_deployment")
+    def test_edit_queued_deployment_is_tenant_scoped(self, update):
+        deployment_id = uuid4()
+        update.return_value = {"id": str(deployment_id), "status": "queued"}
+        response = self.client.patch(
+            f"/api/v1/deployments/{deployment_id}", json=self.payload, headers=self.headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["provisioning_enabled"])
+        update.assert_called_once_with("operator@example.test", deployment_id, unittest.mock.ANY, "operator@example.test")
+
+    @patch("app.main.update_deployment", return_value=None)
+    def test_edit_hides_deployments_owned_by_another_tenant(self, update):
+        response = self.client.patch(
+            f"/api/v1/deployments/{uuid4()}", json=self.payload, headers=self.headers
+        )
+        self.assertEqual(response.status_code, 404)
+
+    @patch("app.main.update_deployment", side_effect=ValueError("deployment_not_editable"))
+    def test_edit_rejects_non_queued_intent(self, update):
+        response = self.client.patch(
+            f"/api/v1/deployments/{uuid4()}", json=self.payload, headers=self.headers
+        )
+        self.assertEqual(response.status_code, 409)
+
+    @patch("app.main.cancel_deployment")
+    def test_cancel_queued_deployment_is_tenant_scoped(self, cancel):
+        deployment_id = uuid4()
+        cancel.return_value = {"id": str(deployment_id), "status": "cancelled"}
+        response = self.client.post(
+            f"/api/v1/deployments/{deployment_id}/cancel", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "cancelled")
+        self.assertFalse(response.json()["provisioning_enabled"])
+        cancel.assert_called_once_with("operator@example.test", deployment_id, "operator@example.test")
+
+    @patch("app.main.cancel_deployment", side_effect=ValueError("deployment_not_cancellable"))
+    def test_cancel_rejects_non_queued_intent(self, cancel):
+        response = self.client.post(
+            f"/api/v1/deployments/{uuid4()}/cancel", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 409)
+
+    @patch("app.main.retry_deployment")
+    def test_retry_failed_deployment_is_tenant_scoped(self, retry):
+        deployment_id = uuid4()
+        retry.return_value = {"id": str(deployment_id), "status": "queued"}
+        response = self.client.post(
+            f"/api/v1/deployments/{deployment_id}/retry", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "queued")
+        self.assertFalse(response.json()["provisioning_enabled"])
+        retry.assert_called_once_with("operator@example.test", deployment_id, "operator@example.test")
+
+    @patch("app.main.retry_deployment", side_effect=ValueError("deployment_not_retryable"))
+    def test_retry_rejects_non_failed_intent(self, retry):
+        response = self.client.post(
+            f"/api/v1/deployments/{uuid4()}/retry", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 409)
+
+    @patch("app.main.list_deployment_events")
+    def test_deployment_events_are_tenant_scoped(self, events):
+        deployment_id = uuid4()
+        events.return_value = [{"event_type": "deployment.intent.created"}]
+        response = self.client.get(
+            f"/api/v1/deployments/{deployment_id}/events", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [{"event_type": "deployment.intent.created"}])
+        events.assert_called_once_with("operator@example.test", deployment_id)
+
+    def test_lifecycle_routes_require_authentication(self):
+        deployment_id = uuid4()
+        self.assertEqual(self.client.patch(
+            f"/api/v1/deployments/{deployment_id}", json=self.payload
+        ).status_code, 401)
+        self.assertEqual(self.client.post(
+            f"/api/v1/deployments/{deployment_id}/cancel"
+        ).status_code, 401)
+        self.assertEqual(self.client.post(
+            f"/api/v1/deployments/{deployment_id}/retry"
+        ).status_code, 401)
+        self.assertEqual(self.client.get(
+            f"/api/v1/deployments/{deployment_id}/events"
+        ).status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()
