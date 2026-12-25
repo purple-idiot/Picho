@@ -16,6 +16,13 @@ def zip_bytes(name="index.html", body=b"<h1>Hello</h1>"):
         archive.writestr(name, body)
     return stream.getvalue()
 
+def zip_entries(entries):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in entries:
+            archive.writestr(name, body)
+    return stream.getvalue()
+
 
 class ReleaseArchiveTests(unittest.TestCase):
     def test_valid_zip_archive_is_accepted(self):
@@ -35,6 +42,19 @@ class ReleaseArchiveTests(unittest.TestCase):
             pass
         with self.assertRaisesRegex(ValueError, "archive_file_count_out_of_range"):
             validate_archive(stream.getvalue())
+
+    def test_parent_component_at_end_of_path_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unsafe_archive_path"):
+            validate_archive(zip_bytes("folder/.."))
+
+    def test_file_directory_collision_is_rejected_before_upload(self):
+        data = zip_entries([("assets", b"file"), ("assets/app.js", b"child")])
+        with self.assertRaisesRegex(ValueError, "archive_path_type_collision"):
+            validate_archive(data)
+
+    def test_reserved_environment_files_are_rejected_before_upload(self):
+        with self.assertRaisesRegex(ValueError, "reserved_archive_path"):
+            validate_archive(zip_bytes(".env.production", b"SECRET=value"))
 
 
 class CustomerReleaseApiTests(unittest.TestCase):
