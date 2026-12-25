@@ -113,6 +113,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      disable: true
 
   mail-provisioner-worker:
     profiles: ["mail"]
@@ -436,6 +438,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      disable: true
 
   sla-worker:
     build:
@@ -462,6 +466,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      disable: true
 
   origin:
     build:
