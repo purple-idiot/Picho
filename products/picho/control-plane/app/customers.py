@@ -37,7 +37,7 @@ def verify_password(password: str, encoded: str) -> bool:
         return hmac.compare_digest(calculated, expected)
     except (ValueError, TypeError): return False
 
-def create_customer(email: str, password: str, workspace_name: str, workspace_slug: str) -> dict[str, Any]:
+def create_customer(email: str, password: str, workspace_name: str, workspace_slug: str, hosting_plan_slug: str = "picho-test-shared") -> dict[str, Any]:
     if not _SLUG.fullmatch(workspace_slug): raise ValueError("invalid_workspace_slug")
     customer_id, tenant_id = str(uuid4()), str(uuid4())
     with _connect() as connection:
@@ -45,13 +45,14 @@ def create_customer(email: str, password: str, workspace_name: str, workspace_sl
             cursor.execute("INSERT INTO picho_customers (id,email,password_hash,email_verified_at,account_status) VALUES (%s,%s,%s,NOW(),'active') RETURNING id,email",
                 (customer_id, email.strip().lower(), hash_password(password)))
             customer = cursor.fetchone()
-            cursor.execute("INSERT INTO picho_tenants (id,name,slug) VALUES (%s,%s,%s) RETURNING id,name,slug",
-                (tenant_id, workspace_name.strip(), workspace_slug))
+            cursor.execute("""INSERT INTO picho_tenants (id,name,slug,hosting_plan_slug)
+                VALUES (%s,%s,%s,%s) RETURNING id,name,slug,hosting_plan_slug""",
+                (tenant_id, workspace_name.strip(), workspace_slug, hosting_plan_slug))
             tenant = cursor.fetchone()
             cursor.execute("INSERT INTO picho_tenant_memberships (tenant_id,customer_id,role) VALUES (%s,%s,'owner')",
                 (tenant_id, customer_id))
     return {"customer_id":str(customer["id"]), "email":customer["email"], "tenant_id":str(tenant["id"]),
-        "tenant_name":tenant["name"], "tenant_slug":tenant["slug"], "role":"customer"}
+        "tenant_name":tenant["name"], "tenant_slug":tenant["slug"], "hosting_plan_slug":tenant["hosting_plan_slug"], "role":"customer"}
 
 def authenticate_customer(email: str, password: str) -> dict[str, Any] | None:
     with _connect() as connection:
@@ -196,7 +197,10 @@ def list_all_sites() -> list[dict[str, Any]]:
 def get_workspace(tenant_id: str) -> dict[str, Any] | None:
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("""SELECT id,name,slug,created_at FROM picho_tenants WHERE id=%s""",(tenant_id,))
+            cursor.execute("""SELECT t.id,t.name,t.slug,t.created_at,t.hosting_plan_slug,
+                p.name AS hosting_plan_name,p.cpu_millicores,p.memory_mb,p.storage_gb,p.bandwidth_gb
+                FROM picho_tenants t JOIN picho_hosting_plans p ON p.slug=t.hosting_plan_slug
+                WHERE t.id=%s""",(tenant_id,))
             return cursor.fetchone()
 
 
