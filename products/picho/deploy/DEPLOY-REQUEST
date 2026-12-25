@@ -1,2 +1,3 @@
 Deploy requested. Run CI, publish images, and deploy this exact commit after approval.
 Retry after correcting known_hosts newline handling.
+Deployment retry after fast-forward checkout fix (a8441cf74444b9cfe93426a2a20df3ac87e0407e).
