@@ -105,6 +105,27 @@ def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str) -
             return cursor.fetchone()
 
 
+def delete_empty_site(tenant_id: str, site_id: str) -> str:
+    """Delete only a tenant-owned site with no domain, release, or publication dependencies."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT id FROM picho_sites
+                WHERE tenant_id=%s AND id=%s FOR UPDATE""", (tenant_id, site_id))
+            if cursor.fetchone() is None:
+                return "not_found"
+            cursor.execute("""SELECT
+                EXISTS(SELECT 1 FROM picho_domains WHERE tenant_id=%s AND site_id=%s) AS has_domains,
+                EXISTS(SELECT 1 FROM picho_site_releases WHERE tenant_id=%s AND site_id=%s) AS has_releases,
+                EXISTS(SELECT 1 FROM picho_publication_jobs WHERE tenant_id=%s AND site_id=%s) AS has_jobs""",
+                (tenant_id, site_id, tenant_id, site_id, tenant_id, site_id))
+            dependencies = cursor.fetchone()
+            if any(dependencies.values()):
+                return "has_dependencies"
+            cursor.execute("DELETE FROM picho_sites WHERE tenant_id=%s AND id=%s",
+                           (tenant_id, site_id))
+            return "deleted"
+
+
 def list_customers() -> list[dict[str, Any]]:
     with _connect() as connection:
         with connection.cursor() as cursor:
