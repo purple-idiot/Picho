@@ -63,6 +63,10 @@ def validate_session(session_id: str, identity: dict[str, Any]) -> None:
     """Reject missing, expired, revoked or identity-mismatched sessions; fail closed."""
     try:
         digest = _session_hash(session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="session_invalid_or_revoked",
+                            headers={"WWW-Authenticate": "Bearer"}) from exc
+    try:
         with _connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
