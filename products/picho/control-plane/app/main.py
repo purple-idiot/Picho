@@ -233,6 +233,14 @@ def logout_current_session(identity: dict = Depends(current_identity)) -> dict[s
     return {"status": "logged_out"}
 
 
+@app.delete("/api/v1/auth/sessions/{session_id}", tags=["authentication"])
+def revoke_one_session(session_id: UUID, identity: dict = Depends(current_identity)) -> dict[str, str]:
+    """Revoke another active session belonging to this exact identity."""
+    if not revoke_session(str(session_id), identity, reason="session_revoked"):
+        raise HTTPException(status_code=404, detail="session_not_found")
+    return {"status": "session_revoked"}
+
+
 @app.post("/api/v1/auth/logout-all", tags=["authentication"])
 def logout_all_sessions(identity: dict = Depends(current_identity)) -> dict[str, object]:
     """Revoke all active sessions for the authenticated identity."""
