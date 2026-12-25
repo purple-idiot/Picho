@@ -118,10 +118,20 @@ def reassign_customer_domain(tenant_id: str, domain_id: UUID, site_id: UUID, act
     """Move a tenant-owned domain to another website in the same tenant."""
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT id FROM picho_sites WHERE tenant_id=%s AND id=%s",
+            cursor.execute("SELECT id,status,published_release_id FROM picho_sites WHERE tenant_id=%s AND id=%s",
                            (tenant_id, str(site_id)))
-            if cursor.fetchone() is None:
+            target_site = cursor.fetchone()
+            if target_site is None:
                 raise LookupError("site_not_found")
+            cursor.execute("""SELECT status FROM picho_domains WHERE tenant_id=%s AND id=%s FOR UPDATE""",
+                           (tenant_id, str(domain_id)))
+            current_domain = cursor.fetchone()
+            if current_domain is None:
+                return None
+            if current_domain["status"] == "verified" and (
+                target_site["status"] != "active" or target_site["published_release_id"] is None
+            ):
+                raise ValueError("verified_domain_target_must_have_live_release")
             cursor.execute("""UPDATE picho_domains SET site_id=%s
                 WHERE tenant_id=%s AND id=%s AND status IN ('pending','verified','disabled')
                 RETURNING id,tenant_id,site_id,hostname,status""",
