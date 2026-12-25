@@ -5,3 +5,4 @@ Retry deployment with remote-side diagnostics enabled (ba09fdaf6e71db31a7e582dbb
 Retry after correcting known_hosts newline escaping (d32d82a05a669d50b0c2e0f7975cc1aa126302b8).
 Retry after allowing only the preserved VM-local .env and Caddy backup files in deployment preflight (92b97abd1f7d0a73a1dacb72dd65426f0cfaf9cb).
 Retry deployment after configuring VM GHCR read-only authentication (ee86b7c71810e75a836f7db5f36c655f29b49a24).
+Retry deployment after fixing the VM-local PostgreSQL backup directory permissions (d45869e5bcf6431c8605310c4690a982d9ce7656).
