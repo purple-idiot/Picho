@@ -45,7 +45,7 @@ Domain disable, reassignment, token regeneration and deletion are recorded in `p
 
 ## Deployment intents
 
-Deployment requests are declarative intents, not running deployments. Customers can submit and list their own intents. The platform does not currently build or execute Node.js/Python workloads; queued intent state must not be presented as a completed deployment. Retry/cancel controls are not exposed because there is no workload execution lifecycle to retry or cancel.
+Deployment requests are declarative intents, not running deployments. Customers can submit and list their own intents, edit queued intents, cancel queued intents, and retry failed intents. These operations change only the persisted intent and its audit events; they do not start, stop, or rebuild a workload. The platform does not currently build or execute Node.js/Python workloads, so queued intent state must not be presented as a completed deployment.
 
 ## Operational boundaries
 
