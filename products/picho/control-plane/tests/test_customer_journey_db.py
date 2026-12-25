@@ -6,6 +6,7 @@ at the delivery boundary; the one-time verification token is consumed by the API
 import io
 import os
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zipfile
 from pathlib import Path
@@ -144,23 +145,17 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             headers=customer_headers, json={"site_id": second_site.json()["id"]})
         self.assertEqual(reassigned.status_code, 200, reassigned.text)
         self.assertEqual(reassigned.json()["site_id"], second_site.json()["id"])
-        with psycopg.connect(
-            host=os.getenv("PGHOST", "127.0.0.1"),
-            port=int(os.getenv("PGPORT", "5432")),
-            dbname=os.getenv("PGDATABASE", "picho"),
-            user=os.getenv("PGUSER", "picho"),
-            password=os.getenv("PGPASSWORD", ""),
-        ) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE id=%s",
-                               (domain_id,))
-        disabled = self.client.post(f"/api/v1/customer/domains/{domain_id}/disable",
-                                    headers=customer_headers)
-        self.assertEqual(disabled.status_code, 200, disabled.text)
-        self.assertEqual(disabled.json()["status"], "disabled")
-        removed = self.client.delete(f"/api/v1/customer/domains/{domain_id}/disabled",
-                                     headers=customer_headers)
-        self.assertEqual(removed.status_code, 200, removed.text)
+        # Exercise the actual verification endpoint with a deterministic DNS TXT answer.
+        verification_token = domain_created.json()["verification_token"]
+        with patch("app.domains.dns.resolver.Resolver") as resolver_type:
+            resolver_type.return_value.resolve.return_value = [
+                SimpleNamespace(strings=[verification_token.encode("utf-8")])
+            ]
+            verified_domain = self.client.post(
+                f"/api/v1/customer/domains/{domain_id}/verify", headers=customer_headers,
+            )
+        self.assertEqual(verified_domain.status_code, 200, verified_domain.text)
+        self.assertEqual(verified_domain.json()["status"], "verified")
 
         release_ids = []
         for version, html in (("v1", b"<h1>Version one</h1>"),
@@ -229,6 +224,36 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
             ) as connection:
                 with connection.cursor() as cursor:
                     cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (other_tenant,))
+
+        # A verified domain can move to a live website, then be disabled and deleted safely.
+        live_reassignment = self.client.patch(
+            f"/api/v1/customer/domains/{domain_id}", headers=customer_headers,
+            json={"site_id": site_id},
+        )
+        self.assertEqual(live_reassignment.status_code, 200, live_reassignment.text)
+        self.assertEqual(live_reassignment.json()["site_id"], site_id)
+        disabled = self.client.post(f"/api/v1/customer/domains/{domain_id}/disable",
+                                    headers=customer_headers)
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(disabled.json()["status"], "disabled")
+        removed = self.client.delete(f"/api/v1/customer/domains/{domain_id}/disabled",
+                                     headers=customer_headers)
+        self.assertEqual(removed.status_code, 200, removed.text)
+
+        # Empty-site deletion is permitted and its audit record survives the site row.
+        deleted_secondary = self.client.delete(
+            f"/api/v1/customer/sites/{second_site.json()['id']}", headers=customer_headers,
+        )
+        self.assertEqual(deleted_secondary.status_code, 200, deleted_secondary.text)
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"), port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"), user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT action FROM picho_site_audit WHERE tenant_id=%s AND site_id=%s",
+                               (self.tenant_id, second_site.json()["id"]))
+                self.assertEqual([row[0] for row in cursor.fetchall()], ["deleted"])
 
         rollback = self.client.post(
             f"/api/v1/customer/sites/{site_id}/releases/{release_ids[0]}/rollback",
