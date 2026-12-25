@@ -51,24 +51,20 @@ class CustomerAccountLifecyclePostgresTests(unittest.TestCase):
         )
 
     def _register_and_verify(self):
-        with patch("app.main.send_verification_email") as send_email:
-            registration = self.client.post("/api/v1/customers/register", json={
-                "email": self.email,
-                "password": "a-strong-account-test-password",
-                "workspace_name": "Account State Workspace",
-                "workspace_slug": self.tenant_slug,
-            })
-        self.assertEqual(registration.status_code, 202, registration.text)
-        verification_token = send_email.call_args.args[1]
+        registration = self.client.post("/api/v1/admin/customers", json={
+            "email": self.email,
+            "password": "a-strong-account-test-password",
+            "workspace_name": "Account State Workspace",
+            "workspace_slug": self.tenant_slug,
+            "hosting_plan_slug": "picho-test-shared",
+        }, headers={"Authorization": "Bearer " + self.operator_token})
+        self.assertEqual(registration.status_code, 201, registration.text)
+        self.assertEqual(registration.json()["status"], "active")
         with self._db() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT id FROM picho_customers WHERE email=%s", (self.email,))
                 self.customer_id = str(cursor.fetchone()["id"])
         self.tenant_id = registration.json()["customer"]["tenant_id"]
-        verified = self.client.post(
-            "/api/v1/customers/verify-email", data={"token": verification_token}
-        )
-        self.assertEqual(verified.status_code, 200, verified.text)
 
     def tearDown(self):
         self.client.close()
