@@ -78,7 +78,7 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 
 **Commits:** migration `f3fd212f195d2c7c4be90ecc7fbf5e3a3a43c7d5`; session service `676854c22dbe88ddc0605816eeed2e8c866dc353`; auth enforcement `f232b37519f3219a501bde0a69918fd8642a0fae`; token session binding `b60df10731ca4ae989c3075d65d43b2d571620d9`; login/logout wiring and tests are in subsequent branch commits.
 
-**Current status:** implementation slice pushed; full CI qualification is pending. Account-state enforcement, password recovery, MFA, full permission matrix, session inventory UX and security runbook remain open. PH-12 is not complete.
+**Slice 1 status note:** this was the initial persistent-session implementation checkpoint. The subsequent slice sections below record later delivery and qualification; use those sections for current PH-12 status.
 
 
 ### Slice 2 — Customer account state and session invalidation
@@ -111,4 +111,4 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 - SMTP failure is not reflected in the public response, avoiding a mail-configuration account-enumeration oracle. Failure is logged without the address or token.
 - Customer sign-in UI includes a password-reset request form. PostgreSQL integration coverage exercises token hashing, expiry, single-use semantics, password replacement and session invalidation.
 
-**Qualification:** pending CI run. PH-12 remains IN PROGRESS.
+**Qualification:** PASS for the password-recovery slice on 2026-12-25. GitHub Actions run [#374](https://github.com/purple-idiot/Picho/actions/runs/51769430932) for commit `cea7a3f371c064b122ab697fe31dcc8a988e87b8` completed successfully with all four jobs passing. Migration 032 applied and reran idempotently. Both PostgreSQL integration tests passed: expired-token rejection and successful password change with single-use consumption and immediate session revocation. The 269-test control-plane suite passed, the reset email fragment handling and rate-limit tests passed, Chromium acceptance passed, and Compose/mail plus SDK validation passed. Password-recovery slice is qualified; PH-12 remains IN PROGRESS.

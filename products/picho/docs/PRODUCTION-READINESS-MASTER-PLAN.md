@@ -55,7 +55,7 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 | Milestone | Name | Initial status | Required outcome |
 |---|---|---|---|
 | PH-11 | Customer Resource Lifecycle Management | PASS | Complete customer lifecycle management for websites, domains, releases and deployment resources |
-| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation and customer account-state enforcement qualified; password recovery, MFA, operator identity lifecycle, permission matrix and runbook remain open |
+| PH-12 | Identity, Access and Security Lifecycle | IN PROGRESS | Persistent sessions/revocation, customer account-state enforcement and customer password recovery qualified; MFA, operator identity lifecycle, complete permission matrix, session inventory UX and security runbook remain open |
 | PH-13 | Hosting Runtime and Workload Platform | NOT STARTED | Qualified static and dynamic hosting, isolation, quotas and deployment execution |
 | PH-14 | Domains, DNS and TLS Operations | NOT STARTED | Complete customer/operator domain and DNS lifecycle plus managed TLS operations |
 | PH-15 | Production Mail Hosting | NOT STARTED | Qualified inbound/outbound mail, mailbox operations, deliverability and abuse controls |
@@ -405,3 +405,11 @@ For each milestone, append:
 - Successful reset changes the password, consumes all outstanding reset tokens and revokes all customer sessions atomically.
 - SMTP delivery failure is logged without sensitive identifiers and does not alter the generic public response.
 - Qualification pending CI. PH-12 remains IN PROGRESS.
+
+
+#### PH-12 qualification update — customer password recovery
+- GitHub Actions run [#374](https://github.com/purple-idiot/Picho/actions/runs/51769430932), commit `cea7a3f371c064b122ab697fe31dcc8a988e87b8`: all four jobs passed.
+- Migration 032 applied and reran idempotently with checksum validation.
+- PostgreSQL integration tests passed for expired-token rejection and successful reset, single-use consumption, password replacement and immediate session revocation.
+- The control-plane suite passed 269 tests; password-reset API, email-fragment and rate-limit tests passed. Chromium acceptance, SDK import and Compose/mail validation passed.
+- Customer password-recovery slice is qualified. PH-12 remains IN PROGRESS; MFA, operator identity lifecycle, full permission matrix, session inventory UX and security runbook remain open.
