@@ -142,4 +142,4 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 - Legacy sessions without a stored public UUID remain visible and can be cleared with the sign-out-all action, but cannot be individually revoked from the inventory.
 - PostgreSQL integration coverage verifies current-session identification, legacy-session handling, individual revocation and session inventory updates.
 
-**Qualification:** pending CI run. PH-12 remains IN PROGRESS.
+**Qualification:** PASS on 2026-12-25. GitHub Actions run [#379](https://github.com/purple-idiot/Picho/actions/runs/51772293545) for commit `c3f688b544a5372de9223f97cba8c50263833027` completed successfully with all four jobs passing. Migration 034 applied and reran idempotently. PostgreSQL tests passed for current-session identification, legacy-session handling, individual session revocation and inventory refresh. The 286-test control-plane suite passed (25 PostgreSQL-only tests were skipped there and run in the integration job); Chromium acceptance, SDK import and Compose validation passed. Session inventory slice is qualified; PH-12 remains IN PROGRESS.
