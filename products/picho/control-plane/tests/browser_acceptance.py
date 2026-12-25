@@ -209,13 +209,13 @@ def main() -> int:
                 customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("Type: TXT", exact=False).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
-                token_node = customer.locator("#picho-domain-list code").first
+                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
+                token_node = domain_row.locator("code")
                 original_txt_value = token_node.inner_text()
-                customer.locator("[data-copy-domain-txt]").first.click()
+                domain_row.locator("[data-copy-domain-txt]").click()
                 customer.locator("#toast").get_by_text("TXT verification value copied.").wait_for()
                 if customer.evaluate("() => navigator.clipboard.readText()") != original_txt_value:
                     raise AssertionError("TXT copy control did not copy the exact verification token")
-                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
                 domain_row.locator("select").select_option(label="Browser Secondary Site")
                 customer.once("dialog", lambda dialog: dialog.accept())
                 domain_row.locator("[data-reassign-domain]").click()
@@ -243,11 +243,7 @@ def main() -> int:
                 rotated_txt_value = refreshed_domain["verification_token"]
                 if rotated_txt_value == original_txt_value:
                     raise AssertionError("TXT regeneration retained the old verification token")
-                customer.wait_for_function(
-                    "(rotated) => document.querySelector('#picho-domain-list code')?.textContent.trim() === rotated",
-                    arg=rotated_txt_value,
-                    timeout=15000,
-                )
+                domain_row.locator("code").filter(has_text=rotated_txt_value).wait_for(timeout=15000)
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-delete-domain]").first.click()
                 customer.locator("#toast").get_by_text("Pending domain registration deleted").wait_for()
