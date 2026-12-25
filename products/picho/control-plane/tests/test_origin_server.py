@@ -4,6 +4,19 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from app.origin_server import app
 
+class SiteSuspensionOriginTests(unittest.TestCase):
+    def test_site_resolution_requires_active_site_status(self):
+        from app.origin_server import resolve_site
+        connection = unittest.mock.MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = None
+        with patch("app.origin_server._connect", return_value=connection):
+            self.assertIsNone(resolve_site("www.example.test"))
+        query = cursor.execute.call_args.args[0]
+        self.assertIn("s.status='active'", query)
+        self.assertIn("d.status='verified'", query)
+
+
 class WebmailCertificateAuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
