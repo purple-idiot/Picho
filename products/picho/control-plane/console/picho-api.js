@@ -239,7 +239,7 @@
         rows.map(r=>{
           const p=states.get(r.id)||{};
           const pending=["queued","processing"].includes(p.publish_status);
-          const action=p.is_live?'<span class="status">Live</span>':p.publish_status==="published"?'<button class="btn" data-rollback-release="'+esc(r.id)+'">Roll back to this</button>':pending?'<span class="status pending">'+esc(p.publish_status)+'</span>':'<button class="btn primary" data-publish-release="'+esc(r.id)+'">Publish</button>';
+          const action=p.is_live?'<span class="status">Live</span>':p.publish_status==="published"?'<button class="btn" data-rollback-release="'+esc(r.id)+'">Roll back to this</button>':pending?'<span class="status pending">'+esc(p.publish_status)+'</span>':p.publish_status==="failed"?'<button class="btn primary" data-publish-release="'+esc(r.id)+'">Retry publication</button>':'<button class="btn primary" data-publish-release="'+esc(r.id)+'">Publish</button>';
           return '<tr><td><strong>'+esc(r.original_filename)+'</strong><br><small>'+esc(String(r.sha256||"").slice(0,16))+'</small></td><td>'+esc((Number(r.size_bytes)/1024/1024).toFixed(2))+' MB</td><td>'+esc(r.status)+'</td><td>'+esc(p.publish_status||"not published")+(p.publish_error_code?' · '+esc(p.publish_error_code):'')+'</td><td>'+esc(p.published_at?new Date(p.published_at).toLocaleString():"—")+'</td><td>'+esc(r.created_at?new Date(r.created_at).toLocaleString():"—")+'</td><td>'+action+'</td></tr>';
         }).join("")+
         '</tbody></table></div>':'<div class="empty"><h3>No releases uploaded</h3><p>Upload a ZIP archive to create the first release record.</p></div>');
