@@ -61,3 +61,21 @@ Inspected on 2026-12-25 at branch HEAD `4140a3d03bb89c6cb8b96c60118f2a0b00c0dfb7
 - Work only on `feature/picho-hosting`; never modify or merge into `main`.
 - Do not weaken existing customer email verification or PH-11 lifecycle protections.
 - Do not mark PH-12 PASS until every acceptance gate is evidenced by CI and documented review.
+
+
+## Execution log — 2026-12-25
+
+### Slice 1 — Persistent sessions and revocation
+
+**Implementation pushed to `feature/picho-hosting`:**
+- Migration `030_persistent_auth_sessions.sql` creates durable server-side session records. Only a keyed HMAC digest of the opaque session UUID is stored; raw session IDs are carried only in signed bearer tokens.
+- `app/sessions.py` implements session creation, identity/tenant-bound validation, current-session revocation and revoke-all. Session-store failures fail closed with HTTP 503; missing, expired, revoked or mismatched sessions are rejected.
+- `app/auth.py` now requires a valid persistent session on every authenticated request. Legacy stateless tokens without a session ID are rejected.
+- Operator and verified-customer login now persist a session before returning a token.
+- APIs added: `POST /api/v1/auth/logout`, `DELETE /api/v1/auth/sessions/{session_id}` (same-identity only), and `POST /api/v1/auth/logout-all`.
+- Added PostgreSQL integration tests for immediate revocation, revoke-all and fail-closed store errors. Added unit API tests for logout endpoints and adjusted isolated tests to mock the session validation boundary.
+- Migration CI assertion increased from 29 to 30, and the PostgreSQL integration workflow now includes `test_sessions_db.py`.
+
+**Commits:** migration `f3fd212f195d2c7c4be90ecc7fbf5e3a3a43c7d5`; session service `676854c22dbe88ddc0605816eeed2e8c866dc353`; auth enforcement `f232b37519f3219a501bde0a69918fd8642a0fae`; token session binding `b60df10731ca4ae989c3075d65d43b2d571620d9`; login/logout wiring and tests are in subsequent branch commits.
+
+**Current status:** implementation slice pushed; full CI qualification is pending. Account-state enforcement, password recovery, MFA, full permission matrix, session inventory UX and security runbook remain open. PH-12 is not complete.
