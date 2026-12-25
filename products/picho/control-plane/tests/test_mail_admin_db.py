@@ -15,10 +15,21 @@ class MailboxDatabaseTests(unittest.TestCase):
     def setUp(self):
         self.tenant = uuid4()
         self.slug = "mail-" + self.tenant.hex[:12]
+        self.customer = uuid4()
         with connect() as db:
             with db.cursor() as c:
                 c.execute("INSERT INTO picho_tenants(id,name,slug) VALUES(%s,%s,%s)",
                           (self.tenant,"Mail integration workspace",self.slug))
+                c.execute(
+                    """INSERT INTO picho_customers
+                       (id,email,password_hash,email_verified_at)
+                       VALUES (%s,%s,%s,NOW())""",
+                    (self.customer, "mail-owner@example.test", "integration-only-not-a-password-hash"),
+                )
+                c.execute(
+                    "INSERT INTO picho_tenant_memberships(tenant_id,customer_id,role) VALUES(%s,%s,'owner')",
+                    (self.tenant, self.customer),
+                )
         secret = os.getenv("PICHO_AUTH_SECRET","test-only-secret-with-at-least-32-bytes")
         identity = {"sub": "mail-owner@example.test", "role": "customer", "tenant_id": str(self.tenant)}
         session_id = create_session(identity, 3600)
@@ -44,6 +55,7 @@ class MailboxDatabaseTests(unittest.TestCase):
                     ("mail-owner@example.test", self.tenant, "operator@example.test"),
                 )
                 c.execute("DELETE FROM picho_tenants WHERE id=%s",(self.tenant,))
+                c.execute("DELETE FROM picho_customers WHERE id=%s",(self.customer,))
 
     def test_domain_mailbox_alias_lifecycle_and_tenant_isolation(self):
         domain = self.client.post("/api/v1/customer/mail/domains",headers=self.headers,
@@ -83,12 +95,23 @@ class MailboxDatabaseTests(unittest.TestCase):
         self.assertEqual(alias.status_code,201,alias.text)
         self.assertEqual(self.client.get("/api/v1/customer/mail/aliases",headers=self.headers).json()[0]["local_part"],"sales")
         other = uuid4()
+        other_customer = uuid4()
         other_slug = "other-mail-" + other.hex[:12]
         with connect() as db:
             with db.cursor() as c:
                 c.execute(
                     "INSERT INTO picho_tenants(id,name,slug) VALUES(%s,%s,%s)",
                     (other, "Other mail workspace", other_slug),
+                )
+                c.execute(
+                    """INSERT INTO picho_customers
+                       (id,email,password_hash,email_verified_at)
+                       VALUES (%s,%s,%s,NOW())""",
+                    (other_customer, "other-mail@example.test", "integration-only-not-a-password-hash"),
+                )
+                c.execute(
+                    "INSERT INTO picho_tenant_memberships(tenant_id,customer_id,role) VALUES(%s,%s,'owner')",
+                    (other, other_customer),
                 )
         other_identity = {
             "sub": "other-mail@example.test", "role": "customer", "tenant_id": str(other)
@@ -109,6 +132,7 @@ class MailboxDatabaseTests(unittest.TestCase):
                 with db.cursor() as c:
                     c.execute("DELETE FROM picho_auth_sessions WHERE tenant_id=%s", (other,))
                     c.execute("DELETE FROM picho_tenants WHERE id=%s", (other,))
+                    c.execute("DELETE FROM picho_customers WHERE id=%s", (other_customer,))
 
 
     def test_operator_domain_lifecycle_and_dead_job_retry_are_audited(self):
