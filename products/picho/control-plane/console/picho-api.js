@@ -8,7 +8,6 @@
   let pendingMfaRole = null;
   let pendingMfaSecret = null;
   let pendingMfaUri = null;
-  let loginPortal = "operator";
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -67,16 +66,12 @@
       '<div class="picho-auth-wrap"><div class="picho-auth-card">' +
       '<div class="picho-auth-brand"><span class="picho-auth-mark">p</span><span>picho<span>.</span><small>HOSTING PLATFORM</small></span></div>' +
       '<div class="picho-auth-kicker">YOUR SPACE ON THE WEB</div><h1>Welcome back.</h1><p class="picho-auth-intro">Sign in to continue to your Picho workspace.</p>' +
-      '<div class="picho-portal-switch" role="tablist" aria-label="Choose portal">' +
-      '<button type="button" class="'+(loginPortal==="operator"?"active":"")+'" data-login-portal="operator" role="tab" aria-selected="'+(loginPortal==="operator")+'">Platform operator</button>' +
-      '<button type="button" class="'+(loginPortal==="customer"?"active":"")+'" data-login-portal="customer" role="tab" aria-selected="'+(loginPortal==="customer")+'">Customer</button></div>' +
-      '<div class="picho-auth-context" id="picho-auth-context">'+(loginPortal==="operator"?"Sign in to manage Picho Hosting.":"Sign in to manage your websites and domains.")+'</div>' +
       '<form id="picho-login-form" class="picho-auth-form">' +
       '<div class="field"><label for="picho-email">Email address</label><input id="picho-email" type="email" autocomplete="username" placeholder="you@example.com" required></div>' +
       '<div class="field"><label for="picho-password">Password</label><input id="picho-password" type="password" autocomplete="current-password" placeholder="Your password" required></div>' +
-      '<button class="btn primary picho-auth-submit" type="submit" id="picho-login-submit">'+(loginPortal==="operator"?"Sign in to platform":"Sign in to workspace")+'</button>' +
+      '<button class="btn primary picho-auth-submit" type="submit" id="picho-login-submit">Sign in</button>' +
       '<p id="picho-login-error" class="picho-auth-feedback" role="alert"></p></form>' +
-      '<div class="picho-customer-tools" '+(loginPortal==="customer"?"":"hidden")+'>' +
+      '<div class="picho-customer-tools">' +
       '<div class="picho-auth-links"><button type="button" data-auth-panel="reset">Forgot password?</button><button type="button" data-auth-panel="resend">Resend verification</button><button type="button" data-auth-panel="register">Create account</button></div>' +
       '<form id="picho-password-reset-request" class="picho-auth-subform" data-auth-panel-content="reset" hidden><label for="password-reset-email">Email address</label><input id="password-reset-email" type="email" placeholder="you@example.com" required><button class="btn" type="submit">Send reset link</button><p id="password-reset-request-feedback" role="status"></p></form>' +
       '<form id="picho-resend-verification" class="picho-auth-subform" data-auth-panel-content="resend" hidden><label for="resend-email">Email address</label><input id="resend-email" type="email" placeholder="you@example.com" required><button class="btn" type="submit">Resend verification</button><p id="resend-feedback" role="status"></p></form>' +
@@ -449,14 +444,14 @@
     }
     if(event.target.id==="picho-login-form"){
       event.preventDefault();const out=document.getElementById("picho-login-error");out.textContent="Signing in…";
-      const accountRole=loginPortal;
-      const endpoint=accountRole==="operator"?"/api/v1/auth/token":"/api/v1/customers/token";
       try{
-        const r=await api(endpoint,{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});
+        const r=await api("/api/v1/auth/login",{method:"POST",body:JSON.stringify({email:document.getElementById("picho-email").value,password:document.getElementById("picho-password").value})});
+        const accountRole=r.role;
+        if(accountRole!=="operator"&&accountRole!=="customer")throw new Error("Account role was not returned by authentication.");
         if(r.mfa_required){showMfaChallenge(accountRole,r.challenge_token);return;}
         enterSession(r.access_token,accountRole);
       }catch(error){
-        if(accountRole==="customer"&&error.message==="customer_email_verification_required"){
+        if(error.message==="customer_email_verification_required"){
           out.textContent="Verify your email first. You can request another verification link below.";
           const resend=document.getElementById("resend-email");if(resend)resend.value=document.getElementById("picho-email").value;
         }else showError(out,error);
@@ -508,12 +503,6 @@
     }
   });
   document.addEventListener("click",event=>{
-    const portal=event.target.closest("[data-login-portal]");
-    if(portal){
-      loginPortal=portal.dataset.loginPortal;
-      loginView();
-      return;
-    }
     const authPanel=event.target.closest("[data-auth-panel]");
     if(authPanel){
       const panel=authPanel.dataset.authPanel;
