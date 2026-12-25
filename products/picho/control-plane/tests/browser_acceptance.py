@@ -476,8 +476,13 @@ def main() -> int:
                 with psycopg.connect() as connection:
                     with connection.cursor() as cursor:
                         cursor.execute(
-                            "UPDATE picho_deployments SET status='failed',updated_at=NOW() WHERE tenant_id=%s AND id=%s RETURNING status",
-                            (tenant_id, retry_id),
+                            """
+                            UPDATE picho_deployments
+                            SET status='failed', updated_at=NOW()
+                            WHERE id=%s AND request->>'name'='browser-retry-intent'
+                            RETURNING status
+                            """,
+                            (retry_id,),
                         )
                         forced_status = cursor.fetchone()
                         if forced_status is None or forced_status["status"] != "failed":
