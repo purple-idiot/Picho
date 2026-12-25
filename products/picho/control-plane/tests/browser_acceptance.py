@@ -125,7 +125,6 @@ def main() -> int:
                     })();"""
                 )
                 customer.goto(BASE_URL, wait_until="networkidle")
-                customer.locator('[data-login-portal="customer"]').click()
                 customer.locator('[data-auth-panel="reset"]').click()
                 customer.locator("#password-reset-email").fill(email)
                 customer.locator("#picho-password-reset-request button[type=submit]").click()
@@ -177,7 +176,7 @@ def main() -> int:
                 customer.locator("#picho-email").fill(email)
                 customer.locator("#picho-password").fill("browser-acceptance-password")
                 with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customers/token") and response.request.method == "POST",
+                    lambda response: response.url.endswith("/api/v1/auth/login") and response.request.method == "POST",
                     timeout=30000,
                 ) as login_response_info:
                     customer.locator("#picho-login-form button[type=submit]").click()
@@ -186,7 +185,7 @@ def main() -> int:
                     login_body = login_response.json()
                 except Exception:
                     login_body = login_response.text()
-                if login_response.status != 200:
+                if login_response.status != 200 or login_body.get("role") != "customer":
                     feedback = customer.locator("#picho-login-error").inner_text()
                     raise AssertionError(
                         "Customer login API rejected verified account: HTTP "
