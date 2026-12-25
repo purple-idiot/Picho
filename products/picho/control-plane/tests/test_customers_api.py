@@ -60,6 +60,7 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertEqual(response.json()["name"], "Updated site")
         self.assertEqual(update.call_args.args[0], tenant_id)
         self.assertEqual(update.call_args.args[1], str(site_id))
+        self.assertEqual(update.call_args.args[5], "customer@example.test")
 
     @patch("app.main.update_site", return_value=None)
     def test_customer_cannot_update_site_outside_tenant(self, update):
@@ -80,7 +81,7 @@ class CustomerIdentityTests(unittest.TestCase):
         response = self.client.delete(f"/api/v1/customer/sites/{site_id}",
                                       headers={"Authorization": "Bearer " + token})
         self.assertEqual(response.status_code, 200)
-        delete_site.assert_called_once_with(tenant_id, str(site_id))
+        delete_site.assert_called_once_with(tenant_id, str(site_id), "customer@example.test")
 
     @patch("app.main.delete_empty_site", return_value="has_dependencies")
     def test_customer_cannot_delete_site_with_resources(self, delete_site):
@@ -109,7 +110,7 @@ class CustomerIdentityTests(unittest.TestCase):
         response = self.client.post(f"/api/v1/customer/sites/{site_id}/suspend",
                                     headers={"Authorization": "Bearer " + token})
         self.assertEqual(response.status_code, 200)
-        transition.assert_called_once_with(tenant_id, str(site_id), "suspended")
+        transition.assert_called_once_with(tenant_id, str(site_id), "suspended", "customer@example.test")
 
     @patch("app.main.transition_site_status", return_value="active")
     def test_customer_can_reactivate_suspended_site_with_tenant_scope(self, transition):
@@ -120,7 +121,7 @@ class CustomerIdentityTests(unittest.TestCase):
         response = self.client.post(f"/api/v1/customer/sites/{site_id}/reactivate",
                                     headers={"Authorization": "Bearer " + token})
         self.assertEqual(response.status_code, 200)
-        transition.assert_called_once_with(tenant_id, str(site_id), "active")
+        transition.assert_called_once_with(tenant_id, str(site_id), "active", "customer@example.test")
 
     @patch("app.main.transition_site_status", return_value="not_reactivatable")
     def test_customer_cannot_reactivate_site_without_published_release(self, transition):
