@@ -116,6 +116,8 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 - Build/deploy pipeline from supported source/artifact input through validation, build, release and activation.
 - Per-tenant isolation, non-root execution, filesystem/network boundaries, resource limits, process supervision and secrets handling.
 - Enforce storage, bandwidth, CPU, memory, build and concurrency quotas; provide usage accounting.
+- Runtime threat prevention and detection: hardened container profiles, dropped Linux capabilities, no-new-privileges, seccomp/AppArmor policy where supported, image provenance and vulnerability scanning, runtime process/file/network anomaly detection, and tamper-resistant security event records.
+- Threat containment and response: quarantine or stop affected workloads, revoke workload credentials, isolate tenant network paths, preserve forensic evidence, and support operator-authorized recovery with audit trails.
 - Health checks, restart policy, deployment rollback and failed-build diagnostics.
 - Operator controls for runtime availability, maintenance and abuse suspension.
 - Keep static publishing robust and independently qualified.
@@ -123,6 +125,10 @@ Status vocabulary: **NOT STARTED**, **IN PROGRESS**, **BLOCKED**, **PASS**, **FA
 **Acceptance**
 - End-to-end tests deploy representative applications for every advertised runtime and verify public HTTPS behaviour.
 - Isolation tests attempt cross-tenant filesystem, network, secret and process access and demonstrate denial.
+- Adversarial runtime tests exercise container escape boundaries, privilege escalation, malicious process execution, unexpected outbound connections, filesystem tampering, resource exhaustion and compromised image/dependency scenarios; expected prevention or detection is demonstrated.
+- Runtime detection tests prove actionable alerts for suspicious process, file, network and resource behaviour, with tenant/service attribution and no secret leakage.
+- Containment tests prove workload quarantine/termination, credential revocation, network isolation, evidence preservation and audited recovery; false-positive handling must not silently destroy customer data.
+- Image and dependency security checks run in CI, enforce an explicit vulnerability policy, and record image digests/provenance for deployed workloads.
 - Quota and abuse tests prove hard enforcement, not just metadata display.
 - Deployment failure, rollback, restart and node/service interruption tests pass.
 - Documentation, pricing and UI list only actually supported runtimes.
