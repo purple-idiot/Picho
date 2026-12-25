@@ -47,11 +47,12 @@
     document.getElementById("eyebrow").textContent = "MULTI-FACTOR AUTHENTICATION";
     document.getElementById("navigation").innerHTML = "";
     document.getElementById("heading-actions").innerHTML = "";
+    document.body.classList.add("picho-auth-screen");
     document.getElementById("page-content").innerHTML =
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Second factor required</div><div class="panel-sub">'+(accountRole==="customer"?"Customer workspace":"Platform operator")+'</div></div></div>' +
-      '<form id="picho-mfa-challenge-form" style="display:grid;gap:14px;padding:22px;max-width:28rem">' +
-      '<div class="field"><label for="picho-mfa-challenge-code">Authenticator or recovery code</label><input id="picho-mfa-challenge-code" type="text" autocomplete="one-time-code" required></div>' +
-      '<button class="btn primary" type="submit">Verify and sign in</button><button class="btn" id="picho-mfa-cancel" type="button">Back to sign in</button><p id="picho-mfa-challenge-feedback" role="alert"></p></form></div>';
+      '<div class="picho-auth-wrap"><div class="picho-auth-card"><div class="picho-auth-brand"><span class="picho-auth-mark">p</span><span>picho<span>.</span><small>HOSTING PLATFORM</small></span></div>' +
+      '<div class="picho-auth-kicker">MULTI-FACTOR AUTHENTICATION</div><h1>One more step.</h1><p class="picho-auth-intro">Enter your authenticator code or an unused recovery code for '+(accountRole==="customer"?"your customer workspace":"platform operator access")+'.</p>' +
+      '<form id="picho-mfa-challenge-form" class="picho-auth-form"><div class="field"><label for="picho-mfa-challenge-code">Authenticator or recovery code</label><input id="picho-mfa-challenge-code" type="text" autocomplete="one-time-code" required></div>' +
+      '<button class="btn primary picho-auth-submit" type="submit">Verify and sign in</button><button class="btn" id="picho-mfa-cancel" type="button">Back to sign in</button><p id="picho-mfa-challenge-feedback" class="picho-auth-feedback" role="alert"></p></form></div></div>';
   }
 
   function loginView() {
