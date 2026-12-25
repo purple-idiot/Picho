@@ -259,6 +259,8 @@ def main() -> int:
                         "Release screen received website API data but did not populate the selector: "
                         + str(release_sites_body) + "; selector=" + selector_text
                     ) from exc
+                # Multiple customer websites exist; explicitly target the original site for this release.
+                customer.locator("#release-site").select_option(label="Browser Acceptance Site Updated")
                 archive = root / "browser-release.zip"
                 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
                     bundle.writestr("index.html", "<h1>Picho browser acceptance</h1>")
