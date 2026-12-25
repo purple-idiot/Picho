@@ -87,7 +87,7 @@ def create_site(tenant_id: str, name: str, slug: str, plan: str) -> dict[str, An
                 RETURNING id,name,slug,plan,status,created_at""", (str(uuid4()),tenant_id,name.strip(),slug,plan))
             return cursor.fetchone()
 
-def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str) -> dict[str, Any] | None:
+def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str, actor: str) -> dict[str, Any] | None:
     """Update customer-editable site metadata without changing its lifecycle state."""
     normalized_name = name.strip()
     if not 2 <= len(normalized_name) <= 100:
@@ -102,10 +102,17 @@ def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str) -
                 WHERE tenant_id=%s AND id=%s
                 RETURNING id,name,slug,plan,status,created_at""",
                 (normalized_name, slug, plan, tenant_id, site_id))
-            return cursor.fetchone()
+            record = cursor.fetchone()
+            if record is not None:
+                cursor.execute("""INSERT INTO picho_site_audit
+                    (site_id,tenant_id,action,actor,details)
+                    VALUES (%s,%s,'metadata_updated',%s,%s::jsonb)""",
+                    (site_id, tenant_id, actor,
+                     __import__("json").dumps({"name": normalized_name, "slug": slug, "plan": plan})))
+            return record
 
 
-def transition_site_status(tenant_id: str, site_id: str, target_status: str) -> str:
+def transition_site_status(tenant_id: str, site_id: str, target_status: str, actor: str) -> str:
     """Suspend an active site or reactivate a suspended site with a published release."""
     if target_status not in {"active", "suspended"}:
         raise ValueError("invalid_site_status_transition")
@@ -124,10 +131,14 @@ def transition_site_status(tenant_id: str, site_id: str, target_status: str) -> 
             cursor.execute("""UPDATE picho_sites SET status=%s
                 WHERE tenant_id=%s AND id=%s RETURNING id,status""",
                 (target_status, tenant_id, site_id))
+            action = "suspended" if target_status == "suspended" else "reactivated"
+            cursor.execute("""INSERT INTO picho_site_audit
+                (site_id,tenant_id,action,actor)
+                VALUES (%s,%s,%s,%s)""", (site_id, tenant_id, action, actor))
             return target_status
 
 
-def delete_empty_site(tenant_id: str, site_id: str) -> str:
+def delete_empty_site(tenant_id: str, site_id: str, actor: str) -> str:
     """Delete only a tenant-owned site with no domain, release, or publication dependencies."""
     with _connect() as connection:
         with connection.cursor() as cursor:
@@ -145,6 +156,9 @@ def delete_empty_site(tenant_id: str, site_id: str) -> str:
                 return "has_dependencies"
             cursor.execute("DELETE FROM picho_sites WHERE tenant_id=%s AND id=%s",
                            (tenant_id, site_id))
+            cursor.execute("""INSERT INTO picho_site_audit
+                (site_id,tenant_id,action,actor)
+                VALUES (%s,%s,'deleted',%s)""", (site_id, tenant_id, actor))
             return "deleted"
 
 
