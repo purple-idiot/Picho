@@ -6,6 +6,7 @@ CREATE TABLE picho_auth_mfa (
     secret_encrypted TEXT,
     pending_secret_encrypted TEXT,
     enabled_at TIMESTAMPTZ,
+    last_totp_step BIGINT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (role,subject),

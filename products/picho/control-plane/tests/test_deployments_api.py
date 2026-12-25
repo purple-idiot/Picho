@@ -21,6 +21,8 @@ class PichoDeploymentApiTests(unittest.TestCase):
         self.environment.start()
         self.rate_limit = patch("app.main.enforce_login_rate_limit")
         self.rate_limit.start()
+        self.mfa_check = patch("app.main.mfa_is_enabled", return_value=False)
+        self.mfa_check.start()
         self.session_validation = patch("app.auth.validate_session")
         self.session_validation.start()
         self.session_creation = patch(
@@ -48,6 +50,7 @@ class PichoDeploymentApiTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.rate_limit.stop()
+        self.mfa_check.stop()
         self.session_validation.stop()
         self.session_creation.stop()
         self.environment.stop()

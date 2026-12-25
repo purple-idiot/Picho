@@ -32,8 +32,8 @@ class CustomerIdentityTests(unittest.TestCase):
         self.resend_limit.start()
         self.session_validation = patch("app.auth.validate_session")
         self.session_validation.start()
-        self.session_creation = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
-        self.session_creation.start()
+        self.session_creation_patch = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
+        self.session_creation = self.session_creation_patch.start()
         self.account_status_patch = patch("app.main.set_customer_account_status", return_value={
             "status": "updated", "customer_id": str(uuid4()), "previous_status": "active",
             "account_status": "suspended", "revoked_sessions": 1,
@@ -50,7 +50,7 @@ class CustomerIdentityTests(unittest.TestCase):
         self.mfa_check.stop()
         self.mfa_challenge_registration.stop()
         self.session_validation.stop()
-        self.session_creation.stop()
+        self.session_creation_patch.stop()
         self.account_status_patch.stop()
         self.env.stop()
 
