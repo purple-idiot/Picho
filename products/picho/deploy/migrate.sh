@@ -36,27 +36,27 @@ CREATE TABLE IF NOT EXISTS picho_schema_migrations (
 );
 SELECT EXISTS (
     SELECT 1 FROM picho_schema_migrations WHERE version = :'migration_version'
-) AS already_applied \\gset
+) AS already_applied \gset
 SELECT COALESCE((
     SELECT checksum = :'migration_checksum'
       FROM picho_schema_migrations
      WHERE version = :'migration_version'
-), TRUE) AS checksum_matches \\gset
-\\if :already_applied
-    \\if :checksum_matches
-        \\echo "Skipping already-applied migration $version"
-    \\else
-        \\echo "ERROR: checksum changed for applied migration $version"
-        \\quit 3
-    \\endif
-\\else
+), TRUE) AS checksum_matches \gset
+\if :already_applied
+    \if :checksum_matches
+        \echo "Skipping already-applied migration $version"
+    \else
+        \echo "ERROR: checksum changed for applied migration $version"
+        \quit 3
+    \endif
+\else
     BEGIN;
-    \\i $migration
+    \i $migration
     INSERT INTO picho_schema_migrations (version, checksum)
     VALUES (:'migration_version', :'migration_checksum');
     COMMIT;
-    \\echo "Applied migration $version"
-\\endif
+    \echo "Applied migration $version"
+\endif
 SELECT pg_advisory_unlock(1347177288, 1);
 SQL
 done
