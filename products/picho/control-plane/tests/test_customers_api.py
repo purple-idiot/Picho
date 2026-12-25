@@ -100,6 +100,42 @@ class CustomerIdentityTests(unittest.TestCase):
                                       headers={"Authorization": "Bearer " + token})
         self.assertEqual(response.status_code, 404)
 
+    @patch("app.main.transition_site_status", return_value="suspended")
+    def test_customer_can_suspend_active_site_with_tenant_scope(self, transition):
+        site_id = uuid4()
+        tenant_id = str(uuid4())
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id)
+        response = self.client.post(f"/api/v1/customer/sites/{site_id}/suspend",
+                                    headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 200)
+        transition.assert_called_once_with(tenant_id, str(site_id), "suspended")
+
+    @patch("app.main.transition_site_status", return_value="active")
+    def test_customer_can_reactivate_suspended_site_with_tenant_scope(self, transition):
+        site_id = uuid4()
+        tenant_id = str(uuid4())
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id)
+        response = self.client.post(f"/api/v1/customer/sites/{site_id}/reactivate",
+                                    headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 200)
+        transition.assert_called_once_with(tenant_id, str(site_id), "active")
+
+    @patch("app.main.transition_site_status", return_value="not_reactivatable")
+    def test_customer_cannot_reactivate_site_without_published_release(self, transition):
+        site_id = uuid4()
+        token = issue_access_token("customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()))
+        response = self.client.post(f"/api/v1/customer/sites/{site_id}/reactivate",
+                                    headers={"Authorization": "Bearer " + token})
+        self.assertEqual(response.status_code, 409)
+
+    def test_site_suspend_and_reactivate_require_customer_identity(self):
+        site_id = uuid4()
+        self.assertEqual(self.client.post(f"/api/v1/customer/sites/{site_id}/suspend").status_code, 401)
+        self.assertEqual(self.client.post(f"/api/v1/customer/sites/{site_id}/reactivate").status_code, 401)
+
     def test_site_delete_requires_customer_identity(self):
         self.assertEqual(self.client.delete(f"/api/v1/customer/sites/{uuid4()}").status_code, 401)
 
