@@ -87,6 +87,23 @@ def create_site(tenant_id: str, name: str, slug: str, plan: str) -> dict[str, An
                 RETURNING id,name,slug,plan,status,created_at""", (str(uuid4()),tenant_id,name.strip(),slug,plan))
             return cursor.fetchone()
 
+def update_site(tenant_id: str, site_id: str, name: str, slug: str, plan: str) -> dict[str, Any] | None:
+    """Update customer-editable site metadata without changing its lifecycle state."""
+    normalized_name = name.strip()
+    if not 2 <= len(normalized_name) <= 100:
+        raise ValueError("invalid_site_name")
+    if not _SLUG.fullmatch(slug):
+        raise ValueError("invalid_site_slug")
+    if plan not in {"shared", "dedicated"}:
+        raise ValueError("invalid_site_plan")
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""UPDATE picho_sites SET name=%s,slug=%s,plan=%s
+                WHERE tenant_id=%s AND id=%s
+                RETURNING id,name,slug,plan,status,created_at""",
+                (normalized_name, slug, plan, tenant_id, site_id))
+            return cursor.fetchone()
+
 
 def list_customers() -> list[dict[str, Any]]:
     with _connect() as connection:
