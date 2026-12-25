@@ -114,6 +114,28 @@ def regenerate_domain_token(tenant_id: str, domain_id: UUID, actor: str) -> dict
             return record
 
 
+def reassign_customer_domain(tenant_id: str, domain_id: UUID, site_id: UUID, actor: str) -> dict[str, Any] | None:
+    """Move a tenant-owned domain to another website in the same tenant."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM picho_sites WHERE tenant_id=%s AND id=%s",
+                           (tenant_id, str(site_id)))
+            if cursor.fetchone() is None:
+                raise LookupError("site_not_found")
+            cursor.execute("""UPDATE picho_domains SET site_id=%s
+                WHERE tenant_id=%s AND id=%s AND status IN ('pending','verified','disabled')
+                RETURNING id,tenant_id,site_id,hostname,status""",
+                (str(site_id), tenant_id, str(domain_id)))
+            record = cursor.fetchone()
+            if record is None:
+                return None
+            cursor.execute("""INSERT INTO picho_domain_audit
+                (domain_id,tenant_id,hostname,action,actor)
+                VALUES (%s,%s,%s,'customer_domain_reassigned',%s)""",
+                (str(domain_id), tenant_id, record["hostname"], actor))
+            return record
+
+
 def disable_customer_domain(tenant_id: str, domain_id: UUID, actor: str) -> dict[str, Any] | None:
     """Disable verified customer routing before allowing a verified domain to be removed."""
     with _connect() as connection:
