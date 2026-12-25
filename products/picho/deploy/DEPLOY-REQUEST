@@ -3,3 +3,4 @@ Retry after correcting known_hosts newline handling.
 Deployment retry after fast-forward checkout fix (a8441cf74444b9cfe93426a2a20df3ac87e0407e).
 Retry deployment with remote-side diagnostics enabled (ba09fdaf6e71db31a7e582dbb970a03f95710425).
 Retry after correcting known_hosts newline escaping (d32d82a05a669d50b0c2e0f7975cc1aa126302b8).
+Retry after allowing only the preserved VM-local .env and Caddy backup files in deployment preflight (92b97abd1f7d0a73a1dacb72dd65426f0cfaf9cb).
