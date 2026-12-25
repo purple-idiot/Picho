@@ -124,6 +124,38 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.text)
         site_id = created.json()["id"]
 
+        # Exercise domain reassignment and safe verified-domain disable/delete against PostgreSQL.
+        second_site = self.client.post("/api/v1/customer/sites", headers=customer_headers, json={
+            "name": "Journey Secondary Website", "slug": "journey-secondary", "plan": "shared",
+        })
+        self.assertEqual(second_site.status_code, 201, second_site.text)
+        domain_created = self.client.post("/api/v1/customer/domains", headers=customer_headers, json={
+            "site_id": site_id, "hostname": "www-" + slug + ".example.test",
+        })
+        self.assertEqual(domain_created.status_code, 201, domain_created.text)
+        domain_id = domain_created.json()["id"]
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE id=%s",
+                               (domain_id,))
+        reassigned = self.client.patch(f"/api/v1/customer/domains/{domain_id}",
+            headers=customer_headers, json={"site_id": second_site.json()["id"]})
+        self.assertEqual(reassigned.status_code, 200, reassigned.text)
+        self.assertEqual(reassigned.json()["site_id"], second_site.json()["id"])
+        disabled = self.client.post(f"/api/v1/customer/domains/{domain_id}/disable",
+                                    headers=customer_headers)
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(disabled.json()["status"], "disabled")
+        removed = self.client.delete(f"/api/v1/customer/domains/{domain_id}/disabled",
+                                     headers=customer_headers)
+        self.assertEqual(removed.status_code, 200, removed.text)
+
         release_ids = []
         for version, html in (("v1", b"<h1>Version one</h1>"),
                               ("v2", b"<h1>Version two</h1>")):
