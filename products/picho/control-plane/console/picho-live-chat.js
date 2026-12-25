@@ -12,6 +12,7 @@
   let messageRows = [];
   let reconnecting = false;
   let chatRenderSequence = 0;
+  let socketSequence = 0;
 
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -23,6 +24,7 @@
     return data;
   }
   function disconnect() {
+    socketSequence += 1;
     if (socket) {
       const old = socket;
       socket = null;
@@ -90,8 +92,8 @@
     messageRows = activeConversation.messages || [];
     lastSequence = Number(result.last_sequence || 0);
     renderChat();
-    const socketRenderSequence = chatRenderSequence;
-    const isCurrentSocket = () => socketRenderSequence === chatRenderSequence && state.page === "live-chat" && state.mode === mode;
+    const socketRenderSequence = ++socketSequence;
+    const isCurrentSocket = () => socketRenderSequence === socketSequence && state.page === "live-chat" && state.mode === mode;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     const url = scheme + "//" + location.host + "/api/v1/live-chat/ws?token=" +
       encodeURIComponent(result.socket_token) + "&after=" + lastSequence;
