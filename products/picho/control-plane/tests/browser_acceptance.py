@@ -393,6 +393,7 @@ def main() -> int:
                 # The empty secondary website can be deleted; the website with a release remains protected.
                 customer.locator('button[data-page="sites"]').first.click()
                 secondary_row = customer.locator("#picho-sites-list tr").filter(has_text="Browser Secondary Site")
+                customer.once("dialog", lambda dialog: dialog.accept())
                 secondary_row.locator("[data-delete-site]").click()
                 customer.locator("#toast").get_by_text("Website project deleted.").wait_for()
                 customer.locator("#picho-sites-list").get_by_text("Browser Secondary Site", exact=True).wait_for(state="detached")
