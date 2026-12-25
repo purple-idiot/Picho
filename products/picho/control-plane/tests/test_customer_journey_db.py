@@ -172,7 +172,28 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 )
                 self.assertEqual(cursor.fetchone()[0], "verification_token_regenerated")
 
-        # Exercise the actual verification endpoint with a deterministic DNS TXT answer.
+        # A token rotation during DNS lookup must invalidate the stale answer.
+        # The resolver returns the token observed before the concurrent rotation.
+        stale_token = verification_token
+        with patch("app.domains.dns.resolver.Resolver") as resolver_type:
+            def rotate_while_resolving(*_args, **_kwargs):
+                from app.domains import regenerate_domain_token
+                regenerate_domain_token(self.tenant_id, UUID(domain_id), "journey-race-test")
+                return [SimpleNamespace(strings=[stale_token.encode("utf-8")])]
+            resolver_type.return_value.resolve.side_effect = rotate_while_resolving
+            stale_verification = self.client.post(
+                f"/api/v1/customer/domains/{domain_id}/verify", headers=customer_headers,
+            )
+        self.assertEqual(stale_verification.status_code, 200, stale_verification.text)
+        self.assertEqual(stale_verification.json()["status"], "pending")
+        listed_after_race = self.client.get(
+            "/api/v1/customer/domains", headers=customer_headers,
+        )
+        current_domain = next(item for item in listed_after_race.json() if item["id"] == domain_id)
+        verification_token = current_domain["verification_token"]
+        self.assertNotEqual(verification_token, stale_token)
+
+        # The newly issued TXT value can then verify the domain successfully.
         with patch("app.domains.dns.resolver.Resolver") as resolver_type:
             resolver_type.return_value.resolve.return_value = [
                 SimpleNamespace(strings=[verification_token.encode("utf-8")])
