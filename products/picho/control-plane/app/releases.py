@@ -103,8 +103,16 @@ def list_releases(tenant_id: str, site_id: UUID) -> list[dict[str, Any]]:
 def select_release(tenant_id: str, site_id: UUID, release_id: UUID) -> dict[str, Any] | None:
     with _connect() as connection:
         with connection.cursor() as cursor:
+            # Lock the parent site before touching release rows. Publication
+            # enqueue uses the same lock order, preventing cross-operation
+            # deadlocks while selection and publish requests race.
+            cursor.execute("""SELECT id FROM picho_sites
+                WHERE tenant_id=%s AND id=%s FOR UPDATE""", (tenant_id, str(site_id)))
+            if cursor.fetchone() is None:
+                return None
             cursor.execute("""SELECT id FROM picho_site_releases
-                WHERE tenant_id=%s AND site_id=%s AND id=%s""",(tenant_id,str(site_id),str(release_id)))
+                WHERE tenant_id=%s AND site_id=%s AND id=%s""",
+                (tenant_id, str(site_id), str(release_id)))
             if cursor.fetchone() is None:
                 return None
             cursor.execute("""UPDATE picho_site_releases SET status='archived'
