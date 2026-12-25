@@ -366,7 +366,8 @@ def main() -> int:
                 )
                 if verified_record is None or verified_record["status"] != "verified":
                     raise AssertionError("Fresh domain API response did not show the verified database state")
-                customer.locator("#picho-domain-list").get_by_text("Routing enabled", exact=True).wait_for()
+                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
+                domain_row.locator("td").nth(3).get_by_text("Routing enabled", exact=False).wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-disable-domain]").click()
                 customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
