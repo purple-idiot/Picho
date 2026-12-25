@@ -293,6 +293,8 @@ def customer_reassign_domain(domain_id: UUID, request: DomainUpdateRequest,
         result = reassign_customer_domain(identity["tenant_id"], domain_id, request.site_id, identity["sub"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="site_not_found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="domain_not_found")
     return result
