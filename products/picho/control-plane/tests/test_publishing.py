@@ -201,7 +201,7 @@ class CustomerPublishingApiTests(unittest.TestCase):
         response = self.client.post(f"/api/v1/customer/sites/{site_id}/releases/{release_id}/rollback",
                                      headers=self.headers)
         self.assertEqual(response.status_code, 200)
-        rollback.assert_called_once_with(self.tenant_id, site_id, release_id)
+        rollback.assert_called_once_with(self.tenant_id, site_id, release_id, "customer@example.test")
 
     def test_publish_requires_customer_authentication(self):
         response = self.client.post(f"/api/v1/customer/sites/{uuid4()}/releases/{uuid4()}/publish")
