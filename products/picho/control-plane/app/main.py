@@ -30,6 +30,7 @@ from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store
 from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, reassign_customer_domain, disable_customer_domain, delete_disabled_domain, admin_delete_domain
 from app.publishing import enqueue_publication, publication_status, rollback_release
 from app.security import enforce_login_rate_limit, enforce_registration_rate_limit, enforce_verification_resend_rate_limit
+from app.sessions import create_session, revoke_session
 from app.email_delivery import send_verification_email
 from app.tickets import (create_ticket, list_customer_tickets, list_admin_tickets, get_ticket, add_ticket_reply, update_ticket)
 from app.support_operations import notification_summary, list_notifications, retry_dead_notification
@@ -214,12 +215,22 @@ def create_token(request: TokenRequest, http_request: Request, response: Respons
     enforce_login_rate_limit(http_request, request.email)
     identity = authenticate_bootstrap_user(request.email, request.password)
     _, _, secret = auth_config()
-    token = issue_access_token(identity["sub"], identity["role"], secret)
+    session_id = create_session(identity, TOKEN_TTL_SECONDS)
+    token = issue_access_token(identity["sub"], identity["role"], secret, session_id=session_id)
     return {
         "access_token": token,
         "token_type": "bearer",
         "expires_in": TOKEN_TTL_SECONDS,
     }
+
+
+@app.post("/api/v1/auth/logout", tags=["authentication"])
+def logout_current_session(identity: dict = Depends(current_identity)) -> dict[str, str]:
+    """Revoke the authenticated bearer session immediately."""
+    session_id = identity.get("sid")
+    if not isinstance(session_id, str) or not revoke_session(session_id, identity):
+        raise HTTPException(status_code=401, detail="session_invalid_or_revoked")
+    return {"status": "logged_out"}
 
 
 @app.get("/api/v1/auth/me", tags=["authentication"])
@@ -501,7 +512,10 @@ def customer_token(request: TokenRequest, http_request: Request, response: Respo
                             headers={"WWW-Authenticate": "Bearer"})
     if not customer.get("email_verified"):
         raise HTTPException(status_code=403, detail="customer_email_verification_required")
-    token = issue_access_token(customer["sub"], "customer", secret, tenant_id=customer["tenant_id"])
+    session_identity = {"sub": customer["sub"], "role": "customer", "tenant_id": customer["tenant_id"]}
+    session_id = create_session(session_identity, TOKEN_TTL_SECONDS)
+    token = issue_access_token(customer["sub"], "customer", secret,
+                               tenant_id=customer["tenant_id"], session_id=session_id)
     return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL_SECONDS}
 
 
