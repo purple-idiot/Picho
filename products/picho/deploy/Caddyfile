@@ -10,6 +10,39 @@
     handle @webmail {
         redir https://{host}{uri} 308
     }
+
+    @api path /api/*
+    handle @api {
+        reverse_proxy api:8000
+    }
+
+    @panel-root path /panel
+    handle @panel-root {
+        redir /panel/ 308
+    }
+
+    handle_path /panel/* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    @admin-root path /admin
+    handle @admin-root {
+        redir /admin/ 308
+    }
+
+    handle_path /admin/* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    @root path /
+    handle @root {
+        redir /panel/ 302
+    }
+
     handle {
         reverse_proxy nginx:80
     }
@@ -30,6 +63,34 @@ https:// {
     handle @webmail {
         reverse_proxy roundcube:80
     }
+
+    @api path /api/*
+    handle @api {
+        reverse_proxy api:8000
+    }
+
+    @panel-root path /panel
+    handle @panel-root {
+        redir /panel/ 308
+    }
+
+    handle_path /panel/* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
+    @admin-root path /admin
+    handle @admin-root {
+        redir /admin/ 308
+    }
+
+    handle_path /admin/* {
+        root * /srv/picho-web
+        try_files {path} /index.html
+        file_server
+    }
+
     handle {
         reverse_proxy nginx:80
     }
