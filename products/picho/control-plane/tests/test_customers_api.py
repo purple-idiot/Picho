@@ -28,11 +28,11 @@ class CustomerIdentityTests(unittest.TestCase):
         self.session_validation.start()
         self.session_creation = patch("app.main.create_session", return_value="00000000-0000-4000-8000-000000000001")
         self.session_creation.start()
-        self.account_status = patch("app.main.set_customer_account_status", return_value={
+        self.account_status_patch = patch("app.main.set_customer_account_status", return_value={
             "status": "updated", "customer_id": str(uuid4()), "previous_status": "active",
             "account_status": "suspended", "revoked_sessions": 1,
         })
-        self.account_status.start()
+        self.account_status = self.account_status_patch.start()
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -42,7 +42,7 @@ class CustomerIdentityTests(unittest.TestCase):
         self.resend_limit.stop()
         self.session_validation.stop()
         self.session_creation.stop()
-        self.account_status.stop()
+        self.account_status_patch.stop()
         self.env.stop()
 
     def test_password_verifier_rejects_unbounded_or_malformed_parameters(self):
@@ -198,7 +198,8 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "customer_email_verification_required")
 
     @patch("app.main.authenticate_customer", return_value={
-        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":True})
+        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":True,
+        "account_status":"active"})
     def test_verified_customer_can_login(self, authenticate):
         response = self.client.post("/api/v1/customers/token", json={
             "email":"customer@example.test","password":"long-customer-password"})
@@ -208,6 +209,15 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertTrue(payload["email_verified"])
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.headers["pragma"], "no-cache")
+
+    @patch("app.main.authenticate_customer", return_value={
+        "sub":"customer@example.test","tenant_id":str(uuid4()),"email_verified":True,
+        "account_status":"suspended"})
+    def test_suspended_customer_cannot_login(self, authenticate):
+        response = self.client.post("/api/v1/customers/token", json={
+            "email":"customer@example.test","password":"long-customer-password"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["detail"], "customer_account_inactive")
 
     @patch("app.main.create_pending_customer_verification_for_email", return_value=None)
     def test_resend_verification_does_not_disclose_unknown_email(self, create_token):

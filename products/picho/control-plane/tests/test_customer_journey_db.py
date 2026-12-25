@@ -11,7 +11,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -268,6 +268,7 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
 
         from app.auth import issue_access_token
         other_tenant = str(UUID(int=int.from_bytes(os.urandom(16), "big")))
+        other_customer = str(uuid4())
         with psycopg.connect(
             host=os.getenv("PGHOST", "127.0.0.1"),
             port=int(os.getenv("PGPORT", "5432")),
@@ -279,6 +280,17 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 cursor.execute(
                     "INSERT INTO picho_tenants (id,name,slug) VALUES (%s,%s,%s)",
                     (other_tenant, "Other E2E Tenant", "other-" + other_tenant[:10]),
+                )
+                cursor.execute(
+                    """INSERT INTO picho_customers
+                       (id,email,password_hash,email_verified_at)
+                       VALUES (%s,%s,%s,NOW())""",
+                    (other_customer, "other-e2e@example.test", "integration-only-not-a-password-hash"),
+                )
+                cursor.execute(
+                    """INSERT INTO picho_tenant_memberships (tenant_id,customer_id,role)
+                       VALUES (%s,%s,'owner')""",
+                    (other_tenant, other_customer),
                 )
         try:
             from app.sessions import create_session
@@ -309,6 +321,7 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 with connection.cursor() as cursor:
                     cursor.execute("DELETE FROM picho_auth_sessions WHERE tenant_id=%s", (other_tenant,))
                     cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (other_tenant,))
+                    cursor.execute("DELETE FROM picho_customers WHERE id=%s", (other_customer,))
 
         # A verified domain can move to a live website, then be disabled and deleted safely.
         live_reassignment = self.client.patch(
