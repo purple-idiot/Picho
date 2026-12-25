@@ -216,3 +216,72 @@ jobs:
         run: python -m pip install ./sdks/python/picho-hosting
       - name: Verify SDK import
         run: python -c "from picho_hosting import PichoClient, PichoError; print('Picho SDK import OK')"
+
+  build-and-publish-images:
+    name: Build and publish immutable container images
+    if: github.ref == 'refs/heads/feature/picho-hosting'
+    needs:
+      - control-plane-tests
+      - compose-validation
+      - provisioner-migration-validation
+      - sdk-import
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish Picho control-plane image
+        uses: docker/build-push-action@v6
+        with:
+          context: products/picho/control-plane
+          file: products/picho/control-plane/Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/purple-idiot/picho-control-plane:${{ github.sha }}
+            ghcr.io/purple-idiot/picho-control-plane:feature-picho-hosting
+          cache-from: type=gha,scope=picho-control-plane
+          cache-to: type=gha,mode=max,scope=picho-control-plane
+      - name: Build and publish Picho mail-adapter image
+        uses: docker/build-push-action@v6
+        with:
+          context: products/picho/control-plane
+          file: products/picho/control-plane/Dockerfile.mail-adapter
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/purple-idiot/picho-mail-adapter:${{ github.sha }}
+            ghcr.io/purple-idiot/picho-mail-adapter:feature-picho-hosting
+          cache-from: type=gha,scope=picho-mail-adapter
+          cache-to: type=gha,mode=max,scope=picho-mail-adapter
+      - name: Build and publish Picho Postfix image
+        uses: docker/build-push-action@v6
+        with:
+          context: products/picho/deploy/postfix
+          file: products/picho/deploy/postfix/Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/purple-idiot/picho-postfix:${{ github.sha }}
+            ghcr.io/purple-idiot/picho-postfix:feature-picho-hosting
+          cache-from: type=gha,scope=picho-postfix
+          cache-to: type=gha,mode=max,scope=picho-postfix
+      - name: Build and publish Picho Dovecot image
+        uses: docker/build-push-action@v6
+        with:
+          context: products/picho/deploy/dovecot
+          file: products/picho/deploy/dovecot/Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/purple-idiot/picho-dovecot:${{ github.sha }}
+            ghcr.io/purple-idiot/picho-dovecot:feature-picho-hosting
+          cache-from: type=gha,scope=picho-dovecot
+          cache-to: type=gha,mode=max,scope=picho-dovecot
