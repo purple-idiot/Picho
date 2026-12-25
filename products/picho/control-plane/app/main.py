@@ -103,6 +103,7 @@ class CustomerRegistration(BaseModel):
     password: str = Field(min_length=12, max_length=256)
     workspace_name: str = Field(min_length=2, max_length=100)
     workspace_slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
+    hosting_plan_slug: str = Field(default="picho-test-shared", pattern=r"^picho-test-shared$")
 
 
 class DomainRequest(BaseModel):
@@ -631,7 +632,7 @@ def admin_create_customer(request: CustomerRegistration, identity: dict = Depend
     """Create an immediately active customer workspace without email delivery."""
     try:
         customer = create_customer(
-            request.email, request.password, request.workspace_name, request.workspace_slug
+            request.email, request.password, request.workspace_name, request.workspace_slug, request.hosting_plan_slug
         )
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(status_code=409, detail="email_or_workspace_slug_already_exists") from exc
