@@ -630,6 +630,24 @@ def admin_summary(identity: dict = Depends(operator_identity)) -> dict[str, int]
             "deployments": deployments}
 
 
+@app.post("/api/v1/admin/customers", status_code=202, tags=["admin"])
+def admin_create_customer(request: CustomerRegistration, identity: dict = Depends(operator_identity)) -> dict[str, object]:
+    """Provision a customer workspace and require the owner to verify their email."""
+    try:
+        customer, verification_token = create_customer_pending_verification(
+            request.email, request.password, request.workspace_name, request.workspace_slug
+        )
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="email_or_workspace_slug_already_exists") from exc
+    try:
+        send_verification_email(customer["email"], verification_token)
+    except (OSError, RuntimeError, smtplib.SMTPException, ValueError) as exc:
+        # Keep the pending account; the operator can ask the owner to resend verification.
+        raise HTTPException(status_code=503, detail="verification_email_delivery_unavailable") from exc
+    return {"status": "verification_required", "message": "Customer workspace created; owner verification is required.",
+            "customer": {k: customer[k] for k in ("email", "tenant_id", "tenant_name", "tenant_slug", "role")}}
+
+
 @app.get("/api/v1/admin/customers", tags=["admin"])
 def admin_customers(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
     return list_customers()
