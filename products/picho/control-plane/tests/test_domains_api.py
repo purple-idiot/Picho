@@ -76,6 +76,26 @@ class CustomerDomainApiTests(unittest.TestCase):
         response = self.client.delete(f"/api/v1/customer/domains/{uuid4()}", headers=self.headers)
         self.assertEqual(response.status_code, 409)
 
+    @patch("app.main.reassign_customer_domain")
+    def test_customer_can_reassign_domain_within_tenant(self, reassign):
+        domain_id, site_id = uuid4(), uuid4()
+        reassign.return_value = {"id": str(domain_id), "site_id": str(site_id), "status": "verified"}
+        response = self.client.patch(f"/api/v1/customer/domains/{domain_id}",
+            json={"site_id": str(site_id)}, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        reassign.assert_called_once_with(self.tenant_id, domain_id, site_id, "customer@example.test")
+
+    @patch("app.main.reassign_customer_domain", side_effect=LookupError("site_not_found"))
+    def test_customer_cannot_reassign_domain_to_another_tenant_site(self, reassign):
+        response = self.client.patch(f"/api/v1/customer/domains/{uuid4()}",
+            json={"site_id": str(uuid4())}, headers=self.headers)
+        self.assertEqual(response.status_code, 404)
+
+    def test_domain_reassignment_requires_customer_identity(self):
+        response = self.client.patch(f"/api/v1/customer/domains/{uuid4()}",
+            json={"site_id": str(uuid4())})
+        self.assertEqual(response.status_code, 401)
+
     @patch("app.main.disable_customer_domain")
     def test_customer_can_disable_verified_domain_with_tenant_scope(self, disable):
         domain_id = uuid4()
