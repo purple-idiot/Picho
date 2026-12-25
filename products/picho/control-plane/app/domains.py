@@ -77,12 +77,25 @@ def verify_domain(tenant_id: str, domain_id: UUID) -> dict[str, Any] | None:
         found = False
     if not found:
         return {"id":str(domain_id),"hostname":hostname,"status":"pending","verified":False}
+    # Compare the exact challenge that was resolved. If a customer rotated the
+    # token while DNS lookup was in flight, an answer for the old token must not
+    # verify the newly issued challenge.
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute("""UPDATE picho_domains SET status='verified',verified_at=NOW()
-                WHERE tenant_id=%s AND id=%s
-                RETURNING id,hostname,status,verified_at""",(tenant_id,str(domain_id)))
-            return cursor.fetchone()
+                WHERE tenant_id=%s AND id=%s AND verification_token=%s
+                  AND status IN ('pending','disabled')
+                RETURNING id,hostname,status,verified_at""",
+                (tenant_id, str(domain_id), token))
+            verified = cursor.fetchone()
+            if verified is not None:
+                return verified
+            cursor.execute("""SELECT id,hostname,status FROM picho_domains
+                WHERE tenant_id=%s AND id=%s""", (tenant_id, str(domain_id)))
+            current = cursor.fetchone()
+            if current is None:
+                return None
+            return {**current, "verified": current["status"] == "verified"}
 
 
 def list_all_domains() -> list[dict[str, Any]]:
