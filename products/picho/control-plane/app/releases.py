@@ -2,7 +2,6 @@
 from __future__ import annotations
 import hashlib
 import os
-import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,7 @@ from io import BytesIO
 import psycopg
 from psycopg.rows import dict_row
 
-from app.publishing import MAX_ARCHIVE_BYTES, MAX_FILES as MAX_ARCHIVE_FILES, _archive_entries
+from app.publishing import MAX_ARCHIVE_BYTES, _archive_entries
 
 
 def _connect():
