@@ -108,3 +108,24 @@ def revoke_session(session_id: str, identity: dict[str, Any], reason: str = "log
                 return cursor.fetchone() is not None
     except psycopg.Error as exc:
         raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
+
+
+def revoke_all_sessions(identity: dict[str, Any], reason: str = "logout_all") -> int:
+    """Revoke every active session for exactly one identity and tenant scope."""
+    try:
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE picho_auth_sessions
+                       SET revoked_at = NOW(), revoke_reason = %s
+                     WHERE subject = %s
+                       AND role = %s
+                       AND tenant_id IS NOT DISTINCT FROM %s::uuid
+                       AND revoked_at IS NULL
+                       AND expires_at > NOW()
+                    RETURNING session_hash""",
+                    (reason, identity.get("sub"), identity.get("role"), identity.get("tenant_id")),
+                )
+                return len(cursor.fetchall())
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="session_store_unavailable") from exc
