@@ -82,10 +82,12 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
     def test_operator_provision_login_publish_and_rollback_customer_site(self):
         email = "journey-" + self.id().split(".")[-1].replace("_", "-") + "@example.test"
         slug = "journey-" + os.urandom(5).hex()
-        from app.auth import issue_access_token
-        operator_token = issue_access_token(
-            "operator-e2e@example.test", "operator", SECRET
-        )
+        operator_login = self.client.post("/api/v1/auth/login", json={
+            "email": "operator-e2e@example.test",
+            "password": "operator-e2e-password",
+        })
+        self.assertEqual(operator_login.status_code, 200, operator_login.text)
+        operator_token = operator_login.json()["access_token"]
         provisioning = self.client.post("/api/v1/admin/customers", json={
             "email": email,
             "password": "a-strong-e2e-password",
