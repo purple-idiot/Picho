@@ -193,19 +193,28 @@ jobs:
               page += 1
           print("CLOUDFLARE_DNS_RECORDS_SCANNED=" + str(count))
           PY
-          echo "PREFLIGHT: public DNS status"
-          for qtype in MX TXT; do
-            echo "DNS aspire.co.in $qtype:"
-            dig +short "$qtype" aspire.co.in || true
+          echo "PREFLIGHT: public DNS status for configured mail domain"
+          mail_domain="$(sed -n 's/^PICHO_MAIL_DOMAIN=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          if [[ -z "$mail_domain" ]]; then mail_domain="apsire.co.in"; fi
+          echo "MAIL_DOMAIN=$mail_domain"
+          for qtype in MX TXT A AAAA; do
+            echo "DNS $mail_domain $qtype:"
+            dig +short "$qtype" "$mail_domain" || true
           done
-          for name in _dmarc.aspire.co.in; do
-            echo "DNS $name TXT:"
+          for name in "_dmarc.$mail_domain" "mail.$mail_domain" "webmail.$mail_domain"; do
+            echo "DNS $name TXT/A/CNAME:"
             dig +short TXT "$name" || true
-          done
-          for name in mail.aspire.co.in webmail.aspire.co.in; do
-            echo "DNS $name A:"
             dig +short A "$name" || true
+            dig +short CNAME "$name" || true
           done
+
+          echo "PREFLIGHT: existing Picho mail-domain/mailbox state (read-only, no tenant identifiers)"
+          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
+          if [[ -n "$db_id" ]]; then
+            docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off -c "BEGIN READ ONLY; SELECT domain_name,status,dns_status,dkim_status FROM picho_mail_domains WHERE lower(domain_name)=lower('\\''apsire.co.in'\\''); SELECT d.domain_name,b.local_part,b.status,b.quota_bytes FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id WHERE lower(d.domain_name)=lower('\\''apsire.co.in'\\'') AND b.status NOT IN ('\\''deleted'\\'','\\''deleting'\\'') ORDER BY b.local_part; SELECT status,action,count(*) FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains d ON d.id=(j.payload->>'\\''domain_id'\\'')::uuid WHERE lower(d.domain_name)=lower('\\''apsire.co.in'\\'') GROUP BY status,action ORDER BY status,action; ROLLBACK;"' || echo "MAIL_DB_DIAGNOSTIC=unavailable (schema, database, or query error)"
+          else
+            echo "MAIL_DB_DIAGNOSTIC=database-container-missing"
+          fi
           mail_host="$(sed -n 's/^PICHO_MAIL_HOSTNAME=//p' "$env_file" | tail -n 1 | tr -d '"')"
           adapter_host="$(sed -n 's/^PICHO_MAIL_ADAPTER_DNS_ALIAS=//p' "$env_file" | tail -n 1 | tr -d '"')"
           mail_tls_dir="$(sed -n 's/^PICHO_MAIL_TLS_DIR=//p' "$env_file" | tail -n 1 | tr -d '"')"
