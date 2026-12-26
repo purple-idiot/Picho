@@ -1,0 +1,8 @@
+name = "picho-mail-ingress"
+main = "src/index.js"
+compatibility_date = "2026-12-26"
+workers_dev = true
+
+# Configure Email Routing in the Cloudflare dashboard to send the required
+# customer-domain recipient patterns to this Worker. Do not add a catch-all
+# until the domain's existing mail routing has been intentionally migrated.
