@@ -59,6 +59,8 @@ class MailDnsBoundaryTests(unittest.TestCase):
         self.assertEqual(_validate_spf_policy("v=spf1 mx include:sender.example -all"), "v=spf1 mx include:sender.example -all")
         with self.assertRaises(Exception):
             _validate_spf_policy("v=spf1 mx")
+        with self.assertRaises(Exception):
+            _validate_spf_policy("v=spf1 " + " ".join("include:s" + str(i) + ".example" for i in range(11)) + " -all")
 
     def test_dmarc_requires_one_valid_policy(self):
         self.assertTrue(_dmarc_is_valid(["v=DMARC1; p=none; adkim=r"]))
