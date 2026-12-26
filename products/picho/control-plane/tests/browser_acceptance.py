@@ -491,7 +491,18 @@ def main() -> int:
                 if verified_record is None or verified_record["status"] != "verified":
                     raise AssertionError("Fresh domain API response did not show the verified database state")
                 domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
-                domain_row.locator("td").nth(3).get_by_text("Routing enabled", exact=False).wait_for()
+                # Routing is enabled only when the attached website is active and has
+                # a published release. Verification alone must never imply live traffic.
+                expected_route_state = (
+                    "Routing enabled"
+                    if verified_record.get("site_id")
+                    and verified_record.get("site_status") == "active"
+                    and verified_record.get("published_release_id")
+                    else "Verified · waiting for an active website release"
+                    if verified_record.get("site_id")
+                    else "Not attached · no traffic routing"
+                )
+                domain_row.locator("td").nth(2).get_by_text(expected_route_state, exact=False).wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-disable-domain]").click()
                 customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
