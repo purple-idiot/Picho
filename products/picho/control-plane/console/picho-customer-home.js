@@ -53,7 +53,7 @@
       '</small></div><button class="btn" data-customer-page="tickets">Open support</button></div>').join("") +
       '</div>' : '<div class="empty"><h3>No support requests</h3><p>Our support team is available through your customer portal.</p><button class="btn" data-customer-page="tickets">Contact support</button></div>';
     const domainRows = domains.length ? '<div class="quick-list">' + domains.slice(0,4).map(d =>
-      '<div class="quick-row"><div><b>' + esc(d.hostname) + '</b><small>' + esc(d.site_name || "Website") +
+      '<div class="quick-row"><div><b>' + esc(d.hostname) + '</b><small>' + esc(d.site_name || "Not attached") +
       '</small></div><span class="status ' + (d.status === "verified" ? "" : "pending") + '">' +
       esc(d.status) + '</span></div>').join("") + '</div>' :
       '<div class="empty"><h3>No domains connected</h3><p>Add a custom domain and verify its DNS ownership.</p><button class="btn" data-customer-page="domains">Connect domain</button></div>';
