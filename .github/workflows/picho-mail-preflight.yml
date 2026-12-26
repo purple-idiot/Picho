@@ -1,4 +1,4 @@
-name: Picho — mail VM port 25 firewall enablement
+name: Picho — read-only mail VM preflight
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   preflight:
-    name: Enable inbound SMTP on VM firewall and inspect OCI tooling
+    name: Run read-only VM and mail profile checks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -158,7 +158,7 @@ jobs:
               records = data.get("result") or []
               for record in records:
                   name = record.get("name", "")
-                  if name == "apsire.co.in" or name.endswith(".apsire.co.in"):
+                  if name == "aspire.co.in" or name.endswith(".aspire.co.in"):
                       print("DNS_RECORD " + str(record.get("type")) + " " + name + " proxied=" + str(record.get("proxied", False)))
               count += len(records)
               info = data.get("result_info") or {}
@@ -169,14 +169,14 @@ jobs:
           PY
           echo "PREFLIGHT: public DNS status"
           for qtype in MX TXT; do
-            echo "DNS apsire.co.in $qtype:"
-            dig +short "$qtype" apsire.co.in || true
+            echo "DNS aspire.co.in $qtype:"
+            dig +short "$qtype" aspire.co.in || true
           done
-          for name in _dmarc.apsire.co.in; do
+          for name in _dmarc.aspire.co.in; do
             echo "DNS $name TXT:"
             dig +short TXT "$name" || true
           done
-          for name in mail.apsire.co.in webmail.apsire.co.in; do
+          for name in mail.aspire.co.in webmail.aspire.co.in; do
             echo "DNS $name A:"
             dig +short A "$name" || true
           done
@@ -222,8 +222,7 @@ jobs:
           echo "FIREWALL: current UFW rules before change"
           if command -v ufw >/dev/null 2>&1; then
             sudo -n ufw status numbered
-            echo "FIREWALL: adding inbound TCP 25 rule"
-            sudo -n ufw allow 25/tcp comment "Picho inbound SMTP"
+            echo "FIREWALL: current UFW rules (read-only)"
             sudo -n ufw status verbose
           else
             echo "FIREWALL: UFW is not installed; no host firewall change made"
@@ -231,6 +230,6 @@ jobs:
           fi
           echo "OCI: checking whether OCI CLI is available (no cloud rules changed)"
           if command -v oci >/dev/null 2>&1; then oci --version; else echo "OCI_CLI=not-installed"; fi
-          echo "FIREWALL: inbound TCP 25 host rule applied; OCI ingress/NSG still requires separate verification"
+          echo "FIREWALL: no firewall rules changed; OCI ingress/NSG status requires separate verification"
           echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
           REMOTE
