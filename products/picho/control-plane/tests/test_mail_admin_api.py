@@ -98,5 +98,43 @@ class MailApiBoundaryTests(unittest.TestCase):
             headers=self.customer_headers,json={"local_part":"info","password":"short"})
         self.assertEqual(response.status_code,422)
 
+    @patch("app.mail_admin.connect")
+    def test_mail_domain_reuses_same_tenants_verified_website_domain(self, connect):
+        domain_id = uuid4()
+
+        class Cursor:
+            def __init__(self):
+                self.calls = 0
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params):
+                self.calls += 1
+                self.query = query
+            def fetchone(self):
+                if self.calls == 1:
+                    return {"verified": 1}
+                if self.calls == 2:
+                    return {"id": domain_id, "domain_name": "apsire.co.in",
+                            "status": "verified", "created_at": "2026-12-26T00:00:00+00:00"}
+                return None
+
+        class Connection:
+            def __init__(self): self.cursor_value = Cursor()
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return self.cursor_value
+
+        connection = Connection()
+        connect.return_value = connection
+        response = self.client.post(
+            "/api/v1/customer/mail/domains",
+            headers=self.customer_headers,
+            json={"domain_name": "APSIRE.CO.IN."},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "verified")
+        self.assertEqual(connection.cursor_value.calls, 3)
+        self.assertIn("picho_domains", connection.cursor_value.query)
+
 if __name__ == "__main__":
     unittest.main()
