@@ -6,6 +6,7 @@ import secrets
 from typing import Any
 from uuid import UUID, uuid4
 
+import dns.exception
 import dns.resolver
 import psycopg
 from psycopg.rows import dict_row
@@ -87,7 +88,7 @@ def verify_domain(tenant_id: str, domain_id: UUID) -> dict[str, Any] | None:
             ).decode("utf-8", "replace")
             for answer in answers
         )
-    except (dns.resolver.DNSException, OSError, ValueError):
+    except (dns.exception.DNSException, OSError, ValueError):
         found = False
     if not found:
         return {"id":str(domain_id),"hostname":hostname,"status":"pending","verified":False}
