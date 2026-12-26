@@ -269,6 +269,52 @@ jobs:
             echo "WORKER $service recent operational log signals:"
             docker logs --since 10m "$id" 2>&1 | grep -Ei 'start|poll|queue|processed|job|error|exception|retry|idle|connect|heartbeat|traceback' | tail -n 25 | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/[redacted-email]/g' || true
           done
+          echo "PREFLIGHT: effective Postfix relay configuration (no credentials printed)"
+          postfix_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q postfix | head -n 1)"
+          if [[ -n "$postfix_id" ]]; then
+            docker exec "$postfix_id" postconf -c /run/picho-mail/config -h relayhost | sed -E 's#(\[[^]]+\]:[0-9]+)#\1#'
+            echo "POSTFIX_SASL_AUTH=$(docker exec "$postfix_id" postconf -c /run/picho-mail/config -h smtp_sasl_auth_enable)"
+            echo "POSTFIX_TLS_SECURITY=$(docker exec "$postfix_id" postconf -c /run/picho-mail/config -h smtp_tls_security_level)"
+            echo "POSTFIX_SASL_MAP=$(docker exec "$postfix_id" postconf -c /run/picho-mail/config -h smtp_sasl_password_maps | sed 's#^.*/#basename=#')"
+            docker exec "$postfix_id" sh -c 'test -s /run/picho-mail/sasl/sasl_passwd.db && test "$(stat -c %a /run/picho-mail/sasl/sasl_passwd.db)" = 600' && echo "POSTFIX_SASL_MAP_FILE=present-and-private"
+          else
+            echo "POSTFIX_RELAY_RUNTIME=container-missing"
+          fi
+          echo "PREFLIGHT: Brevo SMTP TLS and AUTH verification (credentials never printed)"
+          python3 - "$env_file" <<'PY'
+          import pathlib, smtplib, ssl, sys
+          values = {}
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              if not line or line.lstrip().startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              values[key.strip()] = value.strip().strip('"').strip("'")
+          host = values.get("PICHO_POSTFIX_RELAY_HOST", "")
+          port = int(values.get("PICHO_POSTFIX_RELAY_PORT", "587") or "587")
+          username = values.get("PICHO_POSTFIX_RELAY_USERNAME", "")
+          password = values.get("PICHO_POSTFIX_RELAY_PASSWORD", "")
+          if not all((host, username, password)):
+              print("BREVO_SMTP_AUTH=not-tested (relay credentials incomplete)")
+              raise SystemExit(0)
+          try:
+              with smtplib.SMTP(host, port, timeout=12) as client:
+                  code, _ = client.ehlo()
+                  if code != 250:
+                      raise RuntimeError("EHLO rejected")
+                  client.starttls(context=ssl.create_default_context())
+                  code, _ = client.ehlo()
+                  if code != 250:
+                      raise RuntimeError("EHLO after STARTTLS rejected")
+                  client.login(username, password)
+                  print("BREVO_SMTP_TLS=verified")
+                  print("BREVO_SMTP_AUTH=accepted")
+          except smtplib.SMTPAuthenticationError:
+              print("BREVO_SMTP_AUTH=rejected")
+              raise SystemExit(1)
+          except Exception as exc:
+              print("BREVO_SMTP_AUTH=failed (" + type(exc).__name__ + ")")
+              raise SystemExit(1)
+          PY
           echo "PREFLIGHT: mail relay configuration presence (values never printed)"
           for key in PICHO_POSTFIX_RELAY_HOST PICHO_POSTFIX_RELAY_PORT PICHO_POSTFIX_RELAY_MODE PICHO_POSTFIX_RELAY_USERNAME PICHO_POSTFIX_RELAY_PASSWORD PICHO_EMAIL_SMTP_HOST PICHO_EMAIL_SMTP_PORT PICHO_EMAIL_SMTP_USERNAME PICHO_EMAIL_SMTP_PASSWORD PICHO_EMAIL_FROM PICHO_SUPPORT_EMAIL; do
             if grep -qE "^${key}=.+" "$env_file"; then echo "$key=present"; else echo "$key=missing-or-empty"; fi
