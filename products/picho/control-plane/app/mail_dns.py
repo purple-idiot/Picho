@@ -79,12 +79,16 @@ def _validate_spf_policy(policy: str) -> str:
     tokens = [token.lower() for token in value.split()]
     if tokens.count("v=spf1") != 1:
         raise HTTPException(422, "mail_spf_policy_invalid")
-    dns_lookup_terms = ("a", "mx", "ptr", "exists:", "include:", "redirect=", "exp=")
-    lookup_count = sum(
-        token == term or token.startswith(term)
-        for token in tokens[1:]
-        for term in dns_lookup_terms
-    )
+    # RFC 7208 section 4.6.4: only these mechanisms/modifiers consume
+    # the ten-term DNS-lookup budget. Strip the qualifier before parsing so
+    # "-all" is never mistaken for the "a" mechanism.
+    lookup_count = 0
+    for token in tokens[1:]:
+        term = token[1:] if token[:1] in ("+", "-", "~", "?") else token
+        if term in ("a", "mx", "ptr") or term.startswith(("a:", "a/", "mx:", "mx/", "ptr:")):
+            lookup_count += 1
+        elif term.startswith(("include:", "exists:", "redirect=")):
+            lookup_count += 1
     if lookup_count > 10:
         raise HTTPException(422, "mail_spf_lookup_limit_exceeded")
     return value
@@ -222,6 +226,11 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
     """Publish the initial Picho DNS baseline once; never reconcile customer edits."""
     if os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() != "true":
         raise HTTPException(503, "mail_service_not_enabled")
+    # MX publication is an externally visible routing change. Require an
+    # explicit operator readiness attestation after public SMTP ingress,
+    # firewall/OCI rules, listener health and outbound-delivery qualification.
+    if os.getenv("PICHO_MAIL_INBOUND_READY", "false").strip().lower() != "true":
+        raise HTTPException(503, "mail_inbound_readiness_not_approved")
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
