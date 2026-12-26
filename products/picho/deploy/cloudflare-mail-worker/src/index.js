@@ -9,6 +9,10 @@ export default {
     if (!env.PICHO_INGRESS_URL || !env.PICHO_INGRESS_SECRET) {
       throw new Error("Picho mail ingress is not configured");
     }
+    if (message.rawSize > 25 * 1024 * 1024) {
+      message.setReject("Message exceeds Picho mailbox ingress limit");
+      return;
+    }
 
     const raw = await new Response(message.raw).arrayBuffer();
     const timestamp = Math.floor(Date.now() / 1000).toString();
