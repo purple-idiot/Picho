@@ -270,21 +270,23 @@
   async function customerDomainsView() {
     document.getElementById("crumb").textContent="Domains";
     document.getElementById("page-title").textContent="Domains";
-    document.getElementById("page-description").textContent="Connect a custom hostname to one of your Picho website projects.";
+    document.getElementById("page-description").textContent="Register and verify a domain now; attach it to a website whenever you are ready.";
     document.getElementById("eyebrow").textContent="CUSTOMER WORKSPACE";
     document.getElementById("navigation").innerHTML=navMarkup();
     document.getElementById("heading-actions").innerHTML="";
     document.getElementById("page-content").innerHTML=
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Add a custom domain</div><div class="panel-sub">Picho will provide a DNS TXT challenge to verify ownership.</div></div></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Register a domain</div><div class="panel-sub">A website is optional. You can verify domain ownership first and attach a website later.</div></div></div>'+
       '<form id="picho-domain-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;padding:22px">'+
-      '<div class="field"><label for="domain-site">Website</label><select id="domain-site" required><option value="">Loading websites…</option></select></div>'+
       '<div class="field"><label for="domain-hostname">Domain name</label><input id="domain-hostname" placeholder="www.example.com" required></div>'+
-      '<button class="btn primary" type="submit">Add domain</button><p id="picho-domain-feedback" style="grid-column:1/-1" role="status"></p></form></div>'+
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Your domains</div><div class="panel-sub">DNS ownership status for your workspace.</div></div></div><div id="picho-domain-list" style="padding:0 20px 20px">Loading…</div></div>'+
-      '<div class="notice">Verified domains route to the published website release. Disable routing before permanently deleting a verified domain.</div>';
+      '<div class="field"><label for="domain-site">Website (optional)</label><select id="domain-site"><option value="">Not attached — I will connect a website later</option></select></div>'+
+      '<button class="btn primary" type="submit">Register domain</button><p id="picho-domain-feedback" style="grid-column:1/-1" role="status"></p></form></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Your domains</div><div class="panel-sub">DNS ownership status and optional website association.</div></div></div><div id="picho-domain-list" style="padding:0 20px 20px">Loading…</div></div>'+
+      '<div class="notice">Domain registration and DNS ownership verification do not publish a website. Attach a domain to a website with a live release when you are ready to route traffic.</div>';
     try {
       const sites=await api("/api/v1/customer/sites");
-      document.getElementById("domain-site").innerHTML='<option value="">Select website</option>'+sites.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.name)+'</option>').join("");
+      document.getElementById("domain-site").innerHTML=
+        '<option value="">Not attached — I will connect a website later</option>'+
+        sites.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.name)+'</option>').join("");
       await loadCustomerDomains();
     }catch(error){document.getElementById("picho-domain-list").textContent=error.message;}
   }
@@ -292,9 +294,24 @@
     const host=document.getElementById("picho-domain-list");if(!host)return;
     try{
       const [rows,sites]=await Promise.all([api("/api/v1/customer/domains"),api("/api/v1/customer/sites")]);
-      host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>WEBSITE</th><th>STATUS</th><th>DNS TXT RECORD</th><th></th></tr></thead><tbody>'+
-        rows.map(d=>'<tr><td>'+esc(d.hostname)+'</td><td><select id="domain-site-'+esc(d.id)+'">'+sites.map(site=>'<option value="'+esc(site.id)+'" '+(site.id===d.site_id?'selected':'')+'>'+esc(site.name)+'</option>').join("")+'</select> <button class="btn" data-reassign-domain="'+esc(d.id)+'">Move</button></td><td>'+esc(d.status)+'</td><td>'+(d.status==="verified"?'Routing enabled':d.status==="disabled"?'Routing disabled':'Pending verification')+'<br><small>Type: TXT<br>Name: _picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code><br><button class="btn" data-copy-domain-txt="'+esc(d.id)+'" data-txt-value="'+esc(d.verification_token)+'">Copy TXT value</button></td><td>'+(d.status==="verified"?'<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable routing</button>':d.status==="disabled"?'<button class="btn" data-verify-domain="'+esc(d.id)+'">Re-verify and enable</button> <button class="btn" data-delete-disabled-domain="'+esc(d.id)+'">Delete disabled domain</button>':'<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+
-        '</tbody></table></div>':'<div class="empty"><h3>No domains connected</h3><p>Add a custom hostname to receive a DNS verification challenge.</p></div>';
+      host.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>WEBSITE</th><th>STATUS</th><th>DNS TXT RECORD</th><th>ACTIONS</th></tr></thead><tbody>'+
+        rows.map(d=>{
+          const options=sites.map(site=>'<option value="'+esc(site.id)+'" '+(site.id===d.site_id?'selected':'')+'>'+esc(site.name)+'</option>').join("");
+          const association=d.site_id
+            ? '<select id="domain-site-'+esc(d.id)+'">'+options+'</select>'
+            : '<select id="domain-site-'+esc(d.id)+'"><option value="">Not attached</option>'+options+'</select>';
+          const attachButton=sites.length
+            ? '<button class="btn" data-reassign-domain="'+esc(d.id)+'">'+(d.site_id?'Move':'Attach')+'</button>'
+            : '<span class="muted">Create a website to attach later</span>';
+          const routeState=d.site_id?(d.status==="verified"?'Routing eligible':'Not routing'):'Not attached · no traffic routing';
+          const actions=d.status==="verified"
+            ? '<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable routing</button>'
+            : d.status==="disabled"
+              ? '<button class="btn" data-verify-domain="'+esc(d.id)+'">Re-verify and enable</button> <button class="btn" data-delete-disabled-domain="'+esc(d.id)+'">Delete disabled domain</button>'
+              : '<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>';
+          return '<tr><td>'+esc(d.hostname)+'</td><td>'+(d.site_name?esc(d.site_name):'Not attached')+'<br>'+association+' '+attachButton+'</td><td>'+esc(d.status)+'<br><small>'+routeState+'</small></td><td><small>Type: TXT<br>Name: _picho-verification.'+esc(d.hostname)+'</small><br><code>'+esc(d.verification_token)+'</code><br><button class="btn" data-copy-domain-txt="'+esc(d.id)+'" data-txt-value="'+esc(d.verification_token)+'">Copy TXT value</button></td><td>'+actions+'</td></tr>';
+        }).join("")+
+        '</tbody></table></div>':'<div class="empty"><h3>No domains registered</h3><p>Register a hostname even if you have not created a website yet.</p></div>';
     }catch(error){host.innerHTML='<p class="notice api-error">'+esc(error.message)+'</p>';}
   }
   async function adminPlatformView() {
@@ -487,7 +504,7 @@
     }
     if(event.target.id==="picho-domain-form"){
       event.preventDefault();const out=document.getElementById("picho-domain-feedback");out.textContent="Creating DNS challenge…";
-      try{const result=await api("/api/v1/customer/domains",{method:"POST",body:JSON.stringify({site_id:document.getElementById("domain-site").value,hostname:document.getElementById("domain-hostname").value})});out.textContent="Domain added. Create TXT record _picho-verification."+result.hostname+" with value "+result.verification_token;event.target.reset();await loadCustomerDomains();}
+      try{const result=await api("/api/v1/customer/domains",{method:"POST",body:JSON.stringify({site_id:document.getElementById("domain-site").value||null,hostname:document.getElementById("domain-hostname").value})});out.textContent="Domain added. Create TXT record _picho-verification."+result.hostname+" with value "+result.verification_token;event.target.reset();await loadCustomerDomains();}
       catch(error){showError(out,error);}
     }
     if(event.target.id==="picho-release-form"){
