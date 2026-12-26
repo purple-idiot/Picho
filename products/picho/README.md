@@ -288,7 +288,7 @@ DKIM private-key encryption requires a dedicated 32-byte `PICHO_MAIL_DKIM_ENCRYP
 
 ## PH-MAIL-06 — Operator Mail operations
 
-**Qualification: passed — GitHub Actions run #1061 passed all four jobs**, including control-plane tests, SDK import, Compose/Postfix image validation, migration validation and Chromium browser acceptance.
+**Qualification: passed — latest branch validation: [GitHub Actions run #504](https://github.com/purple-idiot/Picho/actions/runs/51888245944), all five jobs passed.** The run includes 295 control-plane tests (25 database tests are intentionally skipped in the unit-only job and run in the dedicated PostgreSQL integration job), the PostgreSQL migration/integration suite including all three mail-admin database tests, Chromium browser acceptance, Compose/Postfix/mail-adapter/Dovecot/Rspamd validation, SDK import, and immutable image builds. See [PH-MAIL-06 acceptance evidence](docs/PH-MAIL-06-acceptance.md).
 
 - Operator console shows mail domains, DNS/DKIM state, mailbox inventory, provisioning queue counts and audit history.
 - Operators can suspend/reactivate mailboxes and suspend/reactivate domains. Domain suspension queues mailbox suspension for the domain's mailboxes.
