@@ -303,9 +303,10 @@
           const attachButton=sites.length
             ? '<button class="btn" data-reassign-domain="'+esc(d.id)+'">'+(d.site_id?'Move':'Attach')+'</button>'
             : '<span class="muted">Create a website to attach later</span>';
-          const routeState=!d.site_id?'Not attached · no traffic routing':d.status==="verified"?'Website attached · routing requires a live release':'Website attached · awaiting verification';
+          const routeEligible=Boolean(d.site_id&&d.status==="verified"&&d.site_status==="active"&&d.published_release_id);
+          const routeState=!d.site_id?'Not attached · no traffic routing':routeEligible?'Routing enabled':d.status==="verified"?'Verified · waiting for an active website release':'Website attached · awaiting verification';
           const actions=d.status==="verified"
-            ? '<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable routing</button>'
+            ? '<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable domain</button>'
             : d.status==="disabled"
               ? '<button class="btn" data-verify-domain="'+esc(d.id)+'">Re-verify and enable</button> <button class="btn" data-delete-disabled-domain="'+esc(d.id)+'">Delete disabled domain</button>'
               : '<button class="btn" data-verify-domain="'+esc(d.id)+'">Verify DNS</button> <button class="btn" data-regenerate-domain="'+esc(d.id)+'">New TXT token</button> <button class="btn" data-delete-domain="'+esc(d.id)+'">Delete</button>';
