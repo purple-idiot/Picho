@@ -76,8 +76,17 @@ def _validate_spf_policy(policy: str) -> str:
     value = policy.strip()
     if not _spf_is_valid([value]) or len(value.split()) > 20:
         raise HTTPException(422, "mail_spf_policy_invalid")
-    if sum(token.lower() == "v=spf1" for token in value.split()) != 1:
+    tokens = [token.lower() for token in value.split()]
+    if tokens.count("v=spf1") != 1:
         raise HTTPException(422, "mail_spf_policy_invalid")
+    dns_lookup_terms = ("a", "mx", "ptr", "exists:", "include:", "redirect=", "exp=")
+    lookup_count = sum(
+        token == term or token.startswith(term)
+        for token in tokens[1:]
+        for term in dns_lookup_terms
+    )
+    if lookup_count > 10:
+        raise HTTPException(422, "mail_spf_lookup_limit_exceeded")
     return value
 
 
