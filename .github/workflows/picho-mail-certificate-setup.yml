@@ -1,0 +1,144 @@
+name: Picho — provision private mail TLS
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/MAIL-CERTIFICATE-SETUP-REQUEST"
+
+concurrency:
+  group: picho-vm-mail-certificate-setup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    name: Issue and install trusted mail certificates and adapter secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Back up configuration and provision DNS-01 certificates
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST"
+          test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          enabled="$(sed -n 's/^PICHO_MAIL_SERVICE_ENABLED=//p' "$env_file" | tail -n 1 | tr -d '"' | tr '[:upper:]' '[:lower:]')"
+          if [[ "$enabled" == "true" || "$enabled" == "1" || "$enabled" == "yes" ]]; then
+            echo "ABORT: mail is already enabled; no changes made"
+            exit 1
+          fi
+
+          backup="$env_file.pre-mail-certificates.$(date -u +%Y%m%dT%H%M%SZ)"
+          cp -a -- "$env_file" "$backup"
+          chmod 600 "$backup"
+
+          python3 - "$env_file" <<'PY'
+          import base64, os, pathlib, secrets, stat, sys, tempfile
+          path=pathlib.Path(sys.argv[1])
+          lines=path.read_text().splitlines()
+          values={}
+          for line in lines:
+              if "=" in line and not line.lstrip().startswith("#"):
+                  k,v=line.split("=",1); values[k.strip()]=v.strip().strip('"').strip("'")
+          token=values.get("PICHO_CLOUDFLARE_API_TOKEN","")
+          zone=values.get("PICHO_CLOUDFLARE_ZONE_ID","")
+          if not token or not zone:
+              raise SystemExit("ABORT: Cloudflare token or zone ID missing")
+          updates={
+            "PICHO_MAIL_ADAPTER_DNS_ALIAS":"mail-adapter.apsire.co.in",
+            "PICHO_MAIL_PROVISIONER_URL":"https://mail-adapter.apsire.co.in:8443",
+            "PICHO_MAIL_DKIM_ENCRYPTION_KEY":values.get("PICHO_MAIL_DKIM_ENCRYPTION_KEY") or base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+            "PICHO_ROUNDCUBE_DES_KEY":values.get("PICHO_ROUNDCUBE_DES_KEY",""),
+            "PICHO_MAIL_PROVISIONER_TOKEN":values.get("PICHO_MAIL_PROVISIONER_TOKEN") or secrets.token_urlsafe(48),
+          }
+          if len(updates["PICHO_ROUNDCUBE_DES_KEY"]) != 24 or "replace-" in updates["PICHO_ROUNDCUBE_DES_KEY"]:
+              updates["PICHO_ROUNDCUBE_DES_KEY"]=secrets.token_urlsafe(18)[:24]
+          output=[]; seen=set()
+          for line in lines:
+              key=line.split("=",1)[0] if "=" in line else ""
+              if key in updates:
+                  if key not in seen: output.append(key+"="+updates[key]); seen.add(key)
+              else: output.append(line)
+          for key,value in updates.items():
+              if key not in seen: output.append(key+"="+value)
+          data=("\\n".join(output)+"\\n").encode()
+          mode=stat.S_IMODE(path.stat().st_mode)
+          fd,tmp=tempfile.mkstemp(prefix=".env.mail-cert.",dir=path.parent)
+          try:
+              os.fchmod(fd,mode)
+              with os.fdopen(fd,"wb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
+              os.replace(tmp,path)
+              d=os.open(path.parent,os.O_RDONLY); os.fsync(d); os.close(d)
+          finally:
+              if os.path.exists(tmp): os.unlink(tmp)
+          PY
+          test "$(stat -c '%a' "$env_file")" = "600"
+
+          get_env() { sed -n "s/^$1=//p" "$env_file" | tail -n 1 | sed 's/^"//;s/"$//'; }
+          cf_token="$(get_env PICHO_CLOUDFLARE_API_TOKEN)"
+          mail_dir="$(get_env PICHO_MAIL_TLS_DIR)"
+          adapter_dir="$(get_env PICHO_MAIL_ADAPTER_TLS_DIR)"
+          test -n "$cf_token" && test -n "$mail_dir" && test -n "$adapter_dir"
+          case "$mail_dir:$adapter_dir" in *..*) echo "ABORT: unsafe TLS path"; exit 1;; esac
+          install -d -m 700 "$HOME/.acme.sh" "$mail_dir" "$adapter_dir"
+          chmod 700 "$mail_dir" "$adapter_dir"
+
+          # DNS-01 uses the existing scoped Cloudflare token. No mail ports or public
+          # adapter listener are required; the adapter name resolves on picho_mail.
+          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail.apsire.co.in --server letsencrypt --keylength ec-256 --dnssleep 30
+          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail-adapter.apsire.co.in --server letsencrypt --keylength ec-256 --dnssleep 30
+
+          docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$mail_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
+          docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$adapter_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail-adapter.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
+
+          chmod 700 "$mail_dir" "$adapter_dir"
+          chmod 600 "$mail_dir/privkey.pem" "$adapter_dir/privkey.pem"
+          chmod 644 "$mail_dir/fullchain.pem" "$adapter_dir/fullchain.pem"
+          for pair in "$mail_dir:mail.apsire.co.in" "$adapter_dir:mail-adapter.apsire.co.in"; do
+            dir="${pair%%:*}"; host="${pair#*:}"
+            openssl x509 -in "$dir/fullchain.pem" -noout -checkhost "$host"
+            openssl x509 -in "$dir/fullchain.pem" -noout -checkend 2592000
+            cert_hash="$(openssl x509 -in "$dir/fullchain.pem" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+            key_hash="$(openssl pkey -in "$dir/privkey.pem" -pubout -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+            test -n "$cert_hash" && test "$cert_hash" = "$key_hash"
+          done
+
+          echo "TLS: both trusted DNS-01 certificates installed and keypairs verified"
+          echo "CONFIG: adapter uses private Compose alias mail-adapter.apsire.co.in:8443"
+          echo "CONFIG: DKIM encryption key, adapter token and Roundcube key persisted in protected .env"
+          echo "CONFIG: mail remains disabled; no containers, firewall rules, database or customer volumes changed"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" config --quiet
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail config --quiet
+          REMOTE
