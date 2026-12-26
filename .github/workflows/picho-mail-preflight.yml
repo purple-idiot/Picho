@@ -125,3 +125,102 @@ jobs:
           if command -v ufw >/dev/null 2>&1; then sudo -n ufw status verbose 2>&1 || echo "ufw status unavailable without sudo"; else echo "ufw not installed"; fi
           echo "PREFLIGHT: no containers, volumes, firewall rules, DNS records, TLS files, or customer data were changed"
           REMOTE
+
+  apply-approved-hostnames:
+    name: Apply approved hostname-only configuration
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Back up and atomically set approved hostnames
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST"
+          test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          enabled="$(sed -n 's/^PICHO_MAIL_SERVICE_ENABLED=//p' "$env_file" | tail -n 1 | tr -d '"' | tr '[:upper:]' '[:lower:]')"
+          if [[ "$enabled" == "true" || "$enabled" == "1" || "$enabled" == "yes" ]]; then
+            echo "ABORT: customer mail service is already enabled; no changes made"
+            exit 1
+          fi
+          backup="$env_file.pre-mail-hostname.$(date -u +%Y%m%dT%H%M%SZ)"
+          cp -a -- "$env_file" "$backup"
+          chmod 600 "$backup"
+          export PICHO_APPROVED_MAIL_HOSTNAME="mail.apsire.co.in"
+          export PICHO_APPROVED_WEBMAIL_HOSTNAME="webmail.apsire.co.in"
+          export PICHO_APPROVED_WEBMAIL_URL="https://webmail.apsire.co.in"
+          python3 - "$env_file" <<'PY'
+          import os, pathlib, stat, sys, tempfile
+          path = pathlib.Path(sys.argv[1])
+          original = path.read_text()
+          updates = {
+              "PICHO_MAIL_HOSTNAME": os.environ["PICHO_APPROVED_MAIL_HOSTNAME"],
+              "PICHO_WEBMAIL_HOSTNAME": os.environ["PICHO_APPROVED_WEBMAIL_HOSTNAME"],
+              "PICHO_WEBMAIL_URL": os.environ["PICHO_APPROVED_WEBMAIL_URL"],
+          }
+          lines = original.splitlines()
+          found = set()
+          output = []
+          for line in lines:
+              key = line.split("=", 1)[0] if "=" in line else ""
+              if key in updates:
+                  if key not in found:
+                      output.append(f"{key}={updates[key]}")
+                      found.add(key)
+                  continue
+              output.append(line)
+          for key, value in updates.items():
+              if key not in found:
+                  output.append(f"{key}={value}")
+          data = ("\\n".join(output) + "\\n").encode()
+          mode = stat.S_IMODE(path.stat().st_mode)
+          fd, tmp = tempfile.mkstemp(prefix=".env.mail-hostname.", dir=path.parent)
+          try:
+              os.fchmod(fd, mode)
+              with os.fdopen(fd, "wb") as stream:
+                  stream.write(data)
+                  stream.flush()
+                  os.fsync(stream.fileno())
+              os.replace(tmp, path)
+              dfd = os.open(path.parent, os.O_RDONLY)
+              try: os.fsync(dfd)
+              finally: os.close(dfd)
+          finally:
+              if os.path.exists(tmp): os.unlink(tmp)
+          PY
+          test "$(stat -c '%a' "$env_file")" = "600"
+          echo "CONFIG: approved hostname keys written; protected backup created"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" config --quiet
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail config --quiet
+          echo "CONFIG: base and mail-profile Compose validation passed"
+          echo "CONFIG: mail enable flag remains disabled; no services restarted or recreated"
+          REMOTE
