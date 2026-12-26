@@ -1,0 +1,50 @@
+/**
+ * Cloudflare Email Routing Worker -> Picho private mail ingress.
+ *
+ * Configure the Email Routing rule to send customer-domain mail to this
+ * Worker. Set Picho_Ingress_URL and Picho_Ingress_Secret as Worker secrets.
+ */
+export default {
+  async email(message, env) {
+    if (!env.PICHO_INGRESS_URL || !env.PICHO_INGRESS_SECRET) {
+      throw new Error("Picho mail ingress is not configured");
+    }
+
+    const raw = await new Response(message.raw).arrayBuffer();
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const sender = message.from || "";
+    const recipient = message.to || "";
+    const encoder = new TextEncoder();
+    const signed = new Uint8Array([
+      ...encoder.encode(timestamp + "\n" + sender + "\n" + recipient + "\n"),
+      ...new Uint8Array(raw),
+    ]);
+    const key = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(env.PICHO_INGRESS_SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = await crypto.subtle.sign("HMAC", key, signed);
+    const hex = [...new Uint8Array(signature)]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+
+    const response = await fetch(env.PICHO_INGRESS_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/octet-stream",
+        "x-picho-from": sender,
+        "x-picho-to": recipient,
+        "x-picho-timestamp": timestamp,
+        "x-picho-signature": hex,
+      },
+      body: raw,
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error("Picho ingress rejected message: " + response.status + " " + detail);
+    }
+  },
+};
