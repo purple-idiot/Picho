@@ -23,21 +23,32 @@ jobs:
     environment:
       name: picho-vm
     steps:
-      - name: Wait for the exact commit to pass full CI and image publication
+      - name: Resolve authorized release commit
+        id: release
+        run: |
+          authorized_line="$(grep -E '^Deployment authorized for release commit [0-9a-f]{40}\\.$' products/picho/deploy/DEPLOY-REQUEST | tail -n 1)"
+          test -n "$authorized_line"
+          release_sha="${authorized_line#Deployment authorized for release commit }"
+          release_sha="${release_sha%.}"
+          echo "sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "Authorized release SHA: $release_sha"
+
+      - name: Wait for the authorized release commit to pass full CI and image publication
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
           for attempt in $(seq 1 60); do
             gh api \
               -H "Accept: application/vnd.github+json" \
-              "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
+              "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RELEASE_SHA&event=push&per_page=100" \
               > "$RUNNER_TEMP/picho-runs-response.json"
 
-            jq --arg sha "$GITHUB_SHA" \
+            jq --arg sha "$RELEASE_SHA" \
               '[.workflow_runs[] | select(.head_sha == $sha and .workflow_id == 461458628)]' \
               "$RUNNER_TEMP/picho-runs-response.json" > "$RUNNER_TEMP/picho-runs.json"
 
-            echo "CI gate attempt $attempt: matching runs:"
+            echo "CI gate attempt $attempt for $RELEASE_SHA:"
             jq '[.[] | {id, head_sha, status, conclusion, run_number}]' "$RUNNER_TEMP/picho-runs.json"
 
             if jq -e 'any(.[]; .status == "completed")' "$RUNNER_TEMP/picho-runs.json" >/dev/null; then
@@ -47,9 +58,8 @@ jobs:
             fi
             sleep 30
           done
-          echo "Timed out waiting for CI/image publication for $GITHUB_SHA" >&2
+          echo "Timed out waiting for CI/image publication for authorized release $RELEASE_SHA" >&2
           exit 1
-
       - name: Validate deployment connection secrets
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
@@ -105,7 +115,7 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$VM_USER@$VM_HOST" \
-            "bash -s -- '$GITHUB_SHA'" <<'REMOTE'
+            "bash -s -- '${{ steps.release.outputs.sha }}'" <<'REMOTE'
           set -Eeuo pipefail
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           target_sha="${1:?missing target commit}"
