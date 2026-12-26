@@ -5,3 +5,5 @@ Approved hostname-only deployment configuration requested for mail.apsire.co.in 
 Retry approved hostname-only configuration after correcting SSH known_hosts formatting and atomic .env newline serialization.
 Read-only qualification rerun after verified-domain browser acceptance fix. Report public A/PTR, mail and adapter TLS keypair/hostname/expiry, firewall/listeners, service state, Compose validity and mail-disabled status. Do not alter DNS, TLS, firewall, containers, volumes, database, or customer data.
 CI reconciliation validation after mail-domain browser contract alignment
+
+Read-only Cloudflare credential and zone API verification added; rerun full mail VM preflight. Preserve mail-disabled state and customer data.
