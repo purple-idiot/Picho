@@ -9,3 +9,5 @@ CI reconciliation validation after mail-domain browser contract alignment
 Read-only Cloudflare credential and zone API verification added; rerun full mail VM preflight. Preserve mail-disabled state and customer data.
 
 Read-only VM public IPv4 and paginated Cloudflare DNS inventory requested before mail DNS provisioning.
+
+Read-only post-certificate qualification: verify mail and webmail DNS, MX/TXT/DMARC, certificate files/keypairs, mail-disabled state, service listeners, outbound SMTP/IMAP reachability, and UFW. Do not mutate DNS, firewall, services, volumes, databases, backups, or customer data.
