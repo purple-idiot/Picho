@@ -411,10 +411,6 @@ services:
       - picho_mail
       - picho_webmail
     read_only: true
-    tmpfs:
-      - /tmp
-      - /var/run/apache2
-      - /var/lock/apache2
     # The official image bootstraps /var/www/html from /usr/src/roundcubemail
     # on every start. Keep the application tree ephemeral and writable while
     # retaining a read-only container root and persistent SQLite volume.
