@@ -79,7 +79,7 @@ jobs:
 
           echo "PREFLIGHT: mail secret presence (values are never printed)"
           for key in PICHO_MAIL_SERVICE_ENABLED PICHO_MAIL_HOSTNAME PICHO_MAIL_DKIM_ENCRYPTION_KEY PICHO_WEBMAIL_HOSTNAME PICHO_WEBMAIL_URL PICHO_ROUNDCUBE_DES_KEY PICHO_MAIL_PROVISIONER_URL PICHO_MAIL_ADAPTER_DNS_ALIAS PICHO_MAIL_PROVISIONER_TOKEN PICHO_MAIL_TLS_DIR PICHO_MAIL_ADAPTER_TLS_DIR; do
-            if grep -qE "^\${key}=.+" "$env_file"; then
+            if grep -qE "^${key}=.+" "$env_file"; then
               echo "$key=present"
             else
               echo "$key=missing-or-empty"
