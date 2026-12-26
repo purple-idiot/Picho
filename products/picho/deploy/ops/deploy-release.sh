@@ -36,15 +36,22 @@ fi
 echo "Fetching the approved Picho branch."
 git -C "$REPO_DIR" fetch --no-tags origin "$BRANCH"
 REMOTE_COMMIT="$(git -C "$REPO_DIR" rev-parse FETCH_HEAD)"
-if [[ "$REMOTE_COMMIT" != "$TARGET_COMMIT" ]]; then
-  echo "Refusing deployment: requested commit is not the current remote branch head." >&2
+if ! git -C "$REPO_DIR" merge-base --is-ancestor "$TARGET_COMMIT" "$REMOTE_COMMIT"; then
+  echo "Refusing deployment: requested commit is not an ancestor of the approved remote branch head." >&2
   echo "Requested: $TARGET_COMMIT" >&2
   echo "Remote:    $REMOTE_COMMIT" >&2
   exit 1
 fi
-git -C "$REPO_DIR" merge --ff-only "$REMOTE_COMMIT"
+CHANGED_PATHS="$(git -C "$REPO_DIR" diff --name-only "$TARGET_COMMIT" "$REMOTE_COMMIT")"
+if [[ "$CHANGED_PATHS" != "products/picho/deploy/DEPLOY-REQUEST" ]]; then
+  echo "Refusing deployment: remote changes after the tested release include files other than DEPLOY-REQUEST." >&2
+  printf 'Changed paths:\n%s\n' "$CHANGED_PATHS" >&2
+  exit 1
+fi
 if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$TARGET_COMMIT" ]]; then
-  echo "Repository did not advance to the requested commit." >&2
+  echo "Refusing deployment: VM checkout is not exactly the tested release commit." >&2
+  echo "Expected: $TARGET_COMMIT" >&2
+  echo "Actual:   $(git -C "$REPO_DIR" rev-parse HEAD)" >&2
   exit 1
 fi
 
