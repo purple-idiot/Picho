@@ -22,3 +22,5 @@ Read-only verification requested 2026-12-26 after operator confirmed OCI statefu
 
 
 Read-only 2026-12-26 verification after operator added outbound TCP 25 egress rule to the confirmed attached NSG. Retest outbound TCP 25 and 587, UFW, listeners, mail-disabled state and existing service health. Do not change OCI rules, DNS, TLS, services, containers, volumes, databases, backups or customer data.
+
+Read-only full VM mail preflight rerun 2026-12-26 after correcting the workflow: no UFW/DNS/TLS/service/volume/database/backup changes. Check actual branch, environment-file permissions, VM capacity, Docker/Compose, service health, mail profile config, secret presence without values, Cloudflare access and DNS inventory for aspire.co.in, TLS, listeners, outbound SMTP/IMAP, UFW and OCI CLI availability.
