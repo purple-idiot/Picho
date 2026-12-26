@@ -517,11 +517,7 @@ def main() -> int:
                 customer.locator("[data-verify-domain]").click()
                 customer.locator("#toast").get_by_text("Domain ownership verified.").wait_for()
                 customer.unroute("**/api/v1/customer/domains/*/verify")
-                customer.locator("[data-disable-domain]").wait_for()
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-disable-domain]").click()
-                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
-                # Keep the verified hosting domain until the mail-domain selector has used it.
+                # Keep this domain verified until the mail-domain selector has consumed it.
 
                 # The empty secondary website can be deleted; the website with a release remains protected.
                 customer.locator('button[data-page="sites"]').first.click()
@@ -577,6 +573,9 @@ def main() -> int:
                 customer.locator("#mail-domain-form").wait_for(state="detached")
                 customer.locator('button[data-page="domains"]').click()
                 customer.locator("#picho-domain-list").get_by_text(mail_domain, exact=True).wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-disable-domain]").click()
+                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-delete-disabled-domain]").click()
                 customer.locator("#toast").get_by_text("Disabled domain deleted.").wait_for()
