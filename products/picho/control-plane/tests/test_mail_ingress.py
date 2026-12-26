@@ -36,7 +36,8 @@ class MailIngressTests(unittest.TestCase):
         body = self.body if body is None else body
         timestamp = str(int(time.time())) if timestamp is None else timestamp
         sender, recipient = "sender@example.net", "user@example.test"
-        signed = timestamp.encode() + b"\n" + sender.encode() + b"\n" + recipient.encode() + b"\n" + body
+        message_id = "<test-message@example.net>"
+        signed = timestamp.encode() + b"\n" + sender.encode() + b"\n" + recipient.encode() + b"\n" + message_id.encode() + b"\n" + body
         signature = hmac.new(self.secret, signed, hashlib.sha256).hexdigest() if signature is None else signature
         return self.client.post("/v1/inbound", content=body, headers={
             "content-type": "application/octet-stream",
