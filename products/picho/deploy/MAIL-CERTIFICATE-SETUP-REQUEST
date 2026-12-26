@@ -1,4 +1,1 @@
-Approved setup request: issue trusted Let's Encrypt certificates for mail.apsire.co.in and the private mail-adapter.apsire.co.in using the existing scoped Cloudflare DNS API token via DNS-01. Back up .env, generate and persist missing adapter/DKIM/Roundcube secrets, validate certificate hostnames and keypairs, and keep PICHO_MAIL_SERVICE_ENABLED=false. Do not alter DNS records except temporary ACME challenge TXT records; do not open firewall ports, start/recreate containers, or touch database/customer volumes. Triggered 2026-12-26.
-Retry certificate setup after correcting workflow newline serialization; preserve disabled mail state.
-Retry after adding safe TLS directory defaults; preserve disabled mail state.
-Retry after switching acme.sh issuance to supported EC-384 keys; preserve disabled mail state.
+Retry after fixing ownership of Docker-installed TLS certificate files; keep mail disabled.
