@@ -123,8 +123,8 @@ jobs:
 
           # DNS-01 uses the existing scoped Cloudflare token. No mail ports or public
           # adapter listener are required; the adapter name resolves on picho_mail.
-          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail.apsire.co.in --server letsencrypt --keylength ec-256 --dnssleep 30
-          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail-adapter.apsire.co.in --server letsencrypt --keylength ec-256 --dnssleep 30
+          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail.apsire.co.in --server letsencrypt --keylength ec-384 --dnssleep 30
+          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail-adapter.apsire.co.in --server letsencrypt --keylength ec-384 --dnssleep 30
 
           docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$mail_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
           docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$adapter_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail-adapter.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
