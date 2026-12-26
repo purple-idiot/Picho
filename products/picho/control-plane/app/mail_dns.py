@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.mail_admin import audit, connect, customer, enqueue_provisioning
+from app import cloudflare_dns
 
 router = APIRouter(tags=["mail dns"])
 SELECTOR_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -179,6 +180,68 @@ def verify_mail_domain(domain_id: UUID, who=Depends(customer)):
     # Ownership is only one gate. The returned overall result is ready only
     # after MX, SPF, DKIM and DMARC also pass.
     return mail_dns_status(domain_id, who)
+
+@router.post("/api/v1/customer/mail/domains/{domain_id}/dns/propagate")
+def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
+    """Publish the initial Picho DNS baseline once; never reconcile customer edits."""
+    if os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() != "true":
+        raise HTTPException(503, "mail_service_not_enabled")
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT domain_name, status, dkim_selector, dkim_public_key,
+                          dns_initial_propagated
+                   FROM picho_mail_domains
+                   WHERE id=%s AND tenant_id=%s FOR UPDATE""",
+                (domain_id, who["tenant_id"]),
+            )
+            domain = cur.fetchone()
+            if not domain:
+                raise HTTPException(404, "mail_domain_not_found")
+            if domain["dns_initial_propagated"]:
+                return {"status": "already_propagated", "changed": False,
+                        "message": "Initial DNS publication already completed; customer DNS edits are left untouched."}
+            if domain["status"] not in ("verified", "active"):
+                raise HTTPException(409, "mail_domain_ownership_not_verified")
+            if not domain["dkim_selector"] or not domain["dkim_public_key"]:
+                raise HTTPException(409, "mail_dkim_not_configured")
+
+            try:
+                zone = cloudflare_dns.zone_status()
+                name = domain["domain_name"].rstrip(".").lower()
+                zone_name = str(zone.get("name", "")).rstrip(".").lower()
+                if zone.get("status") != "active" or not zone_name or (name != zone_name and not name.endswith("." + zone_name)):
+                    raise HTTPException(409, "customer_domain_not_in_configured_cloudflare_zone")
+                mail_host = _mail_hostname()
+                if not mail_host:
+                    raise HTTPException(503, "mail_hostname_not_configured")
+                initial = [
+                    {"type": "MX", "name": name, "content": mail_host + ".", "priority": 10, "proxied": False},
+                    {"type": "TXT", "name": name, "content": _spf_policy(), "proxied": False},
+                    {"type": "TXT", "name": "_dmarc." + name, "content": _dmarc_policy(), "proxied": False},
+                    {"type": "TXT", "name": domain["dkim_selector"] + "._domainkey." + name,
+                     "content": "v=DKIM1; k=rsa; p=" + domain["dkim_public_key"], "proxied": False},
+                ]
+                published = [cloudflare_dns.create_record(item) for item in initial]
+            except cloudflare_dns.CloudflareError as exc:
+                detail = str(exc)
+                status = 409 if "conflict" in detail else 503
+                raise HTTPException(status, detail) from exc
+
+            cur.execute(
+                """UPDATE picho_mail_domains
+                   SET dns_initial_propagated=TRUE, dns_initial_propagated_at=NOW(),
+                       updated_at=NOW()
+                   WHERE id=%s AND tenant_id=%s AND dns_initial_propagated=FALSE""",
+                (domain_id, who["tenant_id"]),
+            )
+            audit(cur, who, "mail_dns_initially_propagated", domain_id,
+                  {"record_types": ["MX", "TXT", "TXT", "TXT"]})
+    return {"status": "propagated", "changed": any(item["created"] for item in published),
+            "records": [{"type": item["record"]["type"], "name": item["record"]["name"],
+                         "created": item["created"]} for item in published],
+            "message": "Initial defaults published. Future customer DNS edits will never be restored or overwritten."}
+
 
 @router.get("/api/v1/customer/mail/domains/{domain_id}/dns/records")
 def mail_dns_records(domain_id: UUID, who=Depends(customer)):
