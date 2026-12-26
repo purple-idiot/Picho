@@ -627,6 +627,7 @@
     if(reassignDomain){
       const select=document.getElementById("domain-site-"+reassignDomain.dataset.reassignDomain);
       if(!select)return;
+      if(!select.value){message("Choose a website before attaching this domain.",true);return;}
       if(!confirm("Move this domain to the selected website? Verified routing will switch to that website."))return;
       api("/api/v1/customer/domains/"+encodeURIComponent(reassignDomain.dataset.reassignDomain),{
         method:"PATCH",body:JSON.stringify({site_id:select.value})
