@@ -43,6 +43,16 @@ class CustomerDomainApiTests(unittest.TestCase):
         self.assertEqual(response.status_code,201)
         create.assert_called_once_with(self.tenant_id,site_id,"WWW.Example.com.")
 
+    @patch("app.main.create_domain")
+    def test_customer_can_register_domain_before_creating_a_website(self, create):
+        create.return_value = {"id": str(uuid4()), "site_id": None,
+                               "hostname": "www.example.com", "status": "pending"}
+        response = self.client.post("/api/v1/customer/domains", headers=self.headers,
+                                    json={"hostname": "www.example.com"})
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.json()["site_id"])
+        create.assert_called_once_with(self.tenant_id, None, "www.example.com")
+
     @patch("app.main.verify_domain")
     def test_domain_verification_uses_authenticated_tenant(self, verify):
         domain_id=uuid4()
