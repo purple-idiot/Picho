@@ -187,7 +187,6 @@ def main() -> int:
                 }""", timeout=30000)
 
                 customer.goto(BASE_URL, wait_until="networkidle")
-                customer.locator('[data-login-portal="customer"]').click()
                 customer.locator("#picho-email").fill(email)
                 customer.locator("#picho-password").fill("browser-acceptance-password")
                 with customer.expect_response(
@@ -203,7 +202,7 @@ def main() -> int:
                 if login_response.status != 200 or login_body.get("role") != "customer":
                     feedback = customer.locator("#picho-login-error").inner_text()
                     raise AssertionError(
-                        "Customer login API rejected verified account: HTTP "
+                        "Customer login API rejected operator-provisioned account: HTTP "
                         + str(login_response.status) + " body=" + str(login_body)
                         + " UI=" + feedback
                     )
@@ -654,13 +653,15 @@ def main() -> int:
                 ) as provision_response_info:
                     operator.locator("#picho-admin-customer-form button[type=submit]").click()
                 provision_response = provision_response_info.value
-                if provision_response.status != 202:
+                if provision_response.status != 201:
                     raise AssertionError(
                         "Operator customer provisioning failed: HTTP "
                         + str(provision_response.status) + " body=" + provision_response.text()
                     )
+                if provision_response.json().get("status") != "active":
+                    raise AssertionError("Operator provisioning did not create an active customer account")
                 operator.locator("#admin-customer-feedback").get_by_text(
-                    "Verification email sent", exact=False
+                    "Customer workspace is active", exact=False
                 ).wait_for(timeout=15000)
                 provisioned_row = operator.locator("#picho-admin-list tr").filter(has_text=provisioned_email)
                 provisioned_row.wait_for(timeout=15000)
