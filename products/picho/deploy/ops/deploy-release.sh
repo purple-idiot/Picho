@@ -29,8 +29,24 @@ if [[ "$(git -C "$REPO_DIR" branch --show-current)" != "$BRANCH" ]]; then
   echo "Refusing deployment: repository is not on $BRANCH." >&2
   exit 1
 fi
-if [[ -n "$(git -C "$REPO_DIR" status --porcelain --untracked-files=all -- . ':(exclude)products/picho/deploy/.env' ':(exclude)products/picho/deploy/.env.backup-*' ':(exclude)products/picho/deploy/.env.pre-mail-hostname.*' ':(exclude)products/picho/deploy/Caddyfile.domain-tls-backup')" ]]; then
-  echo "Refusing deployment: repository working tree is not clean." >&2
+# Preserve VM-local secrets, dated environment backups and TLS material.
+# Only these known untracked paths are exempt; all tracked modifications still block.
+unexpected_changes="$(
+  git -C "$REPO_DIR" status --porcelain --untracked-files=all |
+  while IFS= read -r entry; do
+    status="${entry:0:2}"
+    path="${entry:3}"
+    if [[ "$status" == "??" ]]; then
+      case "$path" in
+        products/picho/deploy/.env|products/picho/deploy/.env.backup-*|products/picho/deploy/.env.pre-mail-hostname.*|products/picho/deploy/.env.pre-mail-certificates.*|products/picho/deploy/Caddyfile.domain-tls-backup|products/picho/deploy/mail-adapter-tls/*|products/picho/deploy/mail-tls/*) continue ;;
+      esac
+    fi
+    printf '%s\\n' "$entry"
+  done
+)"
+if [[ -n "$unexpected_changes" ]]; then
+  echo "Refusing deployment: repository working tree has unexpected changes." >&2
+  printf '%s\\n' "$unexpected_changes" >&2
   exit 1
 fi
 
