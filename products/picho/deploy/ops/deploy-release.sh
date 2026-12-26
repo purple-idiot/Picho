@@ -113,7 +113,22 @@ echo "Applying checksum-verified database migrations."
 "${COMPOSE[@]}" exec -T db sh /usr/local/bin/picho-migrate
 
 echo "Starting core and mail services with the exact published image tag."
-"${MAIL_COMPOSE[@]}" up -d --no-build
+if ! "${MAIL_COMPOSE[@]}" up -d --no-build; then
+  echo "Compose startup failed; collecting redacted mail-service diagnostics." >&2
+  "${MAIL_COMPOSE[@]}" ps -a >&2 || true
+  for service in postfix dovecot; do
+    echo "--- ${service} container state ---" >&2
+    id="$("${MAIL_COMPOSE[@]}" ps -a -q "$service" | head -n 1)"
+    if [[ -n "$id" ]]; then
+      docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' "$id" >&2 || true
+      docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{printf "health: %s\\n" .Output}}{{end}}{{end}}' "$id" 2>/dev/null |
+        sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' >&2 || true
+    fi
+    "${MAIL_COMPOSE[@]}" logs --no-color --tail=80 "$service" 2>/dev/null |
+      sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' >&2 || true
+  done
+  exit 1
+fi
 
 wait_for_health() {
   local service="$1" id status attempt
