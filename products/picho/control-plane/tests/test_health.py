@@ -45,7 +45,7 @@ class PichoHealthTests(unittest.TestCase):
         self.assertEqual(payload["mail_components"]["dovecot"], "implemented_unqualified")
         self.assertEqual(payload["mail_components"]["rspamd"], "implemented_unqualified")
         self.assertFalse(payload["billing_enabled"])
-        self.assertEqual(payload["cloudflare_integration"], "not_implemented")
+        self.assertEqual(payload["cloudflare_integration"], "operator_dns_api_additive_only")
 
 
 if __name__ == "__main__":
