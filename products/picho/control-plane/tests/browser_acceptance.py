@@ -124,7 +124,60 @@ def main() -> int:
                       };
                     })();"""
                 )
+                # Operator-provision the active customer first. Public self-registration is disabled.
+                operator = context.new_page()
+                operator.goto(BASE_URL, wait_until="networkidle")
+                operator.locator("#picho-email").fill(OPERATOR_EMAIL)
+                operator.locator("#picho-password").fill(OPERATOR_PASSWORD)
+                with operator.expect_response(
+                    lambda response: response.url.endswith("/api/v1/auth/login") and response.request.method == "POST",
+                    timeout=30000,
+                ) as bootstrap_login_info:
+                    operator.locator("#picho-login-form button[type=submit]").click()
+                if bootstrap_login_info.value.status != 200:
+                    raise AssertionError("Browser acceptance operator sign-in failed: " + bootstrap_login_info.value.text())
+                operator.get_by_role("heading", name="Overview").wait_for()
+                operator.locator('button.nav-item[data-page="customers"]').click()
+                operator.locator("#picho-show-customer-create").click()
+                operator.locator("#admin-customer-email").fill(email)
+                operator.locator("#admin-customer-password").fill("browser-acceptance-password")
+                operator.locator("#admin-workspace-name").fill("Browser Acceptance Workspace")
+                operator.locator("#admin-workspace-slug").fill(workspace_slug)
+                operator.locator("#admin-hosting-plan").select_option("picho-test-shared")
+                with operator.expect_response(
+                    lambda response: response.url.endswith("/api/v1/admin/customers")
+                    and response.request.method == "POST",
+                    timeout=30000,
+                ) as provisioning_response_info:
+                    operator.locator("#picho-admin-customer-form button[type=submit]").click()
+                provisioning_response = provisioning_response_info.value
+                if provisioning_response.status != 201:
+                    raise AssertionError(
+                        "Operator customer provisioning failed: HTTP "
+                        + str(provisioning_response.status) + " body=" + provisioning_response.text()
+                    )
+                provisioning_body = provisioning_response.json()
+                if provisioning_body.get("status") != "active":
+                    raise AssertionError("Operator provisioning did not activate the customer: " + str(provisioning_body))
+                operator.locator("#admin-customer-feedback").get_by_text(
+                    "Customer workspace is active", exact=False
+                ).wait_for(timeout=15000)
+                provisioned_row = operator.locator("#picho-admin-list tr").filter(has_text=email)
+                provisioned_row.wait_for(timeout=15000)
+
                 customer.goto(BASE_URL, wait_until="networkidle")
+                if customer.locator('[data-auth-panel="register"]').count():
+                    raise AssertionError("Public customer registration UI must not be present")
+                disabled_registration = customer.evaluate("""async () => {
+                    const response = await fetch('/api/v1/customers/register', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({})
+                    });
+                    return {status: response.status, body: await response.json()};
+                }""")
+                if disabled_registration["status"] != 403:
+                    raise AssertionError("Public customer self-registration was not disabled: " + str(disabled_registration))
                 customer.locator('[data-auth-panel="reset"]').click()
                 customer.locator("#password-reset-email").fill(email)
                 customer.locator("#picho-password-reset-request button[type=submit]").click()
@@ -132,44 +185,6 @@ def main() -> int:
                     const node=document.querySelector('#password-reset-request-feedback');
                     return node && node.textContent.includes('If an eligible account exists');
                 }""", timeout=30000)
-
-                customer.locator('[data-auth-panel="register"]').click()
-                customer.locator("#register-email").fill(email)
-                customer.locator("#register-password").fill("browser-acceptance-password")
-                customer.locator("#picho-customer-register #register-workspace-name").fill("Browser Acceptance Workspace")
-                customer.locator("#workspace-slug").fill(workspace_slug)
-                with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customers/register") and response.request.method == "POST",
-                    timeout=30000,
-                ) as registration_response_info:
-                    customer.locator("#picho-customer-register button[type=submit]").click()
-                registration_response = registration_response_info.value
-                try:
-                    registration_body = registration_response.json()
-                except Exception:
-                    registration_body = registration_response.text()
-                if registration_response.status != 202:
-                    raise AssertionError(
-                        "Customer registration API rejected request: HTTP "
-                        + str(registration_response.status) + " body=" + str(registration_body)
-                    )
-                customer.wait_for_function("""() => { const node=document.querySelector('#customer-register-error'); return node && node.textContent.trim() && !node.textContent.includes('Creating workspace'); }""", timeout=30000)
-                registration_feedback = customer.locator("#customer-register-error").inner_text()
-                if "Workspace created" not in registration_feedback:
-                    raise AssertionError(
-                        "Customer registration UI did not confirm success: "
-                        + registration_feedback + "; API body=" + str(registration_body)
-                    )
-
-                deadline = time.time() + 10
-                while not capture.messages and time.time() < deadline:
-                    time.sleep(0.1)
-                if not capture.messages:
-                    raise AssertionError("Registration did not deliver a verification email to the capture server")
-                link = verification_url(capture.messages[-1])
-                customer.goto(link, wait_until="networkidle")
-                customer.locator("#verify-button").click()
-                customer.get_by_role("heading", name="Email verified").wait_for()
 
                 customer.goto(BASE_URL, wait_until="networkidle")
                 customer.locator('[data-login-portal="customer"]').click()
@@ -209,10 +224,12 @@ def main() -> int:
                 # The cleanup block also queries this value, but it runs only after the browser flow.
                 with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
-                        cursor.execute("SELECT id FROM picho_tenants WHERE slug=%s", (workspace_slug,))
+                        cursor.execute("SELECT id,hosting_plan_slug FROM picho_tenants WHERE slug=%s", (workspace_slug,))
                         tenant_row = cursor.fetchone()
                 if tenant_row is None:
                     raise AssertionError("Authenticated customer workspace has no persisted tenant row")
+                if tenant_row["hosting_plan_slug"] != "picho-test-shared":
+                    raise AssertionError("Operator provisioning did not assign the selected shared hosting plan: " + str(tenant_row))
                 tenant_id = str(tenant_row["id"])
                 customer.locator('button[data-page="sites"]').first.click()
                 customer.locator("#site-name").fill("Browser Acceptance Site")
@@ -741,7 +758,7 @@ def main() -> int:
 
                 operator.locator("#picho-logout").click()
                 operator.locator("#picho-login-form").wait_for(timeout=15000)
-                print("Picho browser acceptance passed: customer registration, operator customer provisioning and account lifecycle, login/logout, website edit/delete/suspend/reactivate, domain TXT copy/reassignment/regeneration/verification/disable/delete, publication failure/retry/rollback, deployment intent edit/cancel/retry, operator visibility, mail complaint triage, and alert lifecycle.")
+                print("Picho browser acceptance passed: disabled public registration, operator-provisioned active customer, shared customer/operator login, hosting plan assignment, operator customer provisioning and account lifecycle, login/logout, website edit/delete/suspend/reactivate, domain TXT copy/reassignment/regeneration/verification/disable/delete, publication failure/retry/rollback, deployment intent edit/cancel/retry, operator visibility, mail complaint triage, and alert lifecycle.")
                 browser.close()
         finally:
             try:
