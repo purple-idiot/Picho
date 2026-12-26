@@ -128,6 +128,45 @@ jobs:
           else
             echo "ss command unavailable"
           fi
+          echo "PREFLIGHT: VM public IPv4 (read-only)"
+          curl --fail --silent --show-error --max-time 10 -4 https://api.ipify.org || echo "VM_PUBLIC_IPV4=unavailable"
+          echo
+          echo "PREFLIGHT: Cloudflare mail DNS inventory (read-only, paginated)"
+          python3 - "$env_file" <<'PY'
+          import json, pathlib, sys, urllib.parse, urllib.request
+          values = {}
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              if "=" in line and not line.lstrip().startswith("#"):
+                  key, value = line.split("=", 1)
+                  values[key.strip()] = value.strip().strip('"').strip("'")
+          token, zone = values.get("PICHO_CLOUDFLARE_API_TOKEN", ""), values.get("PICHO_CLOUDFLARE_ZONE_ID", "")
+          if not token or not zone:
+              print("CLOUDFLARE_DNS_INVENTORY=skipped (credentials incomplete)")
+              raise SystemExit(0)
+          page = 1
+          count = 0
+          while True:
+              query = urllib.parse.urlencode({"page": page, "per_page": 100})
+              req = urllib.request.Request(
+                  "https://api.cloudflare.com/client/v4/zones/" + zone + "/dns_records?" + query,
+                  headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+              )
+              with urllib.request.urlopen(req, timeout=15) as response:
+                  data = json.loads(response.read().decode())
+              if not data.get("success"):
+                  raise SystemExit("CLOUDFLARE_DNS_INVENTORY=API rejected")
+              records = data.get("result") or []
+              for record in records:
+                  name = record.get("name", "")
+                  if name == "apsire.co.in" or name.endswith(".apsire.co.in"):
+                      print("DNS_RECORD " + str(record.get("type")) + " " + name + " proxied=" + str(record.get("proxied", False)))
+              count += len(records)
+              info = data.get("result_info") or {}
+              if page >= int(info.get("total_pages", page)):
+                  break
+              page += 1
+          print("CLOUDFLARE_DNS_RECORDS_SCANNED=" + str(count))
+          PY
           echo "PREFLIGHT: public DNS status"
           mail_host="$(sed -n 's/^PICHO_MAIL_HOSTNAME=//p' "$env_file" | tail -n 1 | tr -d '"')"
           adapter_host="$(sed -n 's/^PICHO_MAIL_ADAPTER_DNS_ALIAS=//p' "$env_file" | tail -n 1 | tr -d '"')"
