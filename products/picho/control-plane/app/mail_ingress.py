@@ -67,7 +67,7 @@ async def inbound(request: Request):
         return JSONResponse({"error": "invalid_envelope_sender"}, status_code=400)
     if not ADDRESS.fullmatch(recipient):
         return JSONResponse({"error": "invalid_envelope_recipient"}, status_code=400)
-    if len(message_id) > 998 or "\\r" in message_id or "\\n" in message_id:
+    if len(message_id) > 998 or "\r" in message_id or "\n" in message_id:
         return JSONResponse({"error": "invalid_message_id"}, status_code=400)
     try:
         sent_at = int(timestamp)
@@ -80,13 +80,17 @@ async def inbound(request: Request):
         secret = _secret()
     except RuntimeError:
         return JSONResponse({"error": "ingress_not_configured"}, status_code=503)
-    signed = timestamp.encode() + b"\n" + sender.encode() + b"\n" + recipient.encode() + b"\n" + body
+    signed = timestamp.encode() + b"\n" + sender.encode() + b"\n" + recipient.encode() + b"\n" + message_id.encode() + b"\n" + body
     expected = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     if not signature or not hmac.compare_digest(signature, expected):
         return JSONResponse({"error": "invalid_signature"}, status_code=401)
 
     body_hash = hashlib.sha256(body).hexdigest()
-    message_key = hashlib.sha256(sender.encode() + b"\n" + recipient.encode() + b"\n" + body).hexdigest()
+    # Cloudflare can redeliver an Email Worker invocation after a transient failure.
+    # Scope Message-ID to the envelope recipient; never hash raw MIME as a fallback
+    # because transit headers can change between attempts.
+    message_key = (hashlib.sha256((recipient + "\n" + message_id).encode()).hexdigest()
+                   if message_id else uuid4().hex)
     lock_path = STATE.with_suffix(".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+") as lock:
