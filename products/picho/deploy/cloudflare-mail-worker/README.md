@@ -23,7 +23,7 @@ against its tenant-provisioned virtual mailbox maps and Dovecot stores it.
 
 The Worker and ingress use a timestamped HMAC-SHA256 signature. The ingress
 accepts no unsigned requests, rejects stale requests, limits message size,
-deduplicates identical deliveries, and submits only to the internal Postfix
+deduplicates redeliveries by Message-ID scoped to the envelope recipient (and does not hash raw MIME when Message-ID is absent), and submits only to the internal Postfix
 listener. Unknown recipients are rejected by Postfix. The Worker must be
 allowed to retry on a non-2xx response.
 
