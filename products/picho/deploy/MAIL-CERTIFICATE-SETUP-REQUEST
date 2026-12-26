@@ -1,1 +1,1 @@
-Retry after fixing ownership of Docker-installed TLS certificate files; keep mail disabled.
+Retry using existing valid certificates when acme.sh renewal is not due; verify ownership and keypairs; keep mail disabled.
