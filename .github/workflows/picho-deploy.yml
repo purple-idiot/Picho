@@ -28,12 +28,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           for attempt in $(seq 1 60); do
-            gh run list \
-              --repo "$GITHUB_REPOSITORY" \
-              --workflow .github/workflows/picho-ph01.yml \
-              --commit "$GITHUB_SHA" \
-              --json status,conclusion \
-              --limit 10 > "$RUNNER_TEMP/picho-runs.json"
+            gh api \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
+              > "$RUNNER_TEMP/picho-runs-response.json"
+
+            jq --arg sha "$GITHUB_SHA" \
+              '[.workflow_runs[] | select(.head_sha == $sha and .workflow_id == 461458628)]' \
+              "$RUNNER_TEMP/picho-runs-response.json" > "$RUNNER_TEMP/picho-runs.json"
+
+            echo "CI gate attempt $attempt: matching runs:"
+            jq '[.[] | {id, head_sha, status, conclusion, run_number}]' "$RUNNER_TEMP/picho-runs.json"
 
             if jq -e 'any(.[]; .status == "completed")' "$RUNNER_TEMP/picho-runs.json" >/dev/null; then
               jq -e 'any(.[]; .status == "completed" and .conclusion == "success")' \
