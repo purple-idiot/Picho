@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Back up configuration and provision DNS-01 certificates
@@ -93,7 +93,7 @@ jobs:
               else: output.append(line)
           for key,value in updates.items():
               if key not in seen: output.append(key+"="+value)
-          data=("\\n".join(output)+"\\n").encode()
+          data=("\n".join(output)+"\n").encode()
           mode=stat.S_IMODE(path.stat().st_mode)
           fd,tmp=tempfile.mkstemp(prefix=".env.mail-cert.",dir=path.parent)
           try:
