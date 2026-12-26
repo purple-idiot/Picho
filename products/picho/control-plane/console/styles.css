@@ -40,3 +40,47 @@ body.picho-auth-screen{background:#0d1017;color:#edf1f8;min-height:100vh}
 .picho-auth-subform p{font-size:10px;margin:0;color:#a5edcf}
 .picho-auth-foot{border-top:1px solid #293244;margin-top:24px;padding-top:16px;text-align:center;color:#748196;font-size:9px;letter-spacing:.4px}
 @media(max-width:480px){.picho-auth-card{padding:25px 21px}.picho-auth-card h1{font-size:26px}}
+
+
+/* Responsive console: keep role-specific navigation usable on narrow screens. */
+@media (max-width: 620px) {
+  .app-shell { display:block; min-height:100vh; }
+  .sidebar { width:100%; padding:12px 12px 8px; display:block; }
+  .brand { padding:0 4px 12px; font-size:21px; }
+  .brand-mark { width:30px; height:30px; }
+  .workspace-label,.workspace,.nav-label,.nav-section,.sidebar-bottom,.profile { display:none!important; }
+  #navigation { display:flex; gap:5px; overflow-x:auto; overflow-y:hidden; white-space:nowrap; padding:0 0 5px; scrollbar-width:none; }
+  #navigation::-webkit-scrollbar { display:none; }
+  .nav-item { flex:0 0 auto; padding:9px 11px; gap:7px; font-size:11px; }
+  .nav-item .nav-text { display:inline; }
+  .nav-icon { width:auto; font-size:14px; }
+  .main { width:100%; min-width:0; }
+  .topbar { height:52px; padding:0 13px; }
+  .breadcrumbs { gap:6px; font-size:10px; }
+  .top-actions { gap:8px; }
+  .content { padding:20px 13px 22px; }
+  .page-heading { align-items:flex-start; gap:10px; flex-direction:column; margin-bottom:18px; }
+  h1 { font-size:22px; }
+  .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+  .stat { min-width:0; padding:12px; }
+  .stat-value { font-size:21px; overflow-wrap:anywhere; }
+  .two-col { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .panel { min-width:0; }
+  .panel-head { gap:10px; padding:14px; align-items:flex-start; }
+  .panel-head>* { min-width:0; }
+  .table-wrap { max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table { min-width:560px; }
+  .form-row { display:grid!important; grid-template-columns:minmax(0,1fr)!important; gap:12px!important; padding:15px!important; }
+  .form-row .field { min-width:0; }
+  .form-row button { justify-self:start; }
+  .notice { overflow-wrap:anywhere; }
+  .toast { left:12px; right:12px; bottom:12px; text-align:center; }
+}
+@media (max-width: 390px) {
+  .content { padding-left:10px; padding-right:10px; }
+  .grid { gap:7px; }
+  .stat { padding:10px; }
+  .stat-head { font-size:9px; }
+  .nav-item { padding:8px 9px; }
+  .icon-btn { display:none; }
+}
