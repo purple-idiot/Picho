@@ -17,7 +17,7 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("./app.js", response.text)
 
     def test_static_assets_are_served(self):
-        for asset in ("styles.css", "app.js", "picho-api.js"):
+        for asset in ("styles.css", "app.js", "picho-api.js", "picho-mail.js"):
             with self.subTest(asset=asset):
                 response = self.client.get(f"/{asset}")
                 self.assertEqual(response.status_code, 200)
