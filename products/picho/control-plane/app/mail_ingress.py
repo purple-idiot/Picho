@@ -15,7 +15,6 @@ import smtplib
 import sqlite3
 import time
 from uuid import uuid4
-from email.utils import parseaddr
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -54,8 +53,20 @@ def health():
 
 @app.post("/v1/inbound")
 async def inbound(request: Request):
-    body = await request.body()
-    if not body or len(body) > MAX_BYTES:
+    declared_size = request.headers.get("content-length", "")
+    if declared_size:
+        try:
+            if int(declared_size) > MAX_BYTES:
+                return JSONResponse({"error": "invalid_message_size"}, status_code=413)
+        except ValueError:
+            return JSONResponse({"error": "invalid_content_length"}, status_code=400)
+    body_buffer = bytearray()
+    async for chunk in request.stream():
+        body_buffer.extend(chunk)
+        if len(body_buffer) > MAX_BYTES:
+            return JSONResponse({"error": "invalid_message_size"}, status_code=413)
+    body = bytes(body_buffer)
+    if not body:
         return JSONResponse({"error": "invalid_message_size"}, status_code=413)
 
     sender = request.headers.get("x-picho-from", "")
