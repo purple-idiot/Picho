@@ -51,7 +51,8 @@ def list_domains(tenant_id: str) -> list[dict[str, Any]]:
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute("""SELECT d.id,d.site_id,d.hostname,d.verification_token,d.status,d.verified_at,d.created_at,
-                s.name AS site_name,s.slug AS site_slug FROM picho_domains d
+                s.name AS site_name,s.slug AS site_slug,s.status AS site_status,
+                s.published_release_id FROM picho_domains d
                 LEFT JOIN picho_sites s ON s.id=d.site_id WHERE d.tenant_id=%s ORDER BY d.created_at DESC""",
                 (tenant_id,))
             return list(cursor.fetchall())
