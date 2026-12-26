@@ -2,3 +2,4 @@ Read-only Picho Mail preflight requested for the existing Oracle VM. Do not star
 Preflight trigger refreshed 2026-12-26 for mail lifecycle implementation.
 Enhanced read-only DNS, TLS and firewall checks requested after initial VM baseline.
 Approved hostname-only deployment configuration requested for mail.apsire.co.in and webmail.apsire.co.in; keep mail service disabled and do not restart services.
+Retry approved hostname-only configuration after correcting SSH known_hosts formatting and atomic .env newline serialization.
