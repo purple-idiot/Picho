@@ -5,7 +5,7 @@
 
 ## Delivered
 
-- A customer can register a custom hostname against a website project in the same tenant.
+- A customer can register a custom hostname independently of website creation; website association is optional and can be added later within the same tenant.
 - Hostnames are normalized to lowercase IDNA ASCII and validated as DNS names.
 - Picho creates a unique TXT challenge value.
 - The customer publishes the value at _picho-verification.<hostname>.
@@ -20,7 +20,7 @@
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | /api/v1/customer/domains | Register hostname for a customer website |
+| POST | /api/v1/customer/domains | Register hostname, optionally associating an existing customer website |
 | GET | /api/v1/customer/domains | List tenant-owned domains |
 | POST | /api/v1/customer/domains/{domain_id}/verify | Check DNS TXT ownership challenge |
 | POST | /api/v1/customer/domains/{domain_id}/regenerate-token | Rotate a pending domain TXT challenge |
