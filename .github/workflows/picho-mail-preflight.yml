@@ -257,5 +257,21 @@ jobs:
           echo "OCI: checking whether OCI CLI is available (no cloud rules changed)"
           if command -v oci >/dev/null 2>&1; then oci --version; else echo "OCI_CLI=not-installed"; fi
           echo "FIREWALL: no firewall rules changed; OCI ingress/NSG status requires separate verification"
+          echo "PREFLIGHT: mail worker runtime diagnostics (read-only)"
+          for service in mail-operations-worker mail-provisioner-worker; do
+            id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q "$service" | head -n 1)"
+            if [[ -z "$id" ]]; then
+              echo "WORKER $service: container missing"
+              continue
+            fi
+            docker inspect --format="WORKER $service: status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}} healthcheck={{if .Config.Healthcheck}}configured{{else}}none{{end}} started={{.State.StartedAt}}" "$id"
+            docker top "$id" -eo pid,comm,args | sed -E 's/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})/[redacted-email]/g' | head -n 8
+            echo "WORKER $service recent operational log signals:"
+            docker logs --since 10m "$id" 2>&1 | grep -Ei 'start|poll|queue|processed|job|error|exception|retry|idle|connect|heartbeat|traceback' | tail -n 25 | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/[redacted-email]/g' || true
+          done
+          echo "PREFLIGHT: mail relay configuration presence (values never printed)"
+          for key in PICHO_POSTFIX_RELAY_HOST PICHO_POSTFIX_RELAY_PORT PICHO_POSTFIX_RELAY_MODE PICHO_POSTFIX_RELAY_USERNAME PICHO_POSTFIX_RELAY_PASSWORD PICHO_EMAIL_SMTP_HOST PICHO_EMAIL_SMTP_PORT PICHO_EMAIL_SMTP_USERNAME PICHO_EMAIL_SMTP_PASSWORD PICHO_EMAIL_FROM PICHO_SUPPORT_EMAIL; do
+            if grep -qE "^\${key}=.+" "$env_file"; then echo "$key=present"; else echo "$key=missing-or-empty"; fi
+          done
           echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
           REMOTE
