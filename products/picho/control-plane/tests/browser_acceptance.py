@@ -208,6 +208,18 @@ def main() -> int:
                     )
                 try:
                     customer.get_by_text("Browser Acceptance Workspace", exact=True).wait_for(timeout=15000)
+                    if customer.locator(".mode-switch, [data-mode]").count():
+                        raise AssertionError("Authenticated customer header still exposes role-switching buttons")
+                    customer.set_viewport_size({"width": 390, "height": 844})
+                    customer.wait_for_timeout(150)
+                    mobile_layout = customer.evaluate("""() => ({
+                        viewport: window.innerWidth,
+                        document: document.documentElement.scrollWidth,
+                        navDisplay: getComputedStyle(document.querySelector('#navigation')).display
+                    })""")
+                    if mobile_layout["document"] > mobile_layout["viewport"] or mobile_layout["navDisplay"] != "flex":
+                        raise AssertionError("Customer console is not responsive on a 390px viewport: " + str(mobile_layout))
+                    customer.set_viewport_size({"width": 1280, "height": 900})
                 except Exception as exc:
                     raise AssertionError(
                         "Customer login returned HTTP 200 but the authenticated workspace data did not render; "
@@ -263,12 +275,15 @@ def main() -> int:
                 customer.locator("#domain-hostname").wait_for()
                 test_domain = "www." + workspace_slug + ".example.test"
                 customer.locator("#domain-hostname").fill(test_domain)
-                customer.locator("#domain-site").select_option(label="Browser Acceptance Site Updated")
+                if customer.locator("#domain-site").get_attribute("required") is not None:
+                    raise AssertionError("Website selection must be optional when registering a domain")
                 customer.locator("#picho-domain-form button[type=submit]").click()
                 customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
+                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
+                if "Not attached" not in domain_row.inner_text():
+                    raise AssertionError("New domain was not created independently of a website")
                 customer.locator("#picho-domain-list").get_by_text("Type: TXT", exact=False).wait_for()
                 customer.locator("#picho-domain-list").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
-                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
                 token_node = domain_row.locator("code")
                 original_txt_value = token_node.inner_text()
                 domain_row.locator("[data-copy-domain-txt]").click()
