@@ -133,7 +133,7 @@ jobs:
             exit 20
           fi
 
-          if [[ -n "$(git status --porcelain --untracked-files=all -- . ':(exclude)products/picho/deploy/.env' ':(exclude)products/picho/deploy/Caddyfile.domain-tls-backup')" ]]; then
+          if [[ -n "$(git status --porcelain --untracked-files=all -- . ':(exclude)products/picho/deploy/.env' ':(exclude)products/picho/deploy/.env.backup-*' ':(exclude)products/picho/deploy/.env.pre-mail-hostname.*' ':(exclude)products/picho/deploy/Caddyfile.domain-tls-backup')" ]]; then
             echo "REMOTE_DEPLOY_ERROR: working tree is not clean; status follows" >&2
             git status --short >&2
             exit 21
