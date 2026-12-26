@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.mail_admin import router as mail_router
 from app.mail_dns import router as mail_dns_router
+from app import cloudflare_dns
 
 from app.auth import (
     TOKEN_TTL_SECONDS,
@@ -104,6 +105,15 @@ class CustomerRegistration(BaseModel):
     workspace_name: str = Field(min_length=2, max_length=100)
     workspace_slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
     hosting_plan_slug: str = Field(default="picho-test-shared", pattern=r"^picho-test-shared$")
+
+
+class CloudflareDnsRecordRequest(BaseModel):
+    type: str = Field(pattern=r"^(A|AAAA|CNAME|TXT|MX)$")
+    name: str = Field(min_length=1, max_length=253)
+    content: str = Field(min_length=1, max_length=4096)
+    ttl: int = Field(default=1, ge=1, le=86400)
+    proxied: bool = False
+    priority: int | None = Field(default=None, ge=0, le=65535)
 
 
 class DomainRequest(BaseModel):
@@ -216,7 +226,7 @@ def platform_info() -> dict[str, object]:
         "hosting_modes": ["shared", "dedicated"],
         "customer_provisioning_enabled": False,
         "deployment_intents_enabled": True,
-        "cloudflare_integration": "not_implemented",
+        "cloudflare_integration": "operator_dns_api_additive_only",
         "tls_edge": "caddy_on_demand",
         # Mail components are present in the repository, but PH-MAIL-08
         # production acceptance has not been completed. Keep the runtime gate
@@ -1258,6 +1268,47 @@ def read_deployment_events(deployment_id: UUID, identity: dict = Depends(current
     if events is None:
         raise HTTPException(status_code=404, detail="deployment_not_found")
     return events
+
+
+@app.get("/api/v1/admin/dns/cloudflare/status", tags=["admin dns"])
+def cloudflare_dns_status(identity: dict = Depends(operator_identity)) -> dict[str, object]:
+    try:
+        return cloudflare_dns.zone_status()
+    except cloudflare_dns.CloudflareError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/admin/dns/cloudflare/records", tags=["admin dns"])
+def cloudflare_dns_records(
+    name: str | None = Query(default=None, min_length=1, max_length=253),
+    identity: dict = Depends(operator_identity),
+) -> list[dict[str, object]]:
+    try:
+        zone = cloudflare_dns.zone_status()
+        if name and name.rstrip(".").lower() != zone["name"] and not name.rstrip(".").lower().endswith("." + zone["name"]):
+            raise HTTPException(status_code=400, detail="dns_name_outside_configured_zone")
+        return cloudflare_dns.list_records(name)
+    except cloudflare_dns.CloudflareError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/admin/dns/cloudflare/records", tags=["admin dns"])
+def cloudflare_create_dns_record(
+    request: CloudflareDnsRecordRequest,
+    identity: dict = Depends(operator_identity),
+) -> dict[str, object]:
+    try:
+        zone = cloudflare_dns.zone_status()
+        name = request.name.rstrip(".").lower()
+        if name != zone["name"] and not name.endswith("." + zone["name"]):
+            raise HTTPException(status_code=400, detail="dns_name_outside_configured_zone")
+        record = request.model_dump(exclude_none=True)
+        record["name"] = name
+        return cloudflare_dns.create_record(record)
+    except cloudflare_dns.CloudflareError as exc:
+        detail = str(exc)
+        status = 409 if "conflict" in detail else 503
+        raise HTTPException(status_code=status, detail=detail) from exc
 
 
 app.include_router(mail_router)
