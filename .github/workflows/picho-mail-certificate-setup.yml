@@ -123,8 +123,25 @@ jobs:
 
           # DNS-01 uses the existing scoped Cloudflare token. No mail ports or public
           # adapter listener are required; the adapter name resolves on picho_mail.
-          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail.apsire.co.in --server letsencrypt --keylength ec-384 --dnssleep 30
-          docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest             --issue --dns dns_cf -d mail-adapter.apsire.co.in --server letsencrypt --keylength ec-384 --dnssleep 30
+          # acme.sh returns exit code 2 when an existing certificate is still
+          # valid and renewal is not due. Treat only that documented skip as
+          # success, and require the stored certificate/key files to exist.
+          issue_or_reuse() {
+            domain="$1"
+            set +e
+            docker run --rm -e CF_Token="$cf_token" -v "$HOME/.acme.sh:/acme.sh" neilpang/acme.sh:latest                 --issue --dns dns_cf -d "$domain" --server letsencrypt --keylength ec-384 --dnssleep 30
+            rc="$?"
+            set -e
+            if [[ "$rc" -ne 0 && "$rc" -ne 2 ]]; then
+              echo "ERROR: certificate issuance failed for $domain (exit $rc)"
+              return "$rc"
+            fi
+            cert_dir="$HOME/.acme.sh/${domain}_ecc"
+            test -s "$cert_dir/fullchain.cer"
+            test -s "$cert_dir/$domain.key"
+          }
+          issue_or_reuse mail.apsire.co.in
+          issue_or_reuse mail-adapter.apsire.co.in
 
           docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$mail_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
           docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$adapter_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail-adapter.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
