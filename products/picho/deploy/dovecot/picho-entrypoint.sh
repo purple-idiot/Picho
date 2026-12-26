@@ -18,6 +18,7 @@ case "$key_mode" in
     ;;
 esac
 
-install -d -o root -g root -m 0755 /run/dovecot\ninstall -d -o vmail -g vmail -m 0750 /var/mail/vhosts
+install -d -o root -g root -m 0755 /run/dovecot
+install -d -o vmail -g vmail -m 0750 /var/mail/vhosts
 doveconf -n >/dev/null
 exec /usr/sbin/dovecot -F
