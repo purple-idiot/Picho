@@ -303,7 +303,7 @@
           const attachButton=sites.length
             ? '<button class="btn" data-reassign-domain="'+esc(d.id)+'">'+(d.site_id?'Move':'Attach')+'</button>'
             : '<span class="muted">Create a website to attach later</span>';
-          const routeState=d.site_id?(d.status==="verified"?'Routing eligible':'Not routing'):'Not attached · no traffic routing';
+          const routeState=!d.site_id?'Not attached · no traffic routing':d.status==="verified"?'Website attached · routing requires a live release':'Website attached · awaiting verification';
           const actions=d.status==="verified"
             ? '<button class="btn" data-disable-domain="'+esc(d.id)+'">Disable routing</button>'
             : d.status==="disabled"
