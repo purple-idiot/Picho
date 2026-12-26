@@ -1,4 +1,4 @@
-name: Picho — read-only mail VM preflight
+name: Picho — mail VM port 25 firewall enablement
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   preflight:
-    name: Inspect existing VM without changing services or data
+    name: Enable inbound SMTP on VM firewall and inspect OCI tooling
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -219,8 +219,18 @@ jobs:
                   print(f"OUTBOUND {host}:{port}=blocked-or-unavailable ({type(exc).__name__})")
           PY
 
-          echo "PREFLIGHT: firewall status (read-only)"
-          if command -v ufw >/dev/null 2>&1; then sudo -n ufw status verbose 2>&1 || echo "ufw status unavailable without sudo"; else echo "ufw not installed"; fi
-          echo "PREFLIGHT: OCI cloud ingress/NSG rules are not observable from inside the VM; verify in OCI console before opening mail ports"
-          echo "PREFLIGHT: no containers, volumes, firewall rules, DNS records, TLS files, or customer data were changed"
+          echo "FIREWALL: current UFW rules before change"
+          if command -v ufw >/dev/null 2>&1; then
+            sudo -n ufw status numbered
+            echo "FIREWALL: adding inbound TCP 25 rule"
+            sudo -n ufw allow 25/tcp comment "Picho inbound SMTP"
+            sudo -n ufw status verbose
+          else
+            echo "FIREWALL: UFW is not installed; no host firewall change made"
+            exit 1
+          fi
+          echo "OCI: checking whether OCI CLI is available (no cloud rules changed)"
+          if command -v oci >/dev/null 2>&1; then oci --version; else echo "OCI_CLI=not-installed"; fi
+          echo "FIREWALL: inbound TCP 25 host rule applied; OCI ingress/NSG still requires separate verification"
+          echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
           REMOTE
