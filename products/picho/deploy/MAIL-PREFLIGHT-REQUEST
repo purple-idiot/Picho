@@ -1,1 +1,3 @@
 Read-only verification requested after preflight confirmed all PICHO_POSTFIX_RELAY_* values are present. Verify effective Postfix relayhost, SASL auth enabled, private credential map present, then perform Brevo SMTP STARTTLS and AUTH using VM .env credentials without printing any values. No email sent in this check. No DNS, firewall, services, containers, volumes, databases, backups or customer data changes.
+
+Read-only readiness check for apsire.co.in: query public MX/TXT/A/AAAA and mail/webmail DNS, inspect only existing picho_mail_domains and mailbox status/quota for apsire.co.in, and report matching provisioning job counts. No writes or service changes. Do not print tenant identifiers, credentials, mailbox password hashes, or customer message content.
