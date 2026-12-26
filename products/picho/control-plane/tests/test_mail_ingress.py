@@ -41,7 +41,7 @@ class MailIngressTests(unittest.TestCase):
         return self.client.post("/v1/inbound", content=body, headers={
             "content-type": "application/octet-stream",
             "x-picho-from": sender, "x-picho-to": recipient,
-            "x-picho-timestamp": timestamp, "x-picho-signature": signature,
+            "x-picho-timestamp": timestamp, "x-picho-message-id": message_id, "x-picho-signature": signature,
         })
 
     @patch("app.mail_ingress.smtplib.SMTP")
