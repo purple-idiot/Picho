@@ -45,6 +45,10 @@ set +a
 required PICHO_MAIL_HOSTNAME
 required PICHO_MAIL_ADAPTER_DNS_ALIAS
 required PICHO_MAIL_PROVISIONER_TOKEN
+required PICHO_MAIL_INGRESS_SECRET
+required PICHO_POSTFIX_RELAY_HOST
+required PICHO_POSTFIX_RELAY_USERNAME
+required PICHO_POSTFIX_RELAY_PASSWORD
 required PICHO_MAIL_DKIM_ENCRYPTION_KEY
 required PICHO_ROUNDCUBE_DES_KEY
 required PICHO_WEBMAIL_HOSTNAME
@@ -54,6 +58,10 @@ required PICHO_WEBMAIL_URL
 [[ "$PICHO_WEBMAIL_URL" == "https://$PICHO_WEBMAIL_HOSTNAME" ]] || fail "PICHO_WEBMAIL_URL must exactly match the HTTPS webmail hostname"
 [[ "$PICHO_ROUNDCUBE_DES_KEY" =~ ^[A-Za-z0-9+/]{24}$ ]] || fail "PICHO_ROUNDCUBE_DES_KEY must be exactly 24 alphanumeric/base64 characters"
 (( ${#PICHO_MAIL_PROVISIONER_TOKEN} >= 32 )) || fail "PICHO_MAIL_PROVISIONER_TOKEN must contain at least 32 characters"
+(( ${#PICHO_MAIL_INGRESS_SECRET} >= 32 )) || fail "PICHO_MAIL_INGRESS_SECRET must contain at least 32 characters"
+[[ "${PICHO_POSTFIX_RELAY_HOST}" == "smtp.mx.cloudflare.net" ]] || fail "PICHO_POSTFIX_RELAY_HOST must use Cloudflare Email Sending"
+[[ "${PICHO_POSTFIX_RELAY_PORT:-}" == "465" && "${PICHO_POSTFIX_RELAY_MODE:-}" == "tls" ]] || fail "Cloudflare outbound SMTP requires implicit TLS on port 465"
+[[ "${PICHO_POSTFIX_RELAY_USERNAME}" == "api_token" ]] || fail "Cloudflare SMTP username must be api_token"
 
 python3 - "$PICHO_MAIL_DKIM_ENCRYPTION_KEY" <<'PY'
 import base64, sys
