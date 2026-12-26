@@ -1,10 +1,10 @@
 import unittest
 from uuid import uuid4
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 from app.auth import issue_access_token
-from app.domains import normalize_domain
+from app.domains import normalize_domain, verify_domain
 from app.main import app
 
 
@@ -17,6 +17,29 @@ class DomainValidationTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     normalize_domain(value)
+
+
+class DomainDnsResolverFailureTests(unittest.TestCase):
+    @patch("app.domains.dns.resolver.Resolver", side_effect=OSError("resolver configuration unavailable"))
+    @patch("app.domains._connect")
+    def test_resolver_initialization_failure_keeps_domain_pending(self, connect, resolver):
+        domain_id = uuid4()
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = {
+            "id": str(domain_id),
+            "hostname": "apsire.co.in",
+            "verification_token": "picho-verify=test-token",
+            "status": "pending",
+        }
+        connect.return_value = connection
+
+        result = verify_domain("tenant-test", domain_id)
+
+        self.assertEqual(result["status"], "pending")
+        self.assertFalse(result["verified"])
+        resolver.assert_called_once_with()
+        connect.assert_called_once_with()
 
 
 class CustomerDomainApiTests(unittest.TestCase):
