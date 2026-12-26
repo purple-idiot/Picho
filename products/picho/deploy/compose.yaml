@@ -150,7 +150,7 @@ services:
     init: true
     command: ["python", "-m", "app.mail_ingress"]
     environment:
-      PICHO_MAIL_INGRESS_SECRET: ${PICHO_MAIL_INGRESS_SECRET:?Set PICHO_MAIL_INGRESS_SECRET in deploy/.env}
+      PICHO_MAIL_INGRESS_SECRET: ${PICHO_MAIL_INGRESS_SECRET:-}
       PICHO_MAIL_INGRESS_STATE: /var/lib/picho-mail-ingress/state.sqlite3
       PICHO_MAIL_INGRESS_MAX_BYTES: ${PICHO_MAIL_INGRESS_MAX_BYTES:-26214400}
       PICHO_MAIL_INGRESS_SMTP_HOST: postfix
@@ -163,7 +163,8 @@ services:
       postfix:
         condition: service_healthy
     networks:
-      - picho_mail
+      picho_mail: {}
+      picho_mail_ingress: {}
     read_only: true
     tmpfs:
       - /tmp
@@ -644,7 +645,7 @@ services:
       picho_origin: {}
       picho_webmail:
         ipv4_address: 10.254.240.2
-      picho_mail: {}
+      picho_mail_ingress: {}
     read_only: true
     tmpfs:
       - /tmp
@@ -668,6 +669,9 @@ networks:
     internal: true
   picho_mail:
     driver: bridge
+  picho_mail_ingress:
+    driver: bridge
+    internal: true
   picho_webmail:
     driver: bridge
     internal: true
