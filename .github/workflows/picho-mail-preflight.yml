@@ -66,6 +66,32 @@ jobs:
           echo "PREFLIGHT: existing Picho services (read-only)"
           docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -a
 
+          echo "PREFLIGHT: read-only container security and mount ownership diagnostics"
+          echo "DOCKER_SECURITY:"
+          docker info --format 'SecurityOptions={{json .SecurityOptions}} RootDir={{.DockerRootDir}}'
+          echo "HOST_UID_MAP:"
+          cat /proc/self/uid_map
+          echo "HOST_GID_MAP:"
+          cat /proc/self/gid_map
+          for service in postfix dovecot; do
+            id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q "$service" | head -n 1)"
+            if [[ -z "$id" ]]; then
+              echo "CONTAINER $service: not-created"
+              continue
+            fi
+            echo "CONTAINER $service:"
+            docker inspect --format 'user={{.Config.User}} cap_add={{json .HostConfig.CapAdd}} security_opt={{json .HostConfig.SecurityOpt}} userns={{.HostConfig.UsernsMode}} readonly={{.HostConfig.ReadonlyRootfs}}' "$id"
+            docker inspect --format '{{range .Mounts}}{{printf "MOUNT name=%s type=%s source=%s destination=%s rw=%t\\n" .Name .Type .Source .Destination .RW}}{{end}}' "$id"
+            while IFS= read -r volume; do
+              [[ -n "$volume" ]] || continue
+              mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume" 2>/dev/null || true)"
+              if [[ -n "$mountpoint" ]]; then
+                echo "VOLUME $volume mountpoint=$mountpoint"
+                sudo -n stat -c 'VOLUME_ROOT uid=%u gid=%g mode=%a path=%n' "$mountpoint" 2>&1 || true
+              fi
+            done < <(docker inspect --format '{{range .Mounts}}{{if .Name}}{{println .Name}}{{end}}{{end}}' "$id")
+          done
+
           echo "PREFLIGHT: base Compose configuration"
           docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" config --quiet
           echo "PREFLIGHT: base Compose configuration valid"
