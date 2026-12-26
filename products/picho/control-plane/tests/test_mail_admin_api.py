@@ -105,11 +105,13 @@ class MailApiBoundaryTests(unittest.TestCase):
         class Cursor:
             def __init__(self):
                 self.calls = 0
+                self.queries = []
             def __enter__(self): return self
             def __exit__(self, *args): return False
             def execute(self, query, params):
                 self.calls += 1
                 self.query = query
+                self.queries.append(query)
             def fetchone(self):
                 if self.calls == 1:
                     return {"verified": 1}
@@ -134,7 +136,8 @@ class MailApiBoundaryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["status"], "verified")
         self.assertEqual(connection.cursor_value.calls, 3)
-        self.assertIn("picho_domains", connection.cursor_value.query)
+        self.assertIn("picho_domains", connection.cursor_value.queries[0])
+        self.assertIn("picho_mail_domains", connection.cursor_value.queries[1])
 
 if __name__ == "__main__":
     unittest.main()
