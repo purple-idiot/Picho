@@ -118,14 +118,20 @@ async def inbound(request: Request):
                 with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
                     smtp.ehlo("picho-mail-ingress")
                     code, response = smtp.mail(sender or "")
+                    if code >= 500:
+                        return JSONResponse({"error": "postfix_sender_rejected"}, status_code=422)
                     if code >= 400:
-                        raise RuntimeError("postfix_sender_rejected")
+                        return JSONResponse({"error": "postfix_temporarily_unavailable"}, status_code=503)
                     code, response = smtp.rcpt(recipient)
+                    if code >= 500:
+                        return JSONResponse({"error": "postfix_recipient_rejected"}, status_code=422)
                     if code >= 400:
-                        raise RuntimeError("postfix_recipient_rejected")
+                        return JSONResponse({"error": "postfix_temporarily_unavailable"}, status_code=503)
                     code, response = smtp.data(body)
+                    if code >= 500:
+                        return JSONResponse({"error": "postfix_message_rejected"}, status_code=422)
                     if code != 250:
-                        raise RuntimeError("postfix_did_not_queue_message")
+                        return JSONResponse({"error": "postfix_temporarily_unavailable"}, status_code=503)
             except (OSError, smtplib.SMTPException, RuntimeError):
                 return JSONResponse({"error": "mail_server_temporarily_unavailable"}, status_code=503)
 
