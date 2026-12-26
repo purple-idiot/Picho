@@ -152,6 +152,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # This is a queue worker, not a Dovecot daemon or HTTP server.
+    # Disable the inherited API-image health check; runtime is verified
+    # through worker logs and queue/database diagnostics.
+    healthcheck:
+      disable: true
 
   rspamd:
     profiles: ["mail"]
@@ -423,6 +428,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # This is a background queue monitor, not an HTTP server.
+    # Disable the inherited API-image health check; runtime is verified
+    # through worker logs and queue/database diagnostics.
+    healthcheck:
+      disable: true
 
   roundcube:
     profiles: ["mail"]
