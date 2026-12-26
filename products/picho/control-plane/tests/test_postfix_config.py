@@ -64,7 +64,8 @@ class PostfixConfigurationTests(unittest.TestCase):
     def test_tls_is_required_before_postfix_starts(self):
         self.assertIn("fullchain.pem", self.entrypoint)
         self.assertIn("privkey.pem", self.entrypoint)
-        self.assertIn("postfix check", self.entrypoint)
+        self.assertIn('postfix -c "$config_dir" check', self.entrypoint)
+        self.assertIn('postfix -c "$config_dir" start-fg', self.entrypoint)
 
     def test_compose_isolated_opt_in_and_does_not_publish_host_ports(self):
         section = COMPOSE.split("  postfix:", 1)[1].split("  mail-adapter:", 1)[0]
@@ -76,9 +77,17 @@ class PostfixConfigurationTests(unittest.TestCase):
         self.assertIn('"${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:25:25"', section)
         self.assertIn('"${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:587:587"', section)
         self.assertIn("PICHO_MAIL_PUBLIC_BIND:-127.0.0.1", section)
+        self.assertIn("/run/picho-mail/config", section)
+        self.assertIn("/run/picho-mail/sasl", section)
         self.assertIn("picho_mail_maps:/etc/postfix/maps:ro", section)
         self.assertIn("picho_mail_data:/var/lib/postfix", section)
         self.assertNotIn("/var/run/docker.sock", section)
+
+    def test_cloudflare_relay_uses_writable_ephemeral_config_not_read_only_etc(self):
+        self.assertIn('postconf -c "$config_dir" -e "relayhost = [$relay_host]:$relay_port"', self.entrypoint)
+        self.assertIn('smtp_sasl_password_maps = hash:$sasl_dir/sasl_passwd', self.entrypoint)
+        self.assertIn('> "$sasl_dir/sasl_passwd"', self.entrypoint)
+        self.assertNotIn("> /etc/postfix/sasl_passwd", self.entrypoint)
 
 
 if __name__ == "__main__":
