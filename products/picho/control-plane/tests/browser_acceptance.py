@@ -580,6 +580,10 @@ def main() -> int:
                 customer.locator("[data-delete-disabled-domain]").click()
                 customer.locator("#toast").get_by_text("Disabled domain deleted.").wait_for()
 
+                # Domain management replaces the page content; return to Deployments before exercising its form.
+                customer.locator('button[data-page="deployments"]').click()
+                customer.locator("#picho-deployment-form").wait_for()
+
                 # Exercise deployment intent edit/cancel/retry in the customer panel.
                 customer.locator("#picho-project-name").fill("browser-deploy-intent")
                 customer.locator("#picho-repository").fill("https://github.com/example/browser-deploy-intent")
