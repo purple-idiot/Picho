@@ -564,7 +564,7 @@ def main() -> int:
                     timeout=10000,
                 ) as delayed_mail_refresh:
                     customer.locator("#mail-domain-form button[type=submit]").click()
-                    customer.locator("#toast").get_by_text("Mail domain added.").wait_for()
+                    customer.locator("#toast").get_by_text("Verified hosting domain added to Mail.", exact=False).wait_for(timeout=15000)
                     customer.locator('button[data-page="deployments"]').click()
                     customer.locator("#picho-deployment-form").wait_for()
                     customer.locator("#picho-project-name").wait_for()
