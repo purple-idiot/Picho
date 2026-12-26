@@ -6,7 +6,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && echo "postfix postfix/mailname string localhost" | debconf-set-selections \
     && echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections \
     && apt-get update \
-    && apt-get install -y --no-install-recommends postfix ca-certificates \
+    && apt-get install -y --no-install-recommends postfix ca-certificates libsasl2-modules \
     && rm -f /usr/sbin/policy-rc.d \
     && groupadd --gid 5000 vmail \
     && usermod -a -G vmail postfix \
