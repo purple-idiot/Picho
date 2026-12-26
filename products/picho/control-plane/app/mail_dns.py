@@ -131,41 +131,57 @@ def create_mail_dns_challenge(domain_id: UUID, who=Depends(customer)):
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/dns/verify")
 def verify_mail_domain(domain_id: UUID, who=Depends(customer)):
+    """Verify ownership and every required mail DNS record in one operation."""
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT domain_name, verification_token, verification_expires_at
+                """SELECT domain_name, status, verification_token, verification_expires_at
                    FROM picho_mail_domains WHERE id=%s AND tenant_id=%s""",
                 (domain_id, who["tenant_id"]),
             )
             row = cur.fetchone()
             if not row:
                 raise HTTPException(404, "mail_domain_not_found")
-            if not row["verification_token"]:
-                raise HTTPException(409, "mail_dns_challenge_not_created")
-            expires = row["verification_expires_at"]
-            if not expires or expires < datetime.now(timezone.utc):
-                raise HTTPException(409, "mail_dns_challenge_expired")
-            record_name = "_picho-mail-verification." + row["domain_name"]
-            expected = "picho-mail-verification=" + row["verification_token"]
-            if expected not in txt_values(record_name):
-                return {"status": "pending", "verified": False, "record_name": record_name}
-            cur.execute(
-                """UPDATE picho_mail_domains
-                   SET status='verified', verification_token=NULL,
-                       verification_expires_at=NULL, dns_status='unchecked',
-                       dns_checked_at=NULL, updated_at=NOW()
-                   WHERE id=%s AND tenant_id=%s RETURNING id, domain_name, status""",
-                (domain_id, who["tenant_id"]),
-            )
-            verified = cur.fetchone()
-            audit(cur, who, "domain_verified", domain_id)
-            return {
-                "status": verified["status"],
-                "verified": True,
-                "domain_name": verified["domain_name"],
-            }
 
+            # Website-domain verification is reusable only inside the same tenant.
+            cur.execute(
+                """SELECT 1 FROM picho_domains
+                   WHERE tenant_id=%s AND hostname=%s AND status='verified'
+                   LIMIT 1""",
+                (who["tenant_id"], row["domain_name"]),
+            )
+            website_ownership_verified = cur.fetchone() is not None
+            ownership_verified = row["status"] in ("verified", "active") or website_ownership_verified
+
+            if not ownership_verified:
+                if not row["verification_token"]:
+                    raise HTTPException(409, "mail_dns_challenge_not_created")
+                expires = row["verification_expires_at"]
+                if not expires or expires < datetime.now(timezone.utc):
+                    raise HTTPException(409, "mail_dns_challenge_expired")
+                record_name = "_picho-mail-verification." + row["domain_name"]
+                expected = "picho-mail-verification=" + row["verification_token"]
+                if expected not in txt_values(record_name):
+                    return {
+                        "domain": row["domain_name"],
+                        "status": "incomplete",
+                        "verified": False,
+                        "checks": {"ownership": {"ok": False, "detail": "Mail ownership TXT record not found."}},
+                    }
+                audit(cur, who, "domain_verified", domain_id)
+
+            if row["status"] not in ("verified", "active"):
+                cur.execute(
+                    """UPDATE picho_mail_domains
+                       SET status='verified', verification_token=NULL,
+                           verification_expires_at=NULL, updated_at=NOW()
+                       WHERE id=%s AND tenant_id=%s""",
+                    (domain_id, who["tenant_id"]),
+                )
+
+    # Ownership is only one gate. The returned overall result is ready only
+    # after MX, SPF, DKIM and DMARC also pass.
+    return mail_dns_status(domain_id, who)
 
 @router.get("/api/v1/customer/mail/domains/{domain_id}/dns/records")
 def mail_dns_records(domain_id: UUID, who=Depends(customer)):
@@ -246,6 +262,28 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
                 raise HTTPException(404, "mail_domain_not_found")
 
     name = domain["domain_name"]
+    ownership_source = "mail_domain"
+    if domain["status"] not in ("verified", "active"):
+        # Reconcile a previously registered pending Mail domain against the
+        # same tenant's already verified website domain without a second TXT.
+        with connect() as db:
+            with db.cursor() as cur:
+                cur.execute(
+                    """SELECT 1 FROM picho_domains
+                       WHERE tenant_id=%s AND hostname=%s AND status='verified'
+                       LIMIT 1""",
+                    (who["tenant_id"], name),
+                )
+                if cur.fetchone():
+                    cur.execute(
+                        """UPDATE picho_mail_domains
+                           SET status='verified', verification_token=NULL,
+                               verification_expires_at=NULL, updated_at=NOW()
+                           WHERE id=%s AND tenant_id=%s""",
+                        (domain_id, who["tenant_id"]),
+                    )
+                    ownership_source = "existing_picho_domain_verification"
+                    domain["status"] = "verified"
     mx_values = []
     try:
         mx_values = sorted({
@@ -299,7 +337,13 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
                    WHERE id=%s AND tenant_id=%s""",
                 ("verified" if ready else "degraded", json.dumps(checks), domain_id, who["tenant_id"]),
             )
-    return {"domain": name, "status": "ready" if ready else "incomplete", "checks": checks}
+    return {
+        "domain": name,
+        "status": "verified" if ready else "incomplete",
+        "verified": ready,
+        "ownership_source": ownership_source,
+        "checks": checks,
+    }
 
 
 def _dkim_encryption_key() -> bytes:
