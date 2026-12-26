@@ -27,3 +27,6 @@ Read-only full VM mail preflight rerun 2026-12-26 after correcting the workflow:
 Read-only mail volume ownership diagnostics requested for commit 4eeba28d374fb5714e675be90b75555851bef141.
 
 Read-only post-deployment mail readiness check requested 2026-12-26 for deployed release 0e98b1aa117c4ceb30a44059a0edc2d3ed019c32. Verify workers, service health, Brevo relay configuration presence without exposing credentials, DNS/TLS, listeners, firewall and mail-disabled/enablement state. No DNS, firewall, TLS, service, container, volume, database, backup or customer-data changes.
+
+
+Read-only post-worker-fix verification 2026-12-26 for release e93f90058f456ce7223d54fca3ee78832e7d0fed. Inspect mail-operations-worker and mail-provisioner-worker runtime logs, process state, queue polling/processing and errors; confirm no inherited HTTP healthchecks; report mail enablement/inbound readiness and SMTP relay config presence without printing secrets. Recheck service state and preserve all DNS, firewall, TLS, containers except read-only inspection, volumes, databases, backups and customer data. No mutations.
