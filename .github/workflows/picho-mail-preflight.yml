@@ -92,5 +92,34 @@ jobs:
           else
             echo "ss command unavailable"
           fi
-          echo "PREFLIGHT: no containers, volumes, firewall rules, DNS records, or customer data were changed"
+          echo "PREFLIGHT: public DNS status"
+          mail_host="$(sed -n 's/^PICHO_MAIL_HOSTNAME=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          adapter_host="$(sed -n 's/^PICHO_MAIL_ADAPTER_DNS_ALIAS=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          for host in "$mail_host" "$adapter_host"; do
+            if [[ -z "$host" || "$host" == *example.com* ]]; then echo "DNS $host: skipped (not configured)"; continue; fi
+            mapfile -t ips < <(dig +short A "$host" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
+            if (("${#ips[@]}" == 0)); then echo "DNS $host: no A record"; continue; fi
+            echo "DNS $host: A record present (${#ips[@]} address(es))"
+            for ip in "${ips[@]}"; do
+              ptr="$(dig +short -x "$ip" | sed 's/\\.$//' | tr '[:upper:]' '[:lower:]')"
+              if [[ "$ptr" == "${host,,}" ]]; then echo "DNS $host: PTR matches"; else echo "DNS $host: PTR mismatch or absent"; fi
+            done
+          done
+
+          echo "PREFLIGHT: mail and adapter TLS material"
+          for spec in "mail:$mail_host:${PICHO_MAIL_TLS_DIR:-}" "adapter:$adapter_host:${PICHO_MAIL_ADAPTER_TLS_DIR:-}"; do
+            label="${spec%%:*}"; rest="${spec#*:}"; host="${rest%%:*}"; dir="${rest#*:}"
+            if [[ -z "$host" || -z "$dir" || "$host" == *example.com* ]]; then echo "TLS $label: skipped (hostname/path not configured)"; continue; fi
+            if [[ ! -s "$dir/fullchain.pem" || ! -s "$dir/privkey.pem" ]]; then echo "TLS $label: certificate or key missing"; continue; fi
+            mode="$(stat -c '%a' "$dir/privkey.pem")"
+            if [[ "$mode" != 400 && "$mode" != 600 ]]; then echo "TLS $label: unsafe private-key mode $mode"; continue; fi
+            if openssl x509 -in "$dir/fullchain.pem" -noout -checkhost "$host" >/dev/null 2>&1 && openssl x509 -in "$dir/fullchain.pem" -noout -checkend 2592000 >/dev/null 2>&1; then echo "TLS $label: hostname and expiry OK"; else echo "TLS $label: hostname or expiry failed"; fi
+            cert_hash="$(openssl x509 -in "$dir/fullchain.pem" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+            key_hash="$(openssl pkey -in "$dir/privkey.pem" -pubout -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+            if [[ -n "$cert_hash" && "$cert_hash" == "$key_hash" ]]; then echo "TLS $label: certificate/key match"; else echo "TLS $label: certificate/key mismatch"; fi
+          done
+
+          echo "PREFLIGHT: firewall status (read-only)"
+          if command -v ufw >/dev/null 2>&1; then sudo -n ufw status verbose 2>&1 || echo "ufw status unavailable without sudo"; else echo "ufw not installed"; fi
+          echo "PREFLIGHT: no containers, volumes, firewall rules, DNS records, TLS files, or customer data were changed"
           REMOTE
