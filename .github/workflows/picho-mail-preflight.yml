@@ -95,6 +95,8 @@ jobs:
           echo "PREFLIGHT: public DNS status"
           mail_host="$(sed -n 's/^PICHO_MAIL_HOSTNAME=//p' "$env_file" | tail -n 1 | tr -d '"')"
           adapter_host="$(sed -n 's/^PICHO_MAIL_ADAPTER_DNS_ALIAS=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          mail_tls_dir="$(sed -n 's/^PICHO_MAIL_TLS_DIR=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          adapter_tls_dir="$(sed -n 's/^PICHO_MAIL_ADAPTER_TLS_DIR=//p' "$env_file" | tail -n 1 | tr -d '"')"
           for host in "$mail_host" "$adapter_host"; do
             if [[ -z "$host" || "$host" == *example.com* ]]; then echo "DNS $host: skipped (not configured)"; continue; fi
             mapfile -t ips < <(dig +short A "$host" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
@@ -107,7 +109,7 @@ jobs:
           done
 
           echo "PREFLIGHT: mail and adapter TLS material"
-          for spec in "mail:$mail_host:${PICHO_MAIL_TLS_DIR:-}" "adapter:$adapter_host:${PICHO_MAIL_ADAPTER_TLS_DIR:-}"; do
+          for spec in "mail:$mail_host:$mail_tls_dir" "adapter:$adapter_host:$adapter_tls_dir"; do
             label="${spec%%:*}"; rest="${spec#*:}"; host="${rest%%:*}"; dir="${rest#*:}"
             if [[ -z "$host" || -z "$dir" || "$host" == *example.com* ]]; then echo "TLS $label: skipped (hostname/path not configured)"; continue; fi
             if [[ ! -s "$dir/fullchain.pem" || ! -s "$dir/privkey.pem" ]]; then echo "TLS $label: certificate or key missing"; continue; fi
