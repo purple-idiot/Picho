@@ -195,6 +195,12 @@ services:
     restart: unless-stopped
     init: true
     hostname: ${PICHO_MAIL_HOSTNAME:-mail.example.invalid}
+    environment:
+      PICHO_POSTFIX_RELAY_HOST: ${PICHO_POSTFIX_RELAY_HOST:-}
+      PICHO_POSTFIX_RELAY_PORT: ${PICHO_POSTFIX_RELAY_PORT:-587}
+      PICHO_POSTFIX_RELAY_MODE: ${PICHO_POSTFIX_RELAY_MODE:-starttls}
+      PICHO_POSTFIX_RELAY_USERNAME: ${PICHO_POSTFIX_RELAY_USERNAME:-}
+      PICHO_POSTFIX_RELAY_PASSWORD: ${PICHO_POSTFIX_RELAY_PASSWORD:-}
     # Publish SMTP only when the operator explicitly changes PICHO_MAIL_PUBLIC_BIND.
     # The safe default is loopback; public exposure also requires host/OCI firewall approval.
     ports:
