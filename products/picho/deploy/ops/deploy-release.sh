@@ -101,7 +101,7 @@ echo "Starting core and mail services with the exact published image tag."
 
 wait_for_health() {
   local service="$1" id status attempt
-  id="$("${COMPOSE[@]}" ps -q "$service")"
+  id="$("${MAIL_COMPOSE[@]}" ps -q "$service")"
   if [[ -z "$id" ]]; then
     echo "Service container not found: $service" >&2
     return 1
@@ -114,14 +114,14 @@ wait_for_health() {
     fi
     if [[ "$status" == "unhealthy" || "$status" == "exited" || "$status" == "dead" ]]; then
       echo "FAIL: $service is $status" >&2
-      "${COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
+      "${MAIL_COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
       return 1
     fi
     sleep 5
-    id="$("${COMPOSE[@]}" ps -q "$service")"
+    id="$("${MAIL_COMPOSE[@]}" ps -q "$service")"
   done
   echo "Timed out waiting for $service health." >&2
-  "${COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
+  "${MAIL_COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
   return 1
 }
 
@@ -139,4 +139,4 @@ curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/liv
 echo "Deployment succeeded."
 echo "Commit: $TARGET_COMMIT"
 echo "Backup: $BACKUP"
-"${COMPOSE[@]}" ps
+"${MAIL_COMPOSE[@]}" ps
