@@ -66,14 +66,14 @@ if [ -n "$relay_host$relay_username$relay_password" ]; then
         echo "picho-postfix: STARTTLS relay mode requires port 587" >&2
         exit 1
       fi
-      postconf -e "smtp_tls_wrappermode = no"
+      postconf -c "$config_dir" -e "smtp_tls_wrappermode = no"
       ;;
     tls)
       if [ "$relay_port" != "465" ]; then
         echo "picho-postfix: implicit TLS relay mode requires port 465" >&2
         exit 1
       fi
-      postconf -e "smtp_tls_wrappermode = yes"
+      postconf -c "$config_dir" -e "smtp_tls_wrappermode = yes"
       ;;
     *)
       echo "picho-postfix: relay mode must be starttls or tls" >&2
