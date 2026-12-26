@@ -521,9 +521,7 @@ def main() -> int:
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-disable-domain]").click()
                 customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-delete-disabled-domain]").click()
-                customer.locator("#toast").get_by_text("Disabled domain deleted.").wait_for()
+                # Keep the verified hosting domain until the mail-domain selector has used it.
 
                 # The empty secondary website can be deleted; the website with a release remains protected.
                 customer.locator('button[data-page="sites"]').first.click()
@@ -558,12 +556,12 @@ def main() -> int:
                     raise AssertionError("Website deletion did not reject a site with release dependencies")
                 customer.locator("#toast").get_by_text("site_has_domains_releases_or_publication_jobs").wait_for()
 
-                # Create a tenant mail domain through the customer mail UI. DNS activation
-                # is intentionally not performed in this browser test.
-                mail_domain = "browser-" + workspace_slug + ".test"
+                # Create a tenant mail domain from the verified hosting-domain selector.
+                # Mail DNS activation is intentionally not performed in this browser test.
+                mail_domain = test_domain
                 customer.locator('button[data-page="mail"]').click()
                 customer.locator("#mail-domain").wait_for()
-                customer.locator("#mail-domain").fill(mail_domain)
+                customer.locator("#mail-domain").select_option(label=mail_domain)
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/mail/domains")
                     and response.request.method == "GET",
@@ -577,6 +575,11 @@ def main() -> int:
                 delayed_mail_refresh.value
                 customer.locator("#picho-project-name").wait_for()
                 customer.locator("#mail-domain-form").wait_for(state="detached")
+                customer.locator('button[data-page="domains"]').click()
+                customer.locator("#picho-domain-list").get_by_text(mail_domain, exact=True).wait_for()
+                customer.once("dialog", lambda dialog: dialog.accept())
+                customer.locator("[data-delete-disabled-domain]").click()
+                customer.locator("#toast").get_by_text("Disabled domain deleted.").wait_for()
 
                 # Exercise deployment intent edit/cancel/retry in the customer panel.
                 customer.locator("#picho-project-name").fill("browser-deploy-intent")
