@@ -29,18 +29,21 @@ def _connect():
         password=os.getenv("PGPASSWORD",""),connect_timeout=3,row_factory=dict_row)
 
 
-def create_domain(tenant_id: str, site_id: UUID, hostname: str) -> dict[str, Any]:
+def create_domain(tenant_id: str, site_id: UUID | None, hostname: str) -> dict[str, Any]:
+    """Register a tenant-owned hostname before or after a website project exists."""
     domain = normalize_domain(hostname)
     token = "picho-verify=" + secrets.token_urlsafe(24)
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT id FROM picho_sites WHERE tenant_id=%s AND id=%s",(tenant_id,str(site_id)))
-            if cursor.fetchone() is None:
-                raise LookupError("site_not_found")
+            if site_id is not None:
+                cursor.execute("SELECT id FROM picho_sites WHERE tenant_id=%s AND id=%s",
+                               (tenant_id, str(site_id)))
+                if cursor.fetchone() is None:
+                    raise LookupError("site_not_found")
             cursor.execute("""INSERT INTO picho_domains (id,tenant_id,site_id,hostname,verification_token)
                 VALUES (%s,%s,%s,%s,%s)
                 RETURNING id,site_id,hostname,verification_token,status,verified_at,created_at""",
-                (str(uuid4()),tenant_id,str(site_id),domain,token))
+                (str(uuid4()), tenant_id, str(site_id) if site_id is not None else None, domain, token))
             return cursor.fetchone()
 
 
@@ -49,7 +52,7 @@ def list_domains(tenant_id: str) -> list[dict[str, Any]]:
         with connection.cursor() as cursor:
             cursor.execute("""SELECT d.id,d.site_id,d.hostname,d.verification_token,d.status,d.verified_at,d.created_at,
                 s.name AS site_name,s.slug AS site_slug FROM picho_domains d
-                JOIN picho_sites s ON s.id=d.site_id WHERE d.tenant_id=%s ORDER BY d.created_at DESC""",
+                LEFT JOIN picho_sites s ON s.id=d.site_id WHERE d.tenant_id=%s ORDER BY d.created_at DESC""",
                 (tenant_id,))
             return list(cursor.fetchall())
 
@@ -105,7 +108,7 @@ def list_all_domains() -> list[dict[str, Any]]:
         with connection.cursor() as cursor:
             cursor.execute("""SELECT d.id,d.hostname,d.status,d.created_at,d.verified_at,
                 s.name AS site_name,t.name AS tenant_name FROM picho_domains d
-                JOIN picho_sites s ON s.id=d.site_id JOIN picho_tenants t ON t.id=d.tenant_id
+                LEFT JOIN picho_sites s ON s.id=d.site_id JOIN picho_tenants t ON t.id=d.tenant_id
                 ORDER BY d.created_at DESC""")
             return list(cursor.fetchall())
 
