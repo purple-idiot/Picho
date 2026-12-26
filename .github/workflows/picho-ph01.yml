@@ -96,6 +96,7 @@ jobs:
           PICHO_MFA_ENCRYPTION_SECRET: test-only-mfa-encryption-secret-32-bytes
           ACME_EMAIL: picho-ci@example.test
           PICHO_PUBLIC_HTTP_BIND: 127.0.0.1
+          PICHO_MAIL_PUBLIC_BIND: 127.0.0.1
           PICHO_WEBMAIL_HOSTNAME: webmail.example.test
         run: |
           docker compose -f products/picho/deploy/compose.yaml config --quiet
