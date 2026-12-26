@@ -154,23 +154,20 @@ def verify_mail_domain(domain_id: UUID, who=Depends(customer)):
             ownership_verified = row["status"] in ("verified", "active") or website_ownership_verified
 
             if not ownership_verified:
-                if not row["verification_token"]:
-                    raise HTTPException(409, "mail_dns_challenge_not_created")
                 expires = row["verification_expires_at"]
-                if not expires or expires < datetime.now(timezone.utc):
-                    raise HTTPException(409, "mail_dns_challenge_expired")
-                record_name = "_picho-mail-verification." + row["domain_name"]
-                expected = "picho-mail-verification=" + row["verification_token"]
-                if expected not in txt_values(record_name):
-                    return {
-                        "domain": row["domain_name"],
-                        "status": "incomplete",
-                        "verified": False,
-                        "checks": {"ownership": {"ok": False, "detail": "Mail ownership TXT record not found."}},
-                    }
-                audit(cur, who, "domain_verified", domain_id)
+                challenge_is_current = bool(
+                    row["verification_token"]
+                    and expires
+                    and expires >= datetime.now(timezone.utc)
+                )
+                if challenge_is_current:
+                    record_name = "_picho-mail-verification." + row["domain_name"]
+                    expected = "picho-mail-verification=" + row["verification_token"]
+                    ownership_verified = expected in txt_values(record_name)
+                    if ownership_verified:
+                        audit(cur, who, "domain_verified", domain_id)
 
-            if row["status"] not in ("verified", "active"):
+            if ownership_verified and row["status"] not in ("verified", "active"):
                 cur.execute(
                     """UPDATE picho_mail_domains
                        SET status='verified', verification_token=NULL,
