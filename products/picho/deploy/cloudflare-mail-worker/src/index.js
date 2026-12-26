@@ -20,10 +20,10 @@ export default {
     const recipient = message.to || "";
     const messageId = message.headers.get("Message-ID") || "";
     const encoder = new TextEncoder();
-    const signed = new Uint8Array([
-      ...encoder.encode(timestamp + "\n" + sender + "\n" + recipient + "\n"),
-      ...new Uint8Array(raw),
-    ]);
+    const prefix = encoder.encode(timestamp + "\n" + sender + "\n" + recipient + "\n" + messageId + "\n");
+    const signed = new Uint8Array(prefix.length + raw.byteLength);
+    signed.set(prefix, 0);
+    signed.set(new Uint8Array(raw), prefix.length);
     const key = await crypto.subtle.importKey(
       "raw",
       encoder.encode(env.PICHO_INGRESS_SECRET),
