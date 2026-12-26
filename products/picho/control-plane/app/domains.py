@@ -72,14 +72,22 @@ def verify_domain(tenant_id: str, domain_id: UUID) -> dict[str, Any] | None:
                 return record
             hostname = record["hostname"]
             token = record["verification_token"]
-    resolver = dns.resolver.Resolver()
-    resolver.lifetime = 4.0
-    resolver.timeout = 2.0
+    # Resolver construction can fail when the container has missing or malformed
+    # system resolver configuration. Keep verification pending instead of raising 500.
     found = False
     try:
+        resolver = dns.resolver.Resolver()
+        resolver.lifetime = 4.0
+        resolver.timeout = 2.0
         answers = resolver.resolve("_picho-verification." + hostname, "TXT")
-        found = any(token == b"".join(part if isinstance(part, bytes) else str(part).encode() for part in answer.strings).decode("utf-8", "replace") for answer in answers)
-    except (dns.resolver.DNSException, OSError):
+        found = any(
+            token == b"".join(
+                part if isinstance(part, bytes) else str(part).encode()
+                for part in answer.strings
+            ).decode("utf-8", "replace")
+            for answer in answers
+        )
+    except (dns.resolver.DNSException, OSError, ValueError):
         found = False
     if not found:
         return {"id":str(domain_id),"hostname":hostname,"status":"pending","verified":False}
