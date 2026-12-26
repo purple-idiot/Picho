@@ -1,2 +1,2 @@
 Read-only Picho Mail preflight requested for the existing Oracle VM. Do not start, stop, recreate, or modify any services or persistent data.
-Preflight trigger refreshed after workflow shell validation correction.
+Preflight trigger refreshed 2026-12-26 for mail lifecycle implementation.
