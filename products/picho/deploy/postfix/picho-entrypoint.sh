@@ -40,6 +40,10 @@ relay_username="${PICHO_POSTFIX_RELAY_USERNAME:-}"
 relay_password="${PICHO_POSTFIX_RELAY_PASSWORD:-}"
 relay_port="${PICHO_POSTFIX_RELAY_PORT:-587}"
 relay_mode="${PICHO_POSTFIX_RELAY_MODE:-starttls}"
+config_dir="/run/picho-mail/config"
+sasl_dir="/run/picho-mail/sasl"
+install -d -m 0755 "$config_dir" "$sasl_dir"
+cp /etc/postfix/main.cf /etc/postfix/master.cf "$config_dir/"
 
 if [ -n "$relay_host$relay_username$relay_password" ]; then
   if [ -z "$relay_host" ] || [ -z "$relay_username" ] || [ -z "$relay_password" ]; then
@@ -85,21 +89,21 @@ if [ -n "$relay_host$relay_username$relay_password" ]; then
   esac
 
   umask 077
-  printf '[%s]:%s %s:%s\n' "$relay_host" "$relay_port" "$relay_username" "$relay_password" > /etc/postfix/sasl_passwd
-  chmod 0600 /etc/postfix/sasl_passwd
-  postmap hash:/etc/postfix/sasl_passwd
-  chmod 0600 /etc/postfix/sasl_passwd /etc/postfix/sasl_passwd.db
-  postconf -e "relayhost = [$relay_host]:$relay_port"
-  postconf -e "smtp_sasl_auth_enable = yes"
-  postconf -e "smtp_sasl_password_maps = hash:/etc/postfix/sasl_passwd"
-  postconf -e "smtp_sasl_security_options = noanonymous"
-  postconf -e "smtp_sasl_tls_security_options = noanonymous"
-  postconf -e "smtp_tls_security_level = verify"
-  postconf -e "smtp_tls_CApath = /etc/ssl/certs"
+  printf '[%s]:%s %s:%s\n' "$relay_host" "$relay_port" "$relay_username" "$relay_password" > "$sasl_dir/sasl_passwd"
+  chmod 0600 "$sasl_dir/sasl_passwd"
+  postmap hash:"$sasl_dir/sasl_passwd"
+  chmod 0600 "$sasl_dir/sasl_passwd" "$sasl_dir/sasl_passwd.db"
+  postconf -c "$config_dir" -e "relayhost = [$relay_host]:$relay_port"
+  postconf -c "$config_dir" -e "smtp_sasl_auth_enable = yes"
+  postconf -c "$config_dir" -e "smtp_sasl_password_maps = hash:$sasl_dir/sasl_passwd"
+  postconf -c "$config_dir" -e "smtp_sasl_security_options = noanonymous"
+  postconf -c "$config_dir" -e "smtp_sasl_tls_security_options = noanonymous"
+  postconf -c "$config_dir" -e "smtp_tls_security_level = verify"
+  postconf -c "$config_dir" -e "smtp_tls_CApath = /etc/ssl/certs"
   echo "picho-postfix: authenticated outbound relay configured (credentials withheld)"
 else
   echo "picho-postfix: no outbound relay configured; direct MX delivery remains selected"
 fi
 
-postfix check
-exec /usr/sbin/postfix start-fg
+postfix -c "$config_dir" check
+exec /usr/sbin/postfix -c "$config_dir" start-fg
