@@ -116,7 +116,7 @@ echo "Starting core and mail services with the exact published image tag."
 if ! "${MAIL_COMPOSE[@]}" up -d --no-build; then
   echo "Compose startup failed; collecting redacted mail-service diagnostics." >&2
   "${MAIL_COMPOSE[@]}" ps -a >&2 || true
-  for service in postfix dovecot; do
+  for service in postfix dovecot mail-adapter; do
     echo "--- ${service} container state ---" >&2
     id="$("${MAIL_COMPOSE[@]}" ps -a -q "$service" | head -n 1)"
     if [[ -n "$id" ]]; then
