@@ -79,6 +79,8 @@ jobs:
           updates={
             "PICHO_MAIL_ADAPTER_DNS_ALIAS":"mail-adapter.apsire.co.in",
             "PICHO_MAIL_PROVISIONER_URL":"https://mail-adapter.apsire.co.in:8443",
+            "PICHO_MAIL_TLS_DIR":values.get("PICHO_MAIL_TLS_DIR") or str(path.parent / "mail-tls"),
+            "PICHO_MAIL_ADAPTER_TLS_DIR":values.get("PICHO_MAIL_ADAPTER_TLS_DIR") or str(path.parent / "mail-adapter-tls"),
             "PICHO_MAIL_DKIM_ENCRYPTION_KEY":values.get("PICHO_MAIL_DKIM_ENCRYPTION_KEY") or base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
             "PICHO_ROUNDCUBE_DES_KEY":values.get("PICHO_ROUNDCUBE_DES_KEY",""),
             "PICHO_MAIL_PROVISIONER_TOKEN":values.get("PICHO_MAIL_PROVISIONER_TOKEN") or secrets.token_urlsafe(48),
@@ -110,7 +112,11 @@ jobs:
           cf_token="$(get_env PICHO_CLOUDFLARE_API_TOKEN)"
           mail_dir="$(get_env PICHO_MAIL_TLS_DIR)"
           adapter_dir="$(get_env PICHO_MAIL_ADAPTER_TLS_DIR)"
-          test -n "$cf_token" && test -n "$mail_dir" && test -n "$adapter_dir"
+          test -n "$cf_token"
+          if [[ -z "$mail_dir" || -z "$adapter_dir" ]]; then
+            echo "ABORT: TLS directory defaults were not persisted; no certificate issuance attempted"
+            exit 1
+          fi
           case "$mail_dir:$adapter_dir" in *..*) echo "ABORT: unsafe TLS path"; exit 1;; esac
           install -d -m 700 "$HOME/.acme.sh" "$mail_dir" "$adapter_dir"
           chmod 700 "$mail_dir" "$adapter_dir"
