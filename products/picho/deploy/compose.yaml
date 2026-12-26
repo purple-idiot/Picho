@@ -415,10 +415,21 @@ services:
       - /tmp
       - /var/run/apache2
       - /var/lock/apache2
+    # The official image bootstraps /var/www/html from /usr/src/roundcubemail
+    # on every start. Keep the application tree ephemeral and writable while
+    # retaining a read-only container root and persistent SQLite volume.
+    tmpfs:
+      - /tmp
+      - /var/run/apache2
+      - /var/lock/apache2
+      - /var/www/html:size=256m,mode=0755
     cap_drop:
       - ALL
     cap_add:
       - NET_BIND_SERVICE
+      - CHOWN
+      - SETUID
+      - SETGID
     security_opt:
       - no-new-privileges:true
     healthcheck:
