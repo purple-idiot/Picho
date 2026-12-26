@@ -1,7 +1,12 @@
 #!/bin/sh
 set -eu
 
-install -d -o root -g root -m 0755 /var/lib/postfix /var/spool/postfix/private
+# Postfix must own its writable state and private queue directories. The
+# Dovecot SASL socket is a shared volume: keep it Postfix-owned while granting
+# the vmail group (which the postfix account belongs to) write access.
+install -d -o postfix -g postfix -m 0755 /var/lib/postfix
+install -d -o postfix -g postfix -m 0750 /var/spool/postfix/private
+install -d -o postfix -g vmail -m 0770 /var/spool/postfix/private/dovecot-auth
 for map in virtual_domains virtual_mailboxes virtual_aliases; do
   test -f "/etc/postfix/maps/$map" || {
     echo "picho-postfix: missing map file $map" >&2
