@@ -13,3 +13,5 @@ Read-only VM public IPv4 and paginated Cloudflare DNS inventory requested before
 Read-only post-certificate qualification: verify mail and webmail DNS, MX/TXT/DMARC, certificate files/keypairs, mail-disabled state, service listeners, outbound SMTP/IMAP reachability, and UFW. Do not mutate DNS, firewall, services, volumes, databases, backups, or customer data.
 
 Read-only M2 network qualification started 2026-12-26. Recheck SMTP port 25 outbound, public listeners, DNS, TLS, firewall and OCI ingress visibility. No mutations.
+
+Approved 2026-12-26: add only inbound TCP 25 to the VM UFW firewall; do not alter OCI security lists/NSGs, outbound rules, services, DNS, TLS, volumes, databases, backups, or customer data. Report whether OCI CLI is available for separate cloud-rule inspection.
