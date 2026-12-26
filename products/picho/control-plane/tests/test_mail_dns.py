@@ -62,6 +62,26 @@ class MailDnsBoundaryTests(unittest.TestCase):
         with self.assertRaises(Exception):
             _validate_spf_policy("v=spf1 " + " ".join("include:s" + str(i) + ".example" for i in range(11)) + " -all")
 
+    def test_spf_lookup_limit_counts_mechanisms_not_prefixes(self):
+        # "all" and "ip4" do not consume DNS lookups; exp= is not counted.
+        self.assertEqual(
+            _validate_spf_policy("v=spf1 ip4:192.0.2.0/24 a mx -all"),
+            "v=spf1 ip4:192.0.2.0/24 a mx -all",
+        )
+        self.assertEqual(
+            _validate_spf_policy("v=spf1 mx exp=explain.example -all"),
+            "v=spf1 mx exp=explain.example -all",
+        )
+        # Qualifiers do not change the mechanism being counted.
+        self.assertEqual(
+            _validate_spf_policy("v=spf1 +a -mx ~include:sender.example ?exists:%{i}.example -all"),
+            "v=spf1 +a -mx ~include:sender.example ?exists:%{i}.example -all",
+        )
+        with self.assertRaises(Exception):
+            _validate_spf_policy(
+                "v=spf1 " + " ".join("include:s" + str(i) + ".example" for i in range(11)) + " -all"
+            )
+
     def test_dmarc_requires_one_valid_policy(self):
         self.assertTrue(_dmarc_is_valid(["v=DMARC1; p=none; adkim=r"]))
         self.assertTrue(_dmarc_is_valid(["v=DMARC1; p=reject"]))
