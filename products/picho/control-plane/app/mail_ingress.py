@@ -14,6 +14,7 @@ import re
 import smtplib
 import sqlite3
 import time
+from uuid import uuid4
 from email.utils import parseaddr
 from pathlib import Path
 
@@ -59,12 +60,15 @@ async def inbound(request: Request):
 
     sender = request.headers.get("x-picho-from", "")
     recipient = request.headers.get("x-picho-to", "")
+    message_id = request.headers.get("x-picho-message-id", "")
     timestamp = request.headers.get("x-picho-timestamp", "")
     signature = request.headers.get("x-picho-signature", "")
     if sender and not ADDRESS.fullmatch(sender):
         return JSONResponse({"error": "invalid_envelope_sender"}, status_code=400)
     if not ADDRESS.fullmatch(recipient):
         return JSONResponse({"error": "invalid_envelope_recipient"}, status_code=400)
+    if len(message_id) > 998 or "\\r" in message_id or "\\n" in message_id:
+        return JSONResponse({"error": "invalid_message_id"}, status_code=400)
     try:
         sent_at = int(timestamp)
     except (TypeError, ValueError):
