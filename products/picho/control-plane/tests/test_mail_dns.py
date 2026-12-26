@@ -166,5 +166,31 @@ class MailDnsBoundaryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
 
 
+    def test_verified_website_domain_does_not_get_a_second_mail_txt_challenge(self):
+        domain_id = uuid4()
+        row = {"domain_name": "apsire.co.in", "status": "verified"}
+
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): self.query = query
+            def fetchone(self): return row
+
+        class Connection:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        with patch("app.mail_dns.connect", return_value=Connection()):
+            response = self.client.post(
+                f"/api/v1/customer/mail/domains/{domain_id}/dns/challenge",
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["verified"])
+        self.assertEqual(response.json()["domain_name"], "apsire.co.in")
+        self.assertEqual(response.json()["ownership_source"], "existing_picho_domain_verification")
+        self.assertNotIn("record_value", response.json())
+
 if __name__ == "__main__":
     unittest.main()
