@@ -86,21 +86,42 @@ def create_mail_dns_challenge(domain_id: UUID, who=Depends(customer)):
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
+                """SELECT domain_name,status FROM picho_mail_domains
+                   WHERE id=%s AND tenant_id=%s""",
+                (domain_id, who["tenant_id"]),
+            )
+            domain = cur.fetchone()
+            if not domain:
+                raise HTTPException(404, "mail_domain_not_found")
+            # Existing website-domain ownership is authoritative for this tenant.
+            # Do not rotate or request a second TXT challenge for verified domains.
+            if domain["status"] in ("verified", "active"):
+                return {
+                    "status": domain["status"],
+                    "verified": True,
+                    "domain_name": domain["domain_name"],
+                    "ownership_source": "existing_picho_domain_verification",
+                }
+            if domain["status"] != "pending":
+                raise HTTPException(409, "mail_domain_not_pending")
+            cur.execute(
                 """UPDATE picho_mail_domains
                    SET verification_token=%s,
                        verification_expires_at=NOW()+INTERVAL '24 hours',
                        dns_status='pending', dns_checked_at=NULL,
                        dns_report='{}'::jsonb, updated_at=NOW()
-                   WHERE id=%s AND tenant_id=%s RETURNING domain_name""",
+                   WHERE id=%s AND tenant_id=%s AND status='pending'
+                   RETURNING domain_name""",
                 (token, domain_id, who["tenant_id"]),
             )
             row = cur.fetchone()
             if not row:
-                raise HTTPException(404, "mail_domain_not_found")
+                raise HTTPException(409, "mail_domain_not_pending")
             audit(cur, who, "domain_verification_challenge", domain_id)
     hostname = row["domain_name"]
     return {
         "status": "pending",
+        "verified": False,
         "record_type": "TXT",
         "record_name": "_picho-mail-verification." + hostname,
         "record_value": "picho-mail-verification=" + token,
