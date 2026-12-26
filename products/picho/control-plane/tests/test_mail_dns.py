@@ -13,6 +13,7 @@ from app.mail_dns import (
     _dmarc_is_valid,
     _dkim_encryption_key,
     _spf_is_valid,
+    _validate_spf_policy,
     dkim_txt_matches,
 )
 
@@ -53,6 +54,11 @@ class MailDnsBoundaryTests(unittest.TestCase):
         self.assertFalse(_spf_is_valid(["v=spf1 mx", "v=spf1 -all"]))
         self.assertFalse(_spf_is_valid(["v=spf1 mx"]))
         self.assertFalse(_spf_is_valid(["not-spf"]))
+
+    def test_customer_spf_policy_requires_one_complete_policy(self):
+        self.assertEqual(_validate_spf_policy("v=spf1 mx include:sender.example -all"), "v=spf1 mx include:sender.example -all")
+        with self.assertRaises(Exception):
+            _validate_spf_policy("v=spf1 mx")
 
     def test_dmarc_requires_one_valid_policy(self):
         self.assertTrue(_dmarc_is_valid(["v=DMARC1; p=none; adkim=r"]))
@@ -103,6 +109,7 @@ class MailDnsBoundaryTests(unittest.TestCase):
             "dkim_selector": "picho",
             "dkim_public_key": "PUBLICKEY",
             "dkim_status": "configured",
+            "spf_record": "v=spf1 mx include:sender.example -all",
         }
 
         class Cursor:
@@ -133,7 +140,7 @@ class MailDnsBoundaryTests(unittest.TestCase):
         self.assertEqual(result["domain"], "customer.example")
         by_type = {(r["type"], r["name"]): r for r in result["records"]}
         self.assertEqual(by_type[("MX", "customer.example")]["value"], "mx.picho.example.")
-        self.assertEqual(by_type[("TXT", "customer.example")]["value"], "v=spf1 mx -all")
+        self.assertEqual(by_type[("TXT", "customer.example")]["value"], "v=spf1 mx include:sender.example -all")
         self.assertIn(("TXT", "picho._domainkey.customer.example"), by_type)
         self.assertNotIn("private_key", response.text)
 
