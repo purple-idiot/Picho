@@ -14,6 +14,7 @@ export default {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const sender = message.from || "";
     const recipient = message.to || "";
+    const messageId = message.headers.get("Message-ID") || "";
     const encoder = new TextEncoder();
     const signed = new Uint8Array([
       ...encoder.encode(timestamp + "\n" + sender + "\n" + recipient + "\n"),
@@ -37,6 +38,7 @@ export default {
         "content-type": "application/octet-stream",
         "x-picho-from": sender,
         "x-picho-to": recipient,
+        "x-picho-message-id": messageId,
         "x-picho-timestamp": timestamp,
         "x-picho-signature": hex,
       },
