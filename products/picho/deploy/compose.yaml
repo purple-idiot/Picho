@@ -195,6 +195,11 @@ services:
     restart: unless-stopped
     init: true
     hostname: ${PICHO_MAIL_HOSTNAME:-mail.example.invalid}
+    # Publish SMTP only when the operator explicitly changes PICHO_MAIL_PUBLIC_BIND.
+    # The safe default is loopback; public exposure also requires host/OCI firewall approval.
+    ports:
+      - "${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:25:25"
+      - "${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:587:587"
     expose:
       - "25"
       - "587"
@@ -292,6 +297,10 @@ services:
       PGDATABASE: picho
       PGUSER: picho_mail_auth
       PGPASSWORD: ${PICHO_MAIL_AUTH_DB_PASSWORD:?Set PICHO_MAIL_AUTH_DB_PASSWORD in deploy/.env}
+    # Publish IMAPS only when the operator explicitly changes PICHO_MAIL_PUBLIC_BIND.
+    # The safe default is loopback; public exposure also requires host/OCI firewall approval.
+    ports:
+      - "${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:993:993"
     expose:
       - "993"
       - "24"
