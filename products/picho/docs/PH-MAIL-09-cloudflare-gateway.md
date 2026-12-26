@@ -6,7 +6,7 @@
 - A dedicated `mail-ingress` service accepts only timestamped HMAC-SHA256 requests from the Cloudflare Email Routing Worker.
 - The ingress service submits the original RFC 5322 message to Postfix over the private Docker mail network. Postfix remains authoritative for recipient/domain acceptance and hands accepted mail to Dovecot over LMTP.
 - Caddy exposes only `/__picho/mail-ingress/v1/inbound` over HTTPS. Caddy and the ingress service share a dedicated internal network; the ingress service separately joins the private mail network to reach Postfix.
-- The ingress rejects invalid/stale signatures, invalid envelope addresses, empty/oversized messages, and temporary SMTP failures. It stores accepted-message fingerprints in a dedicated persistent volume to suppress duplicate Cloudflare deliveries.
+- The ingress rejects invalid/stale signatures, invalid envelope addresses, empty/oversized messages, and temporary SMTP failures. It stores recipient-scoped Message-ID fingerprints in a dedicated persistent volume to suppress normal Cloudflare redeliveries; messages without a Message-ID are not deduplicated. As with any SMTP-to-database bridge, a process crash after Postfix accepts a message but before the deduplication record commits can still cause a duplicate on retry.
 - Worker source and Wrangler configuration live in `products/picho/deploy/cloudflare-mail-worker`.
 
 ## Required Cloudflare account setup
