@@ -67,12 +67,15 @@ class PostfixConfigurationTests(unittest.TestCase):
         self.assertIn("postfix check", self.entrypoint)
 
     def test_compose_isolated_opt_in_and_does_not_publish_host_ports(self):
-        section = COMPOSE.split("  postfix:", 1)[1].split("  notification-worker:", 1)[0]
+        section = COMPOSE.split("  postfix:", 1)[1].split("  mail-adapter:", 1)[0]
         self.assertIn('profiles: ["mail"]', section)
         self.assertIn("- picho_mail", section)
         self.assertIn('      - "25"', section)
         self.assertIn('      - "587"', section)
-        self.assertNotIn("ports:", section)
+        self.assertIn("ports:", section)
+        self.assertIn('"${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:25:25"', section)
+        self.assertIn('"${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:587:587"', section)
+        self.assertIn("PICHO_MAIL_PUBLIC_BIND:-127.0.0.1", section)
         self.assertIn("picho_mail_maps:/etc/postfix/maps:ro", section)
         self.assertIn("picho_mail_data:/var/lib/postfix", section)
         self.assertNotIn("/var/run/docker.sock", section)
