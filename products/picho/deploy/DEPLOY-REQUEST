@@ -8,3 +8,5 @@ Retry deployment after configuring VM GHCR read-only authentication (ee86b7c7181
 Retry deployment after fixing the VM-local PostgreSQL backup directory permissions (d45869e5bcf6431c8605310c4690a982d9ce7656).
 
 Deployment authorized for release commit 94fcdc7471e48c6ba2b80c59c67ec292032d3844.
+
+Deployment authorized for release commit 9caa9524c9d208c737b5018cfabdb007304c2b93.
