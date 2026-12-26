@@ -15,3 +15,5 @@ Read-only post-certificate qualification: verify mail and webmail DNS, MX/TXT/DM
 Read-only M2 network qualification started 2026-12-26. Recheck SMTP port 25 outbound, public listeners, DNS, TLS, firewall and OCI ingress visibility. No mutations.
 
 Approved 2026-12-26: add only inbound TCP 25 to the VM UFW firewall; do not alter OCI security lists/NSGs, outbound rules, services, DNS, TLS, volumes, databases, backups, or customer data. Report whether OCI CLI is available for separate cloud-rule inspection.
+
+Read-only verification requested 2026-12-26 after operator confirmed OCI stateful ingress TCP 25 rule saved. Recheck VM public listeners, outbound TCP 25, UFW, mail-disabled state and existing services. Do not change DNS, OCI rules, containers, volumes, databases, backups, TLS files or customer data.
