@@ -107,7 +107,7 @@ class CustomerRegistration(BaseModel):
 
 
 class DomainRequest(BaseModel):
-    site_id: UUID
+    site_id: UUID | None = None
     hostname: str = Field(min_length=3, max_length=253)
 
 class DomainUpdateRequest(BaseModel):
