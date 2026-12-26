@@ -69,6 +69,25 @@ class MailIngressTests(unittest.TestCase):
         self.assertEqual(second.json()["status"], "already_accepted")
         smtp_class.assert_called_once()
 
+    @patch("app.mail_ingress.smtplib.SMTP")
+    def test_unknown_mailbox_is_permanently_rejected(self, smtp_class):
+        smtp = smtp_class.return_value.__enter__.return_value
+        smtp.mail.return_value = (250, b"sender ok")
+        smtp.rcpt.return_value = (550, b"unknown recipient")
+        response = self.post()
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"], "postfix_recipient_rejected")
+        smtp.data.assert_not_called()
+
+    @patch("app.mail_ingress.smtplib.SMTP")
+    def test_temporary_postfix_failure_is_retryable(self, smtp_class):
+        smtp = smtp_class.return_value.__enter__.return_value
+        smtp.mail.return_value = (250, b"sender ok")
+        smtp.rcpt.return_value = (451, b"try again")
+        response = self.post()
+        self.assertEqual(response.status_code, 503)
+        smtp.data.assert_not_called()
+
     def test_bad_signature_is_rejected(self):
         response = self.post(signature="0" * 64)
         self.assertEqual(response.status_code, 401)
