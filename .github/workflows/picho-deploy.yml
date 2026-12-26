@@ -23,10 +23,12 @@ jobs:
     environment:
       name: picho-vm
     steps:
+      - name: Check out authorization commit
+        uses: actions/checkout@v4
       - name: Resolve authorized release commit
         id: release
         run: |
-          authorized_line="$(grep -E '^Deployment authorized for release commit [0-9a-f]{40}\\.$' products/picho/deploy/DEPLOY-REQUEST | tail -n 1)"
+          authorized_line="$(grep -E '^Deployment authorized for release commit [0-9a-f]{40}[.]$' products/picho/deploy/DEPLOY-REQUEST | tail -n 1)"
           test -n "$authorized_line"
           release_sha="${authorized_line#Deployment authorized for release commit }"
           release_sha="${release_sha%.}"
