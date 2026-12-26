@@ -133,9 +133,23 @@ jobs:
             exit 20
           fi
 
-          if [[ -n "$(git status --porcelain --untracked-files=all -- . ':(exclude)products/picho/deploy/.env' ':(exclude)products/picho/deploy/.env.backup-*' ':(exclude)products/picho/deploy/.env.pre-mail-hostname.*' ':(exclude)products/picho/deploy/Caddyfile.domain-tls-backup')" ]]; then
-            echo "REMOTE_DEPLOY_ERROR: working tree is not clean; status follows" >&2
-            git status --short >&2
+          # Permit only known VM-local secrets/backups/TLS material. Never clean or alter them.
+          unexpected_changes="$(
+            git status --porcelain --untracked-files=all |
+            while IFS= read -r entry; do
+              status="${entry:0:2}"
+              path="${entry:3}"
+              if [[ "$status" == "??" ]]; then
+                case "$path" in
+                  products/picho/deploy/.env|products/picho/deploy/.env.backup-*|products/picho/deploy/.env.pre-mail-hostname.*|products/picho/deploy/.env.pre-mail-certificates.*|products/picho/deploy/Caddyfile.domain-tls-backup|products/picho/deploy/mail-adapter-tls/*|products/picho/deploy/mail-tls/*) continue ;;
+                esac
+              fi
+              printf '%s\\n' "$entry"
+            done
+          )"
+          if [[ -n "$unexpected_changes" ]]; then
+            echo "REMOTE_DEPLOY_ERROR: unexpected working tree changes; status follows" >&2
+            printf '%s\\n' "$unexpected_changes" >&2
             exit 21
           fi
 
