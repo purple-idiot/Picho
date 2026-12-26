@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from app.mail_admin import audit, connect, customer, enqueue_provisioning
 from app import cloudflare_dns
@@ -67,11 +68,37 @@ def _mail_hostname() -> str:
     return os.getenv("PICHO_MAIL_HOSTNAME", "").strip().rstrip(".").lower()
 
 
-def _spf_policy() -> str:
-    policy = os.getenv("PICHO_MAIL_SPF_RECORD", "v=spf1 mx -all").strip()
-    if not _spf_is_valid([policy]):
-        raise HTTPException(503, "mail_spf_policy_invalid")
-    return policy
+class SPFPolicyIn(BaseModel):
+    record: str = Field(min_length=10, max_length=2048)
+
+
+def _validate_spf_policy(policy: str) -> str:
+    value = policy.strip()
+    if not _spf_is_valid([value]) or len(value.split()) > 20:
+        raise HTTPException(422, "mail_spf_policy_invalid")
+    if sum(token.lower() == "v=spf1" for token in value.split()) != 1:
+        raise HTTPException(422, "mail_spf_policy_invalid")
+    return value
+
+
+@router.put("/api/v1/customer/mail/domains/{domain_id}/dns/spf")
+def configure_customer_spf(domain_id: UUID, req: SPFPolicyIn, who=Depends(customer)):
+    """Store the customer complete SPF policy; never infer external senders."""
+    policy = _validate_spf_policy(req.record)
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """UPDATE picho_mail_domains SET spf_record=%s, updated_at=NOW()
+                   WHERE id=%s AND tenant_id=%s RETURNING domain_name""",
+                (policy, domain_id, who["tenant_id"]),
+            )
+            domain = cur.fetchone()
+            if not domain:
+                raise HTTPException(404, "mail_domain_not_found")
+            audit(cur, who, "mail_spf_policy_configured", domain_id,
+                  {"policy_configured": True})
+    return {"status": "configured", "domain": domain["domain_name"],
+            "record_name": domain["domain_name"], "record_value": policy}
 
 
 def _dmarc_policy() -> str:
@@ -190,7 +217,7 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
         with db.cursor() as cur:
             cur.execute(
                 """SELECT domain_name, status, dkim_selector, dkim_public_key,
-                          dns_initial_propagated
+                          spf_record, dns_initial_propagated
                    FROM picho_mail_domains
                    WHERE id=%s AND tenant_id=%s FOR UPDATE""",
                 (domain_id, who["tenant_id"]),
@@ -205,6 +232,8 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                 raise HTTPException(409, "mail_domain_ownership_not_verified")
             if not domain["dkim_selector"] or not domain["dkim_public_key"]:
                 raise HTTPException(409, "mail_dkim_not_configured")
+            if not domain["spf_record"]:
+                raise HTTPException(409, "customer_spf_policy_not_configured")
 
             try:
                 zone = cloudflare_dns.zone_status()
@@ -217,7 +246,7 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                     raise HTTPException(503, "mail_hostname_not_configured")
                 initial = [
                     {"type": "MX", "name": name, "content": mail_host + ".", "priority": 10, "proxied": False},
-                    {"type": "TXT", "name": name, "content": _spf_policy(), "proxied": False},
+                    {"type": "TXT", "name": name, "content": domain["spf_record"], "proxied": False},
                     {"type": "TXT", "name": "_dmarc." + name, "content": _dmarc_policy(), "proxied": False},
                     {"type": "TXT", "name": domain["dkim_selector"] + "._domainkey." + name,
                      "content": "v=DKIM1; k=rsa; p=" + domain["dkim_public_key"], "proxied": False},
@@ -250,7 +279,7 @@ def mail_dns_records(domain_id: UUID, who=Depends(customer)):
         with db.cursor() as cur:
             cur.execute(
                 """SELECT domain_name, status, verification_token,
-                          dkim_selector, dkim_public_key, dkim_status
+                          dkim_selector, dkim_public_key, dkim_status, spf_record
                    FROM picho_mail_domains WHERE id=%s AND tenant_id=%s""",
                 (domain_id, who["tenant_id"]),
             )
@@ -278,10 +307,13 @@ def mail_dns_records(domain_id: UUID, who=Depends(customer)):
     else:
         warnings.append("Mail hostname is not configured by the operator; MX record cannot be generated.")
 
-    records.append({
-        "type": "TXT", "name": name, "value": _spf_policy(),
-        "purpose": "SPF baseline; add every legitimate sender before enforcing -all.",
-    })
+    if domain["spf_record"]:
+        records.append({
+            "type": "TXT", "name": name, "value": domain["spf_record"],
+            "purpose": "Customer-configured SPF policy, including authorised external senders.",
+        })
+    else:
+        warnings.append("Configure the complete customer-specific SPF policy, including all external senders, before publishing SPF.")
     records.append({
         "type": "TXT", "name": "_dmarc." + name,
         "value": _dmarc_policy(),
