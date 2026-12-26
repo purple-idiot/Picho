@@ -58,7 +58,7 @@ https:// {
         reverse_proxy roundcube:80
     }
 
-    @mail_ingress path /__picho/mail-ingress/v1/inbound /__picho/mail-ingress/health/live
+    @mail_ingress path /__picho/mail-ingress/v1/inbound
     handle @mail_ingress {
         uri strip_prefix /__picho/mail-ingress
         reverse_proxy mail-ingress:8080
