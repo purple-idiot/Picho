@@ -15,6 +15,7 @@ ENV_FILE="${PICHO_ENV_FILE:-$DEPLOY_DIR/.env}"
 BACKUP_DIR="${PICHO_BACKUP_DIR:-${HOME}/.local/share/picho/backups}"
 BRANCH="feature/picho-hosting"
 COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
+MAIL_COMPOSE=(docker compose --profile mail --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
 
 if [[ ! -f "$ENV_FILE" || -L "$ENV_FILE" ]]; then
   echo "Missing or unsafe deployment environment file: $ENV_FILE" >&2
@@ -56,10 +57,14 @@ if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$TARGET_COMMIT" ]]; then
 fi
 
 export PICHO_IMAGE_TAG="$TARGET_COMMIT"
+# Mail services are part of this approved deployment. Validate the complete mail
+# profile before changing any running services; do not expose public listeners here.
+export PICHO_MAIL_SERVICE_ENABLED=true
 "${COMPOSE[@]}" config --quiet
+"${MAIL_COMPOSE[@]}" config --quiet
 
-echo "Pulling commit-pinned Picho service images."
-"${COMPOSE[@]}" pull api publisher notification-worker sla-worker origin
+echo "Pulling commit-pinned Picho core and mail service images."
+"${MAIL_COMPOSE[@]}" pull api publisher notification-worker sla-worker origin postfix dovecot rspamd mail-adapter mail-provisioner-worker mail-operations-worker roundcube
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -91,8 +96,8 @@ echo "Verified pre-deployment backup: $BACKUP"
 echo "Applying checksum-verified database migrations."
 "${COMPOSE[@]}" exec -T db sh /usr/local/bin/picho-migrate
 
-echo "Starting services with the exact published image tag."
-"${COMPOSE[@]}" up -d --no-build
+echo "Starting core and mail services with the exact published image tag."
+"${MAIL_COMPOSE[@]}" up -d --no-build
 
 wait_for_health() {
   local service="$1" id status attempt
@@ -124,6 +129,11 @@ wait_for_health db
 wait_for_health api
 wait_for_health origin
 wait_for_health nginx
+wait_for_health postfix
+wait_for_health dovecot
+wait_for_health rspamd
+wait_for_health mail-adapter
+wait_for_health roundcube
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/live >/dev/null
 
 echo "Deployment succeeded."
