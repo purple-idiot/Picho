@@ -25,11 +25,14 @@
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading Picho Mail…</div></div>';
     try{
-      const [domains,boxes,aliases,settings]=await Promise.all([
+      const [domains,boxes,aliases,settings,hostingDomains]=await Promise.all([
         api("/api/v1/customer/mail/domains"),api("/api/v1/customer/mail/mailboxes"),
-        api("/api/v1/customer/mail/aliases"),api("/api/v1/customer/mail/settings")]);
+        api("/api/v1/customer/mail/aliases"),api("/api/v1/customer/mail/settings"),
+        api("/api/v1/customer/domains")]);
       if(!isCurrent())return;
       const domainOptions=domains.filter(d=>["verified","active"].includes(d.status)&&d.dns_status==="verified").map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+'</option>').join("");
+      const verifiedHostingDomains=hostingDomains.filter(d=>d.status==="verified");
+      const hostingDomainOptions=verifiedHostingDomains.map(d=>'<option value="'+esc(d.hostname)+'">'+esc(d.hostname)+'</option>').join("");
       const domainRows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>OWNERSHIP</th><th>MAIL DNS READINESS</th><th>DKIM</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td><span class="status '+(d.status==="verified"||d.status==="active"?"":"pending")+'">'+esc(d.status)+'</span></td><td>'+esc(d.dns_status||"unchecked")+'</td><td>'+esc(d.dkim_status||"not_configured")+'</td><td><button class="btn" data-mail-challenge="'+esc(d.id)+'">DNS setup</button> <button class="btn" data-mail-verify="'+esc(d.id)+'">Verify</button> <button class="btn" data-mail-dkim="'+esc(d.id)+'">Generate DKIM</button> <button class="btn" data-mail-dns-status="'+esc(d.id)+'">Check records</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No mail domains yet</h3><p>Add a domain you own, then publish its ownership TXT record before creating mailboxes.</p></div>';
       const boxRows=boxes.length?'<div class="table-wrap"><table><thead><tr><th>MAILBOX</th><th>QUOTA</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
@@ -38,7 +41,7 @@
       host.innerHTML=
         '<div class="notice"><b>Picho Mail setup:</b> Domain verification and mailbox records are available. Actual SMTP/IMAP service activation depends on the platform mail-server adapter being configured.</div>'+
         panel("Mail domains","Register domains you own and complete DNS verification.",
-          '<form id="mail-domain-form" class="form-row">'+field("Domain name","mail-domain","text","example.com")+'<button class="btn primary" type="submit" style="align-self:end">Add domain</button></form>'+domainRows+'<div id="mail-dns-output" class="notice" hidden></div>')+
+          '<form id="mail-domain-form" class="form-row"><div class="field"><label for="mail-domain">Verified hosting domain</label><select id="mail-domain" required><option value="">Choose a verified domain</option>'+hostingDomainOptions+'</select></div><button class="btn primary" type="submit" style="align-self:end" '+(verifiedHostingDomains.length?"":"disabled")+'>Add domain</button></form>'+(verifiedHostingDomains.length?"":'<div class="notice">No verified hosting domains are available. Verify a domain in Hosting → Domains first.</div>')+domainRows+'<div id="mail-dns-output" class="notice" hidden></div>')+
         panel("Mailboxes","Create and manage tenant mailboxes.",
           '<form id="mailbox-form" class="form-row" style="flex-wrap:wrap"><div class="field"><label for="mailbox-domain">Verified domain</label><select id="mailbox-domain" required><option value="">Choose domain</option>'+domainOptions+'</select></div>'+field("Mailbox name","mailbox-local","text","info")+field("Initial password","mailbox-password","password","14+ characters")+'<div class="field"><label for="mailbox-quota">Quota</label><select id="mailbox-quota"><option value="1073741824">1 GB</option><option value="5368709120">5 GB</option><option value="10737418240">10 GB</option></select></div><button class="btn primary" type="submit" style="align-self:end">Create mailbox</button></form>'+boxRows)+
         panel("Email aliases","Forward an address on your domain to an existing destination.",
@@ -93,7 +96,7 @@
   document.addEventListener("submit",async e=>{
     const f=e.target;
     try{
-      if(f.id==="mail-domain-form"){e.preventDefault();await api("/api/v1/customer/mail/domains",{method:"POST",body:JSON.stringify({domain_name:document.getElementById("mail-domain").value})});notify("Mail domain added.");renderMail();}
+      if(f.id==="mail-domain-form"){e.preventDefault();const domainName=document.getElementById("mail-domain").value;if(!domainName)throw new Error("Choose a verified hosting domain.");await api("/api/v1/customer/mail/domains",{method:"POST",body:JSON.stringify({domain_name:domainName})});notify("Verified hosting domain added to Mail. Complete its mail DNS checks before creating mailboxes.");renderMail();}
       if(f.id==="mailbox-form"){e.preventDefault();await api("/api/v1/customer/mail/domains/"+encodeURIComponent(document.getElementById("mailbox-domain").value)+"/mailboxes",{method:"POST",body:JSON.stringify({local_part:document.getElementById("mailbox-local").value,password:document.getElementById("mailbox-password").value,quota_bytes:Number(document.getElementById("mailbox-quota").value)})});notify("Mailbox provisioning queued.");renderMail();}
       if(f.id==="mail-alias-form"){e.preventDefault();await api("/api/v1/customer/mail/domains/"+encodeURIComponent(document.getElementById("alias-domain").value)+"/aliases",{method:"POST",body:JSON.stringify({local_part:document.getElementById("alias-local").value,destination:document.getElementById("alias-destination").value})});notify("Alias provisioning queued.");renderMail();}
       if(f.id==="mail-complaint-form"){e.preventDefault();const target=document.getElementById("mail-complaint-target").value.split(":");if(target.length!==2)throw new Error("Choose a complaint target.");const payload={source:document.getElementById("mail-complaint-source").value,category:document.getElementById("mail-complaint-category").value,provider_reference:document.getElementById("mail-complaint-reference").value||null,recipient_address:document.getElementById("mail-complaint-recipient").value||null,summary:document.getElementById("mail-complaint-summary").value};payload[target[0]+"_id"]=target[1];await api("/api/v1/admin/mail/complaints",{method:"POST",body:JSON.stringify(payload)});notify("Abuse complaint recorded.");renderMail();}
