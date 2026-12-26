@@ -19,3 +19,6 @@ Approved 2026-12-26: add only inbound TCP 25 to the VM UFW firewall; do not alte
 Read-only verification requested 2026-12-26 after operator confirmed OCI stateful ingress TCP 25 rule saved. Recheck VM public listeners, outbound TCP 25, UFW, mail-disabled state and existing services. Do not change DNS, OCI rules, containers, volumes, databases, backups, TLS files or customer data.
 
 2026-12-26 retry: read-only SMTP connectivity verification after operator confirmed OCI stateful ingress TCP 25 saved. Check external inbound reachability only if Postfix is listening; check outbound TCP 25, VM listeners, UFW, mail-disabled state and healthy existing services. No configuration changes.
+
+
+Read-only 2026-12-26 verification after operator added outbound TCP 25 egress rule to the confirmed attached NSG. Retest outbound TCP 25 and 587, UFW, listeners, mail-disabled state and existing service health. Do not change OCI rules, DNS, TLS, services, containers, volumes, databases, backups or customer data.
