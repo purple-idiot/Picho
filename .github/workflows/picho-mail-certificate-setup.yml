@@ -129,6 +129,11 @@ jobs:
           docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$mail_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
           docker run --rm -v "$HOME/.acme.sh:/acme.sh" -v "$adapter_dir:/cert-out" neilpang/acme.sh:latest             --install-cert -d mail-adapter.apsire.co.in --ecc --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
 
+          # Docker writes installed keys as root. Reassign only these dedicated
+          # certificate directories to the SSH deployment user before tightening modes.
+          uid="$(id -u)"; gid="$(id -g)"
+          docker run --rm -v "$mail_dir:/cert-out" alpine:3.20 chown -R "$uid:$gid" /cert-out
+          docker run --rm -v "$adapter_dir:/cert-out" alpine:3.20 chown -R "$uid:$gid" /cert-out
           chmod 700 "$mail_dir" "$adapter_dir"
           chmod 600 "$mail_dir/privkey.pem" "$adapter_dir/privkey.pem"
           chmod 644 "$mail_dir/fullchain.pem" "$adapter_dir/fullchain.pem"
