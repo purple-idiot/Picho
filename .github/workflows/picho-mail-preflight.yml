@@ -86,6 +86,42 @@ jobs:
             fi
           done
 
+          echo "PREFLIGHT: Cloudflare credential and zone API check (secrets never printed)"
+          python3 - "$env_file" <<'PY'
+          import json, pathlib, sys, urllib.request, urllib.error
+          values = {}
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              if not line or line.lstrip().startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              values[key.strip()] = value.strip().strip('"').strip("'")
+          token = values.get("PICHO_CLOUDFLARE_API_TOKEN", "")
+          zone_id = values.get("PICHO_CLOUDFLARE_ZONE_ID", "")
+          print("PICHO_CLOUDFLARE_API_TOKEN=" + ("present" if token else "missing-or-empty"))
+          print("PICHO_CLOUDFLARE_ZONE_ID=" + ("present" if zone_id else "missing-or-empty"))
+          if not token or not zone_id:
+              print("CLOUDFLARE_API=not-tested (credentials incomplete)")
+          else:
+              req = urllib.request.Request(
+                  "https://api.cloudflare.com/client/v4/zones/" + zone_id,
+                  headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=12) as response:
+                      data = json.loads(response.read().decode())
+                  if data.get("success"):
+                      zone = data.get("result") or {}
+                      print("CLOUDFLARE_API=authenticated")
+                      print("CLOUDFLARE_ZONE_NAME=" + str(zone.get("name", "unknown")))
+                      print("CLOUDFLARE_ZONE_STATUS=" + str(zone.get("status", "unknown")))
+                  else:
+                      print("CLOUDFLARE_API=rejected")
+              except urllib.error.HTTPError as exc:
+                  print("CLOUDFLARE_API=http_error_" + str(exc.code))
+              except Exception as exc:
+                  print("CLOUDFLARE_API=unavailable (" + type(exc).__name__ + ")")
+          PY
+
           echo "PREFLIGHT: mail-related host listeners"
           if command -v ss >/dev/null 2>&1; then
             ss -lnt | awk 'NR == 1 || /:(25|465|587|993|80|443)[[:space:]]/'
