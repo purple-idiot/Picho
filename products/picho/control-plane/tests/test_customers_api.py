@@ -329,13 +329,14 @@ class CustomerIdentityTests(unittest.TestCase):
     @patch("app.main.enforce_registration_rate_limit", side_effect=HTTPException(
         status_code=429, detail="too_many_registration_attempts",
         headers={"Retry-After":"120"}))
-    def test_registration_rate_limit_returns_retry_after(self, rate_limit):
+    def test_disabled_registration_bypasses_public_registration_rate_limit(self, rate_limit):
         response = self.client.post("/api/v1/customers/register", json={
             "email":"customer@example.test", "password":"long-customer-password",
             "workspace_name":"Acme Workspace", "workspace_slug":"acme"
         })
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["detail"], "customer_self_registration_disabled")
+        rate_limit.assert_not_called()
 
     @patch("app.main.enforce_login_rate_limit", side_effect=HTTPException(
         status_code=429, detail="too_many_authentication_attempts",
@@ -347,7 +348,7 @@ class CustomerIdentityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.headers["retry-after"], "60")
 
-    def test_customer_registration_rejects_short_password(self):
+    def test_disabled_customer_registration_rejects_requests_before_payload_validation(self):
         response = self.client.post("/api/v1/customers/register", json={
             "email":"customer@example.test", "password":"short",
             "workspace_name":"Acme Workspace", "workspace_slug":"acme"
