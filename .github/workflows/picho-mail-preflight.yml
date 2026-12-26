@@ -1,0 +1,96 @@
+name: Picho — read-only mail VM preflight
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/MAIL-PREFLIGHT-REQUEST"
+
+concurrency:
+  group: picho-vm-mail-preflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Inspect existing VM without changing services or data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Run read-only VM and mail profile checks
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST"
+          test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+
+          echo "PREFLIGHT: branch and protected env file OK"
+          echo "PREFLIGHT: checkout=$(git rev-parse --short HEAD)"
+          echo "PREFLIGHT: VM capacity"
+          nproc
+          free -h
+          df -h "$HOME"
+
+          echo "PREFLIGHT: Docker engine"
+          docker info --format 'Docker={{.ServerVersion}} Storage={{.Driver}}'
+          echo "PREFLIGHT: existing Picho services (read-only)"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -a
+
+          echo "PREFLIGHT: base Compose configuration"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" config --quiet
+          echo "PREFLIGHT: base Compose configuration valid"
+
+          echo "PREFLIGHT: mail profile configuration"
+          if docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail config --quiet; then
+            echo "PREFLIGHT: mail profile configuration valid"
+          else
+            echo "PREFLIGHT: mail profile configuration NOT READY (Compose validation failed)"
+          fi
+
+          echo "PREFLIGHT: mail secret presence (values are never printed)"
+          for key in PICHO_MAIL_SERVICE_ENABLED PICHO_MAIL_HOSTNAME PICHO_MAIL_DKIM_ENCRYPTION_KEY PICHO_WEBMAIL_HOSTNAME PICHO_WEBMAIL_URL PICHO_ROUNDCUBE_DES_KEY PICHO_MAIL_PROVISIONER_URL PICHO_MAIL_ADAPTER_DNS_ALIAS PICHO_MAIL_PROVISIONER_TOKEN PICHO_MAIL_TLS_DIR PICHO_MAIL_ADAPTER_TLS_DIR; do
+            if grep -qE "^\${key}=.+" "$env_file"; then
+              echo "$key=present"
+            else
+              echo "$key=missing-or-empty"
+            fi
+          done
+
+          echo "PREFLIGHT: mail-related host listeners"
+          if command -v ss >/dev/null 2>&1; then
+            ss -lnt | awk 'NR == 1 || /:(25|465|587|993|80|443)[[:space:]]/'
+          else
+            echo "ss command unavailable"
+          fi
+          echo "PREFLIGHT: no containers, volumes, firewall rules, DNS records, or customer data were changed"
+          REMOTE
