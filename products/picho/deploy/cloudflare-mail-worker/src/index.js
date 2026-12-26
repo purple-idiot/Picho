@@ -48,9 +48,14 @@ export default {
       },
       body: raw,
     });
+    if (response.status === 422) {
+      const detail = await response.text();
+      message.setReject("Picho rejected this recipient or message: " + detail.slice(0, 160));
+      return;
+    }
     if (!response.ok) {
       const detail = await response.text();
-      throw new Error("Picho ingress rejected message: " + response.status + " " + detail);
+      throw new Error("Picho ingress temporarily unavailable: " + response.status + " " + detail);
     }
   },
 };
