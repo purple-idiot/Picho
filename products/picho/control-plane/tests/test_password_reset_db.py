@@ -19,6 +19,8 @@ class CustomerPasswordResetPostgresTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {
             "PICHO_AUTH_SECRET":"picho-password-reset-integration-secret-32",
+            "PICHO_BOOTSTRAP_EMAIL":"password-reset-operator@example.test",
+            "PICHO_BOOTSTRAP_PASSWORD":"password-reset-operator-test-password",
         })
         self.env.start()
         self.client = TestClient(app)
@@ -35,20 +37,22 @@ class CustomerPasswordResetPostgresTests(unittest.TestCase):
         )
 
     def _register_verify_login(self):
-        with patch("app.main.send_verification_email") as send_email:
-            registration = self.client.post("/api/v1/customers/register", json={
-                "email":self.email,"password":"original-customer-password-2026",
-                "workspace_name":"Password Reset Workspace","workspace_slug":self.slug,
-            })
-        self.assertEqual(registration.status_code,202,registration.text)
+        operator_login = self.client.post("/api/v1/auth/login", json={
+            "email":"password-reset-operator@example.test",
+            "password":"password-reset-operator-test-password",
+        })
+        self.assertEqual(operator_login.status_code,200,operator_login.text)
+        registration = self.client.post("/api/v1/admin/customers", json={
+            "email":self.email,"password":"original-customer-password-2026",
+            "workspace_name":"Password Reset Workspace","workspace_slug":self.slug,
+            "hosting_plan_slug":"picho-test-shared",
+        }, headers={"Authorization":"Bearer "+operator_login.json()["access_token"]})
+        self.assertEqual(registration.status_code,201,registration.text)
         self.tenant_id = registration.json()["customer"]["tenant_id"]
         with self._db() as db:
             with db.cursor() as cursor:
                 cursor.execute("SELECT id FROM picho_customers WHERE email=%s",(self.email,))
                 self.customer_id = str(cursor.fetchone()["id"])
-        verified = self.client.post("/api/v1/customers/verify-email",
-                                    data={"token":send_email.call_args.args[1]})
-        self.assertEqual(verified.status_code,200,verified.text)
         login = self.client.post("/api/v1/customers/token",json={
             "email":self.email,"password":"original-customer-password-2026"})
         self.assertEqual(login.status_code,200,login.text)
