@@ -278,6 +278,8 @@ services:
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
+      - FOWNER
+      - SYS_CHROOT
       - SETUID
       - SETGID
     security_opt:
