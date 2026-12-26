@@ -98,11 +98,9 @@ async def inbound(request: Request):
         db = _db()
         try:
             prior = db.execute(
-                "SELECT body_sha256 FROM accepted_messages WHERE message_key=?", (message_key,)
+                "SELECT 1 FROM accepted_messages WHERE message_key=?", (message_key,)
             ).fetchone()
             if prior:
-                if prior[0] != body_hash:
-                    return JSONResponse({"error": "message_idempotency_conflict"}, status_code=409)
                 return {"status": "already_accepted"}
 
             try:
