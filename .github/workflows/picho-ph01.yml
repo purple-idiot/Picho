@@ -57,6 +57,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Check deployment and migration shell syntax
         run: bash -n products/picho/deploy/mail-production-preflight.sh && bash -n products/picho/deploy/migrate.sh && bash -n products/picho/deploy/ops/preflight.sh && bash -n products/picho/deploy/ops/deploy-release.sh
+      - name: Verify backup and restore safety gates without touching customer data
+        run: bash products/picho/deploy/ops/test-ops.sh
       - name: Build and validate isolated Postfix image
         run: |
           docker build -t picho-postfix:ci products/picho/deploy/postfix
