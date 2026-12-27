@@ -28,3 +28,62 @@ class CloudflareZoneProvisioningTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _ProvisioningCursor:
+    def __init__(self):
+        self.statements = []
+        self.fetchone_calls = 0
+
+    def execute(self, query, params=None):
+        self.statements.append((query, params))
+
+    def fetchone(self):
+        self.fetchone_calls += 1
+        if self.fetchone_calls == 1:
+            return {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "hostname": "example.test",
+                "connection_type": "ns",
+                "status": "pending_zone_provisioning",
+                "provider_zone_id": None,
+            }
+        return None
+
+
+class _ProvisioningConnection:
+    def __init__(self):
+        self.cursor_instance = _ProvisioningCursor()
+        self.committed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.committed = exc_type is None
+        return False
+
+    def cursor(self):
+        return self.cursor_instance
+
+
+class DomainProvisioningFailurePersistenceTests(unittest.TestCase):
+    def test_cloudflare_failure_is_returned_after_transaction_commits(self):
+        from uuid import UUID
+        from app import domain_connections
+
+        connection = _ProvisioningConnection()
+        with patch.object(domain_connections, "_connect", return_value=connection):
+            with patch.object(
+                domain_connections.cloudflare_dns,
+                "create_zone",
+                side_effect=cloudflare_dns.CloudflareError("cloudflare_api_unavailable"),
+            ):
+                result = domain_connections.provision_ns_domain_connection(
+                    UUID("00000000-0000-0000-0000-000000000001")
+                )
+
+        self.assertTrue(connection.committed)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["_http_error"], "cloudflare_zone_provisioning_failed")
+        self.assertTrue(any("status='failed'" in query for query, _ in connection.cursor_instance.statements))
