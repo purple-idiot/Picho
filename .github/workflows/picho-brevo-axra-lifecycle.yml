@@ -1,0 +1,135 @@
+name: Picho — Brevo Axra sender-domain lifecycle test
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/BREVO-AXRA-LIFECYCLE-REQUEST"
+      - ".github/workflows/picho-brevo-axra-lifecycle.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-brevo-axra-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  brevo-lifecycle:
+    name: Create, verify, and delete only the Axra Brevo sender domain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Run isolated Brevo create-read-delete lifecycle
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          env_file="$HOME/Picho/products/picho/deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+
+          python3 - "$env_file" <<'PY'
+          import json, pathlib, sys, urllib.error, urllib.parse, urllib.request
+
+          env_path = pathlib.Path(sys.argv[1])
+          values = {}
+          for raw in env_path.read_text().splitlines():
+              line = raw.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              if line.startswith("export "):
+                  line = line[7:].lstrip()
+              key, value = line.split("=", 1)
+              values[key.strip()] = value.strip().strip('"').strip("'")
+
+          api_key = values.get("PICHO_BREVO_API_KEY", "").strip()
+          if not api_key:
+              raise SystemExit("BREVO_LIFECYCLE=blocked_api_key_missing")
+
+          domain = "axra.co.in"
+          base = "https://api.brevo.com/v3/senders/domains/"
+          url = base + urllib.parse.quote(domain, safe="")
+          headers = {"api-key": api_key, "Accept": "application/json", "Content-Type": "application/json"}
+
+          def request(method, target, payload=None):
+              body = json.dumps(payload).encode() if payload is not None else None
+              req = urllib.request.Request(target, data=body, method=method, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      raw = response.read()
+                      parsed = json.loads(raw.decode()) if raw else {}
+                      return response.status, parsed if isinstance(parsed, dict) else {}
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      return 404, {}
+                  raise RuntimeError("Brevo API returned HTTP " + str(exc.code)) from None
+              except Exception as exc:
+                  raise RuntimeError("Brevo API request failed: " + type(exc).__name__) from None
+
+          # Do not adopt or delete a pre-existing domain. The run may only clean up
+          # the exact domain it creates itself.
+          status, existing = request("GET", url)
+          if status != 404:
+              raise SystemExit("BREVO_LIFECYCLE=blocked_domain_already_exists; no changes made")
+
+          created = False
+          try:
+              status, creation = request("POST", base.rstrip("/"), {"name": domain})
+              if status not in (200, 201):
+                  raise RuntimeError("Brevo create returned unexpected HTTP status")
+              created = True
+              print("BREVO_CREATE=success")
+
+              status, config = request("GET", url)
+              if status != 200:
+                  raise RuntimeError("Brevo domain read-after-create failed")
+              returned_domain = str(config.get("domain") or config.get("domain_name") or "").lower()
+              if returned_domain != domain:
+                  raise RuntimeError("Brevo read-after-create returned unexpected domain")
+              dns_records = config.get("dns_records")
+              record_count = len(dns_records) if isinstance(dns_records, (dict, list)) else 0
+              print("BREVO_READ_AFTER_CREATE=success")
+              print("BREVO_DOMAIN_MATCH=exact")
+              print("BREVO_VERIFIED=" + str(config.get("verified") is True).lower())
+              print("BREVO_AUTHENTICATED=" + str(config.get("authenticated") is True).lower())
+              print("BREVO_DNS_INSTRUCTION_COUNT=" + str(record_count))
+          finally:
+              if created:
+                  delete_status, _ = request("DELETE", url)
+                  if delete_status not in (200, 204):
+                      raise RuntimeError("Brevo delete returned unexpected HTTP status")
+                  verify_status, _ = request("GET", url)
+                  if verify_status != 404:
+                      raise RuntimeError("Brevo delete verification failed")
+                  print("BREVO_DELETE=success")
+                  print("BREVO_DELETE_VERIFIED=not_found")
+
+          print("BREVO_LIFECYCLE=green")
+          print("SAFETY: no Cloudflare zone, DNS record, Picho customer, mailbox, database, volume, or apsire.co.in resource changed")
+          PY
+          REMOTE
