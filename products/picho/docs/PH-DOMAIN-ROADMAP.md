@@ -32,8 +32,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 |---|---|---|
 | PH-DOMAIN-01 | Domain onboarding architecture | COMPLETE |
 | PH-DOMAIN-02 | Cloudflare zone provisioning | COMPLETE |
-| PH-DOMAIN-03 | Default DNS record engine | NOT STARTED |
-| PH-DOMAIN-04 | Nameserver delegation and activation | NOT STARTED |
+| PH-DOMAIN-03 | Default DNS record engine | COMPLETE |
+| PH-DOMAIN-04 | Nameserver delegation and activation | IN PROGRESS |
 | PH-DOMAIN-05 | Customer DNS record manager | NOT STARTED |
 | PH-DOMAIN-06 | Default DNS restoration and recovery | NOT STARTED |
 | PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
@@ -76,6 +76,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 - Track which records Picho originally provisioned.
 
 **Acceptance:** Initial DNS setup is repeatable and does not duplicate records.
+
+### PH-DOMAIN-03 acceptance record (2026-12-27): PASS.** CI run [#679](https://github.com/purple-idiot/Picho/actions/runs/52071593039) completed successfully at commit `5aa3e0c73a9ca4e9b7205b638049aca583ab4240`; all five jobs passed, including control-plane tests, SDK import, PostgreSQL migration/browser integration, Compose/mail-stack validation and immutable image publishing. Migration 041 tracks only records successfully created by Picho. The Cloudflare record engine supports A, AAAA, CNAME, MX, TXT and SRV, TTL and proxy controls, exact-record reuse, conflict refusal and DNS-only mail records. Provisioning is limited to NS-managed Cloudflare zones, rejects out-of-zone names, and gates mail records on mail-service readiness and verified mail-domain selection. Existing records reused by Picho are not claimed as Picho-managed. Invalid TTL is rejected before provider requests. No live Cloudflare zone or production DNS/customer data was changed.
 
 ### PH-DOMAIN-04 — Nameserver delegation and activation
 - Display assigned nameservers in customer console.
@@ -200,7 +202,7 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-03 — IN PROGRESS; PH-DOMAIN-01 and PH-DOMAIN-02 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-04 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-03 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 deliverables: migration 039, tenant-scoped NS/TXT registration/list API, customer authorization, normalized hostnames, optional same-tenant site association, separate lifecycle states, provider-neutral `DNSProvider` protocol and focused contract test.
 - PH-DOMAIN-01 acceptance CI passed; PH-DOMAIN-02 CI run #667 passed at commit `927cf65562051befa8fae7a1648a29fed5fa7ab5` across control-plane tests, PostgreSQL migration validation, Compose validation, SDK import and immutable image build.
 - PH-DOMAIN-02 implementation includes migration 040, account-scoped Cloudflare zone lookup/create, persisted zone ID/nameservers/status, operator-only provisioning, safe failure persistence and idempotent reuse. No live Cloudflare zone was created and no production migration was applied.
