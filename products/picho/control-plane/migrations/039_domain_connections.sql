@@ -17,10 +17,10 @@ CREATE TABLE IF NOT EXISTS picho_domain_connections (
     verification_token TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT picho_domain_connections_site_tenant_fk
-        FOREIGN KEY (site_id, tenant_id)
-        REFERENCES picho_sites(id, tenant_id)
-        ON DELETE SET NULL (site_id),
+    CONSTRAINT picho_domain_connections_site_fk
+        FOREIGN KEY (site_id)
+        REFERENCES picho_sites(id)
+        ON DELETE SET NULL,
     CONSTRAINT picho_domain_connections_type_state_ck CHECK (
         (connection_type = 'ns' AND verification_token IS NULL
             AND status IN ('pending_zone_provisioning','awaiting_nameserver_delegation','active','failed','disabled'))
