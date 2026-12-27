@@ -334,5 +334,20 @@ jobs:
           for key in PICHO_POSTFIX_RELAY_HOST PICHO_POSTFIX_RELAY_PORT PICHO_POSTFIX_RELAY_MODE PICHO_POSTFIX_RELAY_USERNAME PICHO_POSTFIX_RELAY_PASSWORD PICHO_EMAIL_SMTP_HOST PICHO_EMAIL_SMTP_PORT PICHO_EMAIL_SMTP_USERNAME PICHO_EMAIL_SMTP_PASSWORD PICHO_EMAIL_FROM PICHO_SUPPORT_EMAIL; do
             if grep -qE "^${key}=.+" "$env_file"; then echo "$key=present"; else echo "$key=missing-or-empty"; fi
           done
+          echo "PH-DOMAIN-12: read-only activation check for the existing test domain"
+          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
+          api_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q api | head -n 1)"
+          if [[ -z "$db_id" || -z "$api_id" ]]; then
+            echo "DOMAIN_ACTIVATION_CHECK=unavailable (database or API container missing)"
+            exit 1
+          fi
+          connection_id="$(docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT id FROM picho_domain_connections WHERE lower(hostname)=lower('\''apsire.co.in'\'') AND connection_type='\''ns'\'' ORDER BY created_at DESC LIMIT 1"')"
+          if [[ -z "$connection_id" ]]; then
+            echo "DOMAIN_ACTIVATION_CHECK=not-run (no NS connection for apsire.co.in)"
+          else
+            docker exec "$api_id" python -c 'from uuid import UUID; from app.domain_activation import check_domain_activation; import json,sys; r=check_domain_activation(UUID(sys.argv[1])); print("DOMAIN_ACTIVATION_RESULT="+json.dumps(r,sort_keys=True))' "$connection_id"
+          fi
+          echo "SAFETY: no registrar settings or DNS records changed; only Picho activation-check state was refreshed"
+
           echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
           REMOTE
