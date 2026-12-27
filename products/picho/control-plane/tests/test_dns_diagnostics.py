@@ -105,6 +105,7 @@ class DomainDnsDiagnosticsTests(unittest.TestCase):
             evaluate_delegation("txt", [], ["ns1.external.example"], False),
             "missing",
         )
+        self.assertEqual(evaluate_delegation("txt", [], [], False), "missing")
 
     def test_overall_status_prioritizes_conflict_then_unavailable_then_missing(self):
         self.assertEqual(overall_dns_status([{"status": "present"}, {"status": "missing"}]), "degraded")

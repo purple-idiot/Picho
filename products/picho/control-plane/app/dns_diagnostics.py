@@ -216,11 +216,14 @@ def _website_check(hostname: str) -> dict[str, Any]:
 def _delegation_check(domain: dict[str, Any]) -> dict[str, Any]:
     observed = _lookup_dns(domain["hostname"], "NS")
     authoritative: bool | None = None
-    if observed is not None and observed:
-        try:
-            authoritative = authoritative_soa_seen(domain["hostname"], observed)
-        except Exception:
-            authoritative = None
+    if observed is not None:
+        if not observed:
+            authoritative = False
+        else:
+            try:
+                authoritative = authoritative_soa_seen(domain["hostname"], observed)
+            except Exception:
+                authoritative = None
     assigned = [str(value).rstrip(".").lower() for value in (domain.get("nameservers") or [])]
     status = evaluate_delegation(
         domain["connection_type"], assigned, observed, authoritative
@@ -456,6 +459,8 @@ def diagnose_domain_connection(
         if domain.get("site_id"):
             checks.append(_website_check(domain["hostname"]))
     elif domain["connection_type"] == "ns":
+        if domain.get("site_id"):
+            checks.append(_website_check(domain["hostname"]))
         if domain.get("provider_name") != "cloudflare" or not domain.get("provider_zone_id"):
             checks.append({
                 "category": "provider",
