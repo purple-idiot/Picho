@@ -27,6 +27,12 @@ def operator(identity: dict = Depends(current_identity)) -> dict:
     return identity
 
 
+def customer(identity: dict = Depends(current_identity)) -> dict:
+    if identity.get("role") != "customer" or not identity.get("tenant_id"):
+        raise HTTPException(403, "customer_account_required")
+    return identity
+
+
 def connect():
     return psycopg.connect(
         host=os.getenv("PGHOST", "127.0.0.1"),
@@ -50,22 +56,26 @@ def authoritative_soa_seen(hostname: str, nameservers: list[str]) -> bool:
     resolver = dns.resolver.Resolver()
     resolver.lifetime = 4
     zone_name = dns.name.from_text(hostname.rstrip(".") + ".")
+    if not nameservers:
+        return False
     for nameserver in nameservers:
+        authoritative = False
         try:
             addresses = resolver.resolve(nameserver, "A", lifetime=4)
             for address in addresses:
                 query = dns.message.make_query(hostname, dns.rdatatype.SOA)
                 response = dns.query.udp(query, str(address), timeout=4)
-                if not (response.flags & dns.flags.AA):
-                    continue
-                if any(
+                if response.flags & dns.flags.AA and any(
                     rrset.rdtype == dns.rdatatype.SOA and rrset.name == zone_name
                     for rrset in response.answer
                 ):
-                    return True
+                    authoritative = True
+                    break
         except Exception:
-            continue
-    return False
+            pass
+        if not authoritative:
+            return False
+    return True
 
 
 def evaluate_activation(
@@ -85,15 +95,23 @@ def evaluate_activation(
     return "active", None
 
 
-def check_domain_activation(connection_id: UUID) -> dict[str, Any] | None:
+def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -> dict[str, Any] | None:
     with connect() as db:
         with db.cursor() as cur:
-            cur.execute(
-                """SELECT id,hostname,connection_type,status,provider_name,
-                          provider_zone_id,nameservers
-                   FROM picho_domain_connections WHERE id=%s""",
-                (str(connection_id),),
-            )
+            if tenant_id is None:
+                cur.execute(
+                    """SELECT id,hostname,connection_type,status,provider_name,
+                              provider_zone_id,nameservers
+                       FROM picho_domain_connections WHERE id=%s""",
+                    (str(connection_id),),
+                )
+            else:
+                cur.execute(
+                    """SELECT id,hostname,connection_type,status,provider_name,
+                              provider_zone_id,nameservers
+                       FROM picho_domain_connections WHERE id=%s AND tenant_id=%s""",
+                    (str(connection_id), tenant_id),
+                )
             domain = cur.fetchone()
     if domain is None:
         return None
@@ -127,8 +145,9 @@ def check_domain_activation(connection_id: UUID) -> dict[str, Any] | None:
                    SET status=%s,activation_checked_at=NOW(),
                        activation_attempts=activation_attempts+1,
                        activation_error=%s,updated_at=NOW()
-                   WHERE id=%s AND provider_zone_id=%s""",
-                (status, error, str(connection_id), domain["provider_zone_id"]),
+                   WHERE id=%s AND provider_zone_id=%s
+                     AND (%s IS NULL OR tenant_id=%s)""",
+                (status, error, str(connection_id), domain["provider_zone_id"], tenant_id, tenant_id),
             )
     return {
         "id": str(connection_id),
@@ -140,6 +159,19 @@ def check_domain_activation(connection_id: UUID) -> dict[str, Any] | None:
         "authoritative_soa": authoritative,
         "activation_error": error,
     }
+
+
+@router.post("/api/v1/customer/domain-connections/{connection_id}/verify-nameservers")
+def customer_verify_domain_nameservers(
+    connection_id: UUID, identity: dict = Depends(customer),
+) -> dict[str, object]:
+    try:
+        result = check_domain_activation(connection_id, identity["tenant_id"])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if result is None:
+        raise HTTPException(404, "domain_connection_not_found")
+    return result
 
 
 @router.post("/api/v1/admin/domain-connections/{connection_id}/check-activation")
