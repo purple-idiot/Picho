@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-07 — External DNS / TXT verification  
-**Next action:** Complete website/mail DNS instructions, missing/conflict diagnostics and external DNS status reporting without controlling external DNS.
+**Current milestone:** PH-DOMAIN-10 — Standard DMARC policy  
+**Next action:** Implement the approved safe DMARC policy workflow, preserving existing customer policies and reporting destinations.
 
 ## Scope lock
 
@@ -38,8 +38,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-06 | Default DNS restoration and recovery | COMPLETE |
 | PH-DOMAIN-07 | External DNS / TXT verification | COMPLETE — ACCEPTED |
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | COMPLETE — ACCEPTED |
-| PH-DOMAIN-09 | Brevo sender-domain onboarding | IN PROGRESS |
-| PH-DOMAIN-10 | Standard DMARC policy | NOT STARTED |
+| PH-DOMAIN-09 | Brevo sender-domain onboarding | COMPLETE — ACCEPTED |
+| PH-DOMAIN-10 | Standard DMARC policy | IN PROGRESS |
 | PH-DOMAIN-11 | Customer console and operator console | NOT STARTED |
 | PH-DOMAIN-12 | Security, integration testing and independent acceptance | NOT STARTED |
 
@@ -150,7 +150,9 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 
 **Acceptance:** A mail-enabled domain can be registered with Brevo and its required DNS records prepared.
 
-**PH-DOMAIN-09 implementation checkpoint (2026-12-27): IN PROGRESS.** Brevo API integration uses `PICHO_BREVO_API_KEY`, separate from the SMTP relay credential. Registration is GET-before-POST for idempotency; provider DNS instructions are validated and normalized. NS-managed domains use the assigned Cloudflare zone for add-only TXT preparation (exact reuse allowed; conflicts are surfaced, never overwritten). External/TXT domains receive customer DNS instructions only and are never sent to Cloudflare. Status refresh is read-only. No Brevo authenticate call is made automatically.
+**PH-DOMAIN-09 implementation checkpoint (2026-12-27): COMPLETE — ACCEPTED.** Brevo API integration uses `PICHO_BREVO_API_KEY`, separate from the SMTP relay credential. Registration is GET-before-POST for idempotency; provider DNS instructions are validated and normalized. NS-managed domains use the assigned Cloudflare zone for add-only TXT preparation (exact reuse allowed; conflicts are surfaced, never overwritten). External/TXT domains receive customer DNS instructions only and are never sent to Cloudflare. Status refresh is read-only and persists fresh provider DNS status while preserving Cloudflare publication history. No Brevo authenticate call is made automatically.
+
+**PH-DOMAIN-09 acceptance record (2026-12-27): PASS — ACCEPTED.** Brevo integration uses a dedicated `PICHO_BREVO_API_KEY` separate from SMTP relay credentials. Sender-domain registration is idempotent (GET-before-POST), provider DNS instructions are validated and normalized, and NS-managed domains receive add-only TXT preparation through their assigned Cloudflare zone with exact-record reuse and conflict reporting; TXT/external DNS domains receive instructions only and never trigger Cloudflare writes. Provider verification/authentication status is refreshable without DNS publication; refreshed provider DNS status is persisted while preserving the separate Cloudflare publication history. Automatic Brevo authentication is not invoked. CI run [#739](https://github.com/purple-idiot/Picho/actions/runs/52080688663) passed all five jobs at commit `6a8420e37bd7bddf3f168c91388db492106d5731` (control-plane tests, SDK import, PostgreSQL migration/browser validation, Compose validation and immutable image publishing). No production Brevo registration, production DNS change, customer-data mutation or deployment was performed.
 
 ### PH-DOMAIN-08 — DNS diagnostics and health monitoring
 - Detect missing A, CNAME, MX and TXT records.
@@ -234,7 +236,7 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-09 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-08 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-10 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-09 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
 - PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
 - PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
@@ -243,7 +245,8 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - PH-DOMAIN-06 implementation: immutable default snapshots for newly created records, customer preview/classification, explicit selected restore and separate recovery audit. Legacy records without a trustworthy initial snapshot are not restored.
 - PH-DOMAIN-07 acceptance: website routing guidance, mail DNS endpoint guidance, read-only exact TXT verification and missing/conflict/unavailable status reporting; CI #726 passed all five jobs at `48852aee0e7831c822df331a6a5104e4c47184eb`: https://github.com/purple-idiot/Picho/actions/runs/52078024141
 - PH-DOMAIN-08 acceptance: read-only customer/operator DNS diagnostics, append-only timestamped history, and bounded periodic worker for NS/TXT domains; CI #733 passed all five jobs at `cf46ecee76d99ecd9c0e28e79e1dad7881c98871`: https://github.com/purple-idiot/Picho/actions/runs/52079373574
-- Next action: implement PH-DOMAIN-09 Brevo sender-domain onboarding exactly as defined above. Keep API credentials separate from SMTP relay credentials; do not automatically authenticate domains or make production DNS changes.
+- PH-DOMAIN-09 acceptance: CI #739 passed all five jobs at `6a8420e37bd7bddf3f168c91388db492106d5731`: https://github.com/purple-idiot/Picho/actions/runs/52080688663. Brevo sender-domain registration, add-only NS DNS preparation, TXT-mode instructions, status refresh persistence and preservation of publication history are accepted. No automatic Brevo authentication or production DNS writes.
+- Next action: implement PH-DOMAIN-10 Standard DMARC policy exactly as defined above. Preserve existing customer policies, tags and reporting destinations; never create duplicate DMARC records.
 - PH-DOMAIN-05 added tenant-scoped record management and audit APIs, Cloudflare record mutation methods, migration 043 and focused validation tests. No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-05.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
