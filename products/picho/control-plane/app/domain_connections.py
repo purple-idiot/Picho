@@ -74,19 +74,51 @@ def create_domain_connection(
                 )
                 if cursor.fetchone() is None:
                     raise LookupError("site_not_found")
-            # Do not create a second ownership record where the legacy website
-            # or mail domain model already claims this hostname.
+            # Legacy website/mail ownership remains a hard conflict.
             cursor.execute(
                 """SELECT 1 FROM picho_domains WHERE hostname=%s
                    UNION ALL
                    SELECT 1 FROM picho_mail_domains WHERE domain_name=%s
-                   UNION ALL
-                   SELECT 1 FROM picho_domain_connections WHERE hostname=%s
                    LIMIT 1""",
-                (domain, domain, domain),
+                (domain, domain),
             )
             if cursor.fetchone() is not None:
                 raise ValueError("domain_already_registered")
+
+            # A removed pending registration is a reusable tombstone. Reactivate
+            # it in place so audit history, an existing Cloudflare zone, and
+            # provider DNS records remain attached and untouched.
+            cursor.execute(
+                """SELECT id,tenant_id,connection_type,status,provider_zone_id
+                   FROM picho_domain_connections WHERE hostname=%s FOR UPDATE""",
+                (domain,),
+            )
+            existing = cursor.fetchone()
+            if existing is not None:
+                if existing["tenant_id"] != tenant_id or existing["status"] != "disabled":
+                    raise ValueError("domain_already_registered")
+                if existing["provider_zone_id"] and existing["connection_type"] != connection_type:
+                    raise ValueError("existing_cloudflare_zone_requires_ns_mode")
+                reactivated_status = (
+                    "awaiting_nameserver_delegation"
+                    if connection_type == "ns" and existing["provider_zone_id"]
+                    else status
+                )
+                cursor.execute(
+                    """UPDATE picho_domain_connections
+                       SET site_id=%s,connection_type=%s,status=%s,verification_token=%s,
+                           provisioning_error=NULL,activation_error=NULL,
+                           activation_checked_at=NULL,updated_at=NOW()
+                       WHERE id=%s
+                       RETURNING id,tenant_id,site_id,hostname,connection_type,status,
+                                 provider_name,provider_zone_id,nameservers,provisioned_at,
+                                 provisioning_attempts,provisioning_error,verification_token,
+                                 activation_error,created_at,updated_at""",
+                    (str(site_id) if site_id else None, connection_type, reactivated_status,
+                     token, str(existing["id"])),
+                )
+                return cursor.fetchone()
+
             cursor.execute(
                 """INSERT INTO picho_domain_connections
                    (id, tenant_id, site_id, hostname, connection_type, status, verification_token)
@@ -108,7 +140,7 @@ def list_domain_connections(tenant_id: str) -> list[dict[str, Any]]:
                           activation_checked_at,activation_error,
                           verification_token,created_at,updated_at
                    FROM picho_domain_connections
-                   WHERE tenant_id=%s ORDER BY created_at DESC""",
+                   WHERE tenant_id=%s AND status <> 'disabled' ORDER BY created_at DESC""",
                 (tenant_id,),
             )
             return list(cursor.fetchall())
@@ -130,6 +162,44 @@ def customer_create_domain_connection(
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(status_code=409, detail="domain_already_registered") from exc
+
+
+
+def remove_domain_connection(connection_id: UUID, tenant_id: str) -> dict[str, object]:
+    """Hide a pending/failed registration without deleting DNS, zones, or audit history."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,status FROM picho_domain_connections
+                   WHERE id=%s AND tenant_id=%s FOR UPDATE""",
+                (str(connection_id), tenant_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise LookupError("domain_connection_not_found")
+            if row["status"] == "active":
+                raise ValueError("active_domain_connection_must_be_disabled_first")
+            if row["status"] != "disabled":
+                cursor.execute(
+                    """UPDATE picho_domain_connections SET status='disabled',updated_at=NOW()
+                       WHERE id=%s AND tenant_id=%s RETURNING id,status""",
+                    (str(connection_id), tenant_id),
+                )
+                row = cursor.fetchone()
+            return {"id": str(row["id"]), "status": row["status"], "removed": True}
+
+
+@router.delete("/api/v1/customer/domain-connections/{connection_id}", tags=["customer domains"])
+def customer_remove_domain_connection(
+    connection_id: UUID, identity: dict = Depends(_customer_identity),
+) -> dict[str, object]:
+    try:
+        return remove_domain_connection(connection_id, identity["tenant_id"])
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="domain_connection_not_found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 
 
 @router.get("/api/v1/customer/domain-connections", tags=["customer domains"])
