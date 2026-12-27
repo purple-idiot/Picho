@@ -1,1 +1,3 @@
 Read-only Axra verification only, with stdin attached.
+
+Connection detail and foreign-key inventory requested; read-only only.
