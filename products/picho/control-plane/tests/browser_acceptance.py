@@ -611,6 +611,7 @@ def main() -> int:
                 customer.locator("tr").filter(has_text=txt_connection_domain).wait_for(state="detached")
                 # Re-adding the same hostname must reactivate the preserved row rather than conflict.
                 customer.locator("#dc-hostname").fill(txt_connection_domain)
+                customer.locator('input[name="dc-type"][value="txt"]').check()
                 with customer.expect_response(
                     lambda response: urlsplit(response.url).path == "/api/v1/customer/domain-connections"
                     and response.request.method == "POST",
