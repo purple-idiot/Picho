@@ -225,6 +225,7 @@ def update_zone_txt_record(
     record_id: str,
     *,
     expected_content: str,
+    expected_name: str,
     content: str,
 ) -> dict[str, Any]:
     """CAS-style update of one TXT record, preserving its Cloudflare metadata.
@@ -235,11 +236,19 @@ def update_zone_txt_record(
     """
     if not zone_id.strip() or not record_id.strip() or not content.strip():
         raise CloudflareError("dns_record_update_invalid")
-    matches = [item for item in list_zone_records(zone_id) if item.get("id") == record_id]
-    if len(matches) != 1:
+    normalized_name = expected_name.strip().rstrip(".").lower()
+    if not normalized_name.startswith("_dmarc.") or not normalized_name:
+        raise CloudflareError("dmarc_record_name_invalid")
+    records = list_zone_records(zone_id)
+    at_owner = [
+        item for item in records
+        if str(item.get("name", "")).rstrip(".").lower() == normalized_name
+    ]
+    matches = [item for item in at_owner if item.get("id") == record_id]
+    if len(at_owner) != 1 or len(matches) != 1:
         raise CloudflareError("dns_record_identity_conflict_requires_manual_review")
     existing = matches[0]
-    if str(existing.get("type", "")).upper() != "TXT":
+    if str(existing.get("type", "")).upper() != "TXT" or str(existing.get("name", "")).rstrip(".").lower() != normalized_name:
         raise CloudflareError("dns_record_type_conflict_requires_manual_review")
     if str(existing.get("content", "")) != expected_content:
         raise CloudflareError("dns_record_changed_requires_manual_review")
