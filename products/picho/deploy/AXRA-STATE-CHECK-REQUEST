@@ -1,3 +1,1 @@
-Read-only Axra verification only, with stdin attached.
-
-Connection detail and foreign-key inventory requested; read-only only.
+Read-only Axra verification after cleanup attempt. Attach stdin explicitly and print all remote execution markers. Do not mutate provider or database state. Preserve all rows and audit records.
