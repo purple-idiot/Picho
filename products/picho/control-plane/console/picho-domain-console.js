@@ -43,8 +43,8 @@
     try{
       const [d,h]=await Promise.all([api("/api/v1/customer/domain-connections/"+encodeURIComponent(id)+"/dns-diagnostics"),api("/api/v1/customer/domain-connections/"+encodeURIComponent(id)+"/dns-diagnostics/history?limit=20")]);
       const checks=(d.checks||[]).map(c=>'<tr><td>'+esc(c.name||c.record_name||c.check)+'</td><td>'+esc(c.status)+'</td><td>'+esc(c.detail||c.message||"")+'</td></tr>').join("");
-      const history=h.map(x=>'<tr><td>'+esc(date(x.created_at))+'</td><td>'+esc(x.overall_status)+'</td><td>'+esc(x.id)+'</td></tr>').join("");
-      out.innerHTML=panel("DNS diagnostics","Read-only inspection; no DNS records are changed.",'<p><b>'+esc(d.domain)+'</b> · '+esc(d.overall_status)+'</p><div class="table-wrap"><table><thead><tr><th>CHECK</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody>'+checks+'</tbody></table></div>')+
+      const history=h.map(x=>'<tr><td>'+esc(date(x.created_at))+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.id)+'</td></tr>').join("");
+      out.innerHTML=panel("DNS diagnostics","Read-only inspection; no DNS records are changed.",'<p><b>'+esc(d.domain)+'</b> · '+esc(d.status)+'</p><div class="table-wrap"><table><thead><tr><th>CHECK</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody>'+checks+'</tbody></table></div>')+
         panel("Diagnostic history","Previous timestamped checks.",'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>STATUS</th><th>RUN</th></tr></thead><tbody>'+history+'</tbody></table></div>')+
         (mode==="records"?await recordsPanel(id):"");
     }catch(e){out.innerHTML='<div class="notice api-error">'+esc(e.message)+'</div>';}
