@@ -5,6 +5,7 @@ from app.dmarc_policy import (
     DEFAULT_DMARC_POLICY,
     DmarcPolicyError,
     ensure_standard_dmarc,
+    inspect_external_dmarc,
     merge_reporting_addresses,
 )
 
@@ -105,6 +106,55 @@ class DmarcPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(DmarcPolicyError, "malformed"):
                 ensure_standard_dmarc("zone-1", "example.com", "v=DMARC1; p=maybe")
         create.assert_not_called()
+
+
+    def test_external_dns_missing_record_returns_customer_instruction_only(self):
+        class MissingResolver:
+            timeout = None
+            lifetime = None
+
+            def resolve(self, name, record_type):
+                import dns.resolver
+                raise dns.resolver.NoAnswer
+
+        with patch("app.dmarc_policy.dns.resolver.Resolver", return_value=MissingResolver()):
+            result = inspect_external_dmarc("example.com")
+        self.assertEqual(result["publication_status"], "customer_action_required")
+        self.assertEqual(result["record_value"], DEFAULT_DMARC_POLICY)
+
+    def test_external_dns_existing_policy_is_merged_without_write(self):
+        class Answer:
+            strings = [b"v=DMARC1; p=reject; rua=mailto:reports@example.org"]
+
+        class MissingResolver:
+            timeout = None
+            lifetime = None
+
+            def resolve(self, name, record_type):
+                return [Answer()]
+
+        with patch("app.dmarc_policy.dns.resolver.Resolver", return_value=MissingResolver()):
+            result = inspect_external_dmarc("example.com")
+        self.assertEqual(result["publication_status"], "customer_action_required")
+        self.assertIn("p=reject", result["record_value"])
+        self.assertIn("mailto:reports@example.org", result["record_value"])
+        self.assertIn("mailto:rua@dmarc.brevo.com", result["record_value"])
+
+    def test_external_dns_multiple_records_are_flagged(self):
+        class Answer:
+            strings = [b"v=DMARC1; p=none", b"v=DMARC1; p=reject"]
+
+        class MissingResolver:
+            timeout = None
+            lifetime = None
+
+            def resolve(self, name, record_type):
+                return [Answer()]
+
+        with patch("app.dmarc_policy.dns.resolver.Resolver", return_value=MissingResolver()):
+            with self.assertRaisesRegex(DmarcPolicyError, "multiple_or_conflicting"):
+                inspect_external_dmarc("example.com")
+
 
 
 if __name__ == "__main__":
