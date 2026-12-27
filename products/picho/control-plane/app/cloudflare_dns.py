@@ -171,3 +171,93 @@ def create_zone(hostname: str) -> dict[str, Any]:
         raise CloudflareError("cloudflare_nameservers_not_available")
     return {"zone_id": zone_id, "name": zone.get("name"), "status": zone.get("status"),
             "nameservers": [str(item).lower() for item in nameservers]}
+
+
+def _zone_request(method: str, zone_id: str, suffix: str = "", payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+    if not token or not zone_id.strip():
+        raise CloudflareError("cloudflare_zone_not_configured")
+    return _request_with_token(token, method, "/zones/" + urllib.parse.quote(zone_id, safe="") + suffix, payload)
+
+
+def _request_with_token(token: str, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(
+        API_BASE + path, data=body, method=method,
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise CloudflareError("cloudflare_api_error:" + str(exc.code)) from exc
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise CloudflareError("cloudflare_api_unavailable") from exc
+    if not result.get("success"):
+        raise CloudflareError("cloudflare_api_rejected_request")
+    return result
+
+
+def list_zone_records(zone_id: str, name: str | None = None) -> list[dict[str, Any]]:
+    """List all DNS records from an explicitly assigned customer zone."""
+    records: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        params = {"per_page": 100, "page": page}
+        if name:
+            params["name"] = name
+        result = _zone_request("GET", zone_id, "/dns_records?" + urllib.parse.urlencode(params))
+        records.extend(result.get("result") or [])
+        info = result.get("result_info") or {}
+        if page >= int(info.get("total_pages", 1)):
+            return records
+        page += 1
+
+
+def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
+    """Create or reuse an exact record in the specified zone; never update/delete."""
+    record_type = str(record.get("type", "")).upper()
+    name = str(record.get("name", "")).strip().rstrip(".").lower()
+    content = str(record.get("content", "")).strip()
+    if record_type not in {"A", "AAAA", "CNAME", "MX", "TXT", "SRV"} or not name:
+        raise CloudflareError("invalid_dns_record")
+    is_srv = record_type == "SRV"
+    if is_srv:
+        data = record.get("data")
+        required = ("service", "proto", "name", "priority", "weight", "port", "target")
+        if not isinstance(data, dict) or any(key not in data for key in required):
+            raise CloudflareError("srv_data_required")
+        if not all(isinstance(data[key], int) and 0 <= data[key] <= 65535 for key in ("priority", "weight", "port")):
+            raise CloudflareError("srv_numeric_fields_invalid")
+        content = ""
+    elif not content:
+        raise CloudflareError("dns_record_content_required")
+    if record_type == "MX" and not isinstance(record.get("priority"), int):
+        raise CloudflareError("mx_priority_required")
+    if record_type != "MX" and "priority" in record:
+        raise CloudflareError("priority_only_valid_for_mx")
+    proxied = bool(record.get("proxied", False))
+    if proxied and record_type not in {"A", "AAAA", "CNAME"}:
+        raise CloudflareError("record_type_cannot_be_proxied")
+    if proxied and (name == "mail" or name.startswith(("mail.", "webmail."))):
+        raise CloudflareError("mail_records_must_be_dns_only")
+    existing = list_zone_records(zone_id, name)
+    for item in existing:
+        if item.get("type") != record_type:
+            continue
+        same = (item.get("data") == record.get("data")) if is_srv else str(item.get("content", "")).strip() == content
+        if same and (record_type != "MX" or item.get("priority") == record["priority"]):
+            return {"created": False, "record": item}
+        raise CloudflareError("dns_record_conflict_requires_manual_review")
+    payload: dict[str, Any] = {
+        "type": record_type, "name": name, "ttl": int(record.get("ttl", 1)),
+        "proxied": proxied,
+    }
+    if is_srv:
+        payload["data"] = record["data"]
+    else:
+        payload["content"] = content
+    if record_type == "MX":
+        payload["priority"] = record["priority"]
+    result = _zone_request("POST", zone_id, "/dns_records", payload)
+    return {"created": True, "record": result.get("result") or {}}
