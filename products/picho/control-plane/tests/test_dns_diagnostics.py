@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import MagicMock, patch
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from app.dns_diagnostics import (
     evaluate_website_route,
     evaluate_delegation,
     overall_dns_status,
+    _lookup_soa_zone,
 )
 from app.main import app
 
@@ -155,6 +157,18 @@ class DomainDnsDiagnosticsTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         diagnose.assert_called_once_with(connection_id)
+
+
+    def test_external_subdomain_uses_its_enclosing_soa_zone(self):
+        rrset = MagicMock()
+        rrset.name = "example.co.in."
+        answer = MagicMock()
+        answer.rrset = rrset
+        resolver = MagicMock()
+        resolver.resolve.return_value = answer
+        with patch("app.dns_diagnostics.dns.resolver.Resolver", return_value=resolver):
+            self.assertEqual(_lookup_soa_zone("www.example.co.in"), "example.co.in")
+        resolver.resolve.assert_called_once_with("www.example.co.in", "SOA")
 
 
 if __name__ == "__main__":

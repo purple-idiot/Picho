@@ -73,6 +73,20 @@ def _lookup_dns(name: str, record_type: str) -> list[str] | None:
         return None
 
 
+
+def _lookup_soa_zone(name: str) -> str | None:
+    """Return the enclosing authoritative zone for an owner, including subdomains."""
+    try:
+        resolver = dns.resolver.Resolver()
+        resolver.timeout = 2.0
+        resolver.lifetime = 5.0
+        answer = resolver.resolve(name, "SOA")
+        return str(answer.rrset.name).rstrip(".").lower()
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return ""
+    except (dns.exception.DNSException, OSError, ValueError):
+        return None
+
 def compare_dns_values(
     expected: list[str] | None, observed: list[str] | None, record_type: str = ""
 ) -> str:
@@ -214,14 +228,26 @@ def _website_check(hostname: str) -> dict[str, Any]:
 
 
 def _delegation_check(domain: dict[str, Any]) -> dict[str, Any]:
-    observed = _lookup_dns(domain["hostname"], "NS")
+    hostname = domain["hostname"]
+    if domain["connection_type"] == "ns":
+        zone_name = hostname
+        observed = _lookup_dns(zone_name, "NS")
+    else:
+        # External TXT connections may be subdomains. Query SOA first to find
+        # their enclosing zone, then inspect that zone's authoritative NS set.
+        zone_name = _lookup_soa_zone(hostname)
+        observed = None if zone_name is None else (
+            [] if not zone_name else _lookup_dns(zone_name, "NS")
+        )
+        if zone_name == "":
+            zone_name = None
     authoritative: bool | None = None
     if observed is not None:
-        if not observed:
+        if not observed or not zone_name:
             authoritative = False
         else:
             try:
-                authoritative = authoritative_soa_seen(domain["hostname"], observed)
+                authoritative = authoritative_soa_seen(zone_name, observed)
             except Exception:
                 authoritative = None
     assigned = [str(value).rstrip(".").lower() for value in (domain.get("nameservers") or [])]
@@ -231,9 +257,9 @@ def _delegation_check(domain: dict[str, Any]) -> dict[str, Any]:
     return {
         "category": "delegation",
         "record_type": "NS/SOA",
-        "record_name": domain["hostname"],
-        "expected": assigned if domain["connection_type"] == "ns" else None,
-        "observed": {"nameservers": observed, "authoritative_soa": authoritative},
+        "record_name": hostname,
+        "expected": assigned if domain["connection_type"] == "ns" else "enclosing zone authority",
+        "observed": {"zone_name": zone_name, "nameservers": observed, "authoritative_soa": authoritative},
         "status": status,
         "detail": {
             "present": "Public nameserver delegation and authoritative SOA response are available.",
