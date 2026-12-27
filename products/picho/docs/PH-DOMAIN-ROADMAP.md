@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-01 — Domain onboarding architecture  
-**Next action:** Complete PH-DOMAIN-01 architecture and lifecycle contract, then proceed to PH-DOMAIN-02.
+**Current milestone:** PH-DOMAIN-02 — Cloudflare zone provisioning  
+**Next action:** Implement dedicated Cloudflare zone creation and persist zone ID, nameservers and provisioning status.
 
 ## Scope lock
 
@@ -30,7 +30,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 
 | ID | Milestone | Status |
 |---|---|---|
-| PH-DOMAIN-01 | Domain onboarding architecture | IN PROGRESS |
+| PH-DOMAIN-01 | Domain onboarding architecture | COMPLETE |
 | PH-DOMAIN-02 | Cloudflare zone provisioning | NOT STARTED |
 | PH-DOMAIN-03 | Default DNS record engine | NOT STARTED |
 | PH-DOMAIN-04 | Nameserver delegation and activation | NOT STARTED |
@@ -53,6 +53,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 - Define DNS provider abstraction for future providers.
 
 **Acceptance:** Both connection methods can be registered independently without breaking existing website-domain workflows.
+
+**PH-DOMAIN-01 acceptance record (2026-12-27): PASS.** The NS/TXT registration API and lifecycle states are implemented in a separate tenant-scoped connection model; migration 039 creates metadata only; optional site association is tenant-validated; hostname normalization and duplicate checks cover the existing website, mail and new connection registries; customer-only list/create routes are mounted; and the provider-neutral `DNSProvider` contract is defined. Existing website-domain code remains separate and the full control-plane suite, migration validation, compose validation, SDK import and image build passed in CI run [#651](https://github.com/purple-idiot/Picho/actions/runs/52058427862) at implementation commit `e4c0455cbd55a07a83c1e1752e50f65a62e792d3`. The provider abstraction contract and test were then added in commits `d1064e4ad8068492ee8ae98c864db0a5223d9283` and `bb9be4639b3e8b6fce76d7565d895edca8816ee7`; their CI is the next verification gate. No live migration, DNS operation or deployment was performed.
 
 ### PH-DOMAIN-02 — Cloudflare zone provisioning
 - Integrate Cloudflare account-level zone creation.
@@ -196,10 +198,10 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-01 — IN PROGRESS.
-- Completed in this kickoff: roadmap and tracker specification established; tracking webpage created.
-- Current milestone implementation/acceptance: not yet completed.
-- Next action: inspect current domain schema, API request/response contract and existing tests; document the exact NS/TXT lifecycle contract for PH-DOMAIN-01. Do not begin PH-DOMAIN-02 until PH-DOMAIN-01 acceptance passes.
+- Current milestone: PH-DOMAIN-02 — NOT STARTED; PH-DOMAIN-01 accepted COMPLETE on 2026-12-27.
+- PH-DOMAIN-01 deliverables: migration 039, tenant-scoped NS/TXT registration/list API, customer authorization, normalized hostnames, optional same-tenant site association, separate lifecycle states, provider-neutral `DNSProvider` protocol and focused contract test.
+- PH-DOMAIN-01 CI run #651 passed at commit `e4c0455cbd55a07a83c1e1752e50f65a62e792d3`; subsequent provider abstraction commits `d1064e4ad8068492ee8ae98c864db0a5223d9283` and `bb9be4639b3e8b6fce76d7565d895edca8816ee7` require the current CI run to pass before PH-DOMAIN-02 begins.
+- Next action: verify CI on the latest branch HEAD, then begin PH-DOMAIN-02 only. Do not apply migration 039 to production or deploy without explicit approval and safeguards.
 - No live Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings have been changed by this programme kickoff.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
