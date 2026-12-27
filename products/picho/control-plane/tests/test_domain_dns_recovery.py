@@ -168,15 +168,15 @@ if __name__ == "__main__":
 
     def test_restore_race_refuses_to_overwrite_and_records_failed_audit(self):
         event_id = uuid4()
-        with patch.object(recovery, "_domain_context", return_value=self.domain), \\
-             patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \\
-             patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[]), \\
+        with patch.object(recovery, "_domain_context", return_value=self.domain), \
+             patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
+             patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[]), \
              patch.object(
                  recovery.cloudflare_dns, "create_zone_record",
                  return_value={"created": False, "record": {"id": "concurrent-record"}},
-             ) as create, \\
-             patch.object(recovery, "_audit_start", return_value=event_id), \\
-             patch.object(recovery, "_audit_finish") as audit_finish, \\
+             ) as create, \
+             patch.object(recovery, "_audit_start", return_value=event_id), \
+             patch.object(recovery, "_audit_finish") as audit_finish, \
              patch.object(recovery, "_sync_managed") as sync:
             with self.assertRaisesRegex(ValueError, "dns_default_restore_race_requires_review"):
                 recovery.restore_customer_dns_defaults(
