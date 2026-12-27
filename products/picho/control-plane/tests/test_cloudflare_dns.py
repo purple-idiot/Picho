@@ -51,9 +51,9 @@ class CloudflareDnsTests(unittest.TestCase):
         import json
 
         payloads = [
-            {"success": true, "result": {"id": "picho-anchor-zone", "account": {"id": "shared-account-id"}}},
-            {"success": true, "result": []},
-            {"success": true, "result": {"id": "customer-zone-id", "name": "customer.example",
+            {"success": True, "result": {"id": "picho-anchor-zone", "account": {"id": "shared-account-id"}}},
+            {"success": True, "result": []},
+            {"success": True, "result": {"id": "customer-zone-id", "name": "customer.example",
                         "status": "pending", "name_servers": [
                             "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]}},
         ]
