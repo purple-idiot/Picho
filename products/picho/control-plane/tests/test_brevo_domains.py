@@ -10,6 +10,7 @@ from app.brevo_domains import (
     normalize_brevo_dns_records,
     _register_or_reuse,
     register_brevo_sender_domain,
+    _merge_provider_dns_status,
 )
 
 
@@ -42,6 +43,14 @@ class BrevoDomainTests(unittest.TestCase):
             {"bad": {"type": "TXT", "host_name": "attacker.net", "value": "x"}},
         )
         self.assertEqual(relative[0]["name"], "attacker.net.example.com")
+
+
+    def test_status_refresh_merge_updates_provider_records_and_preserves_publication(self):
+        publication = [{"name": "example.com", "publication_status": "created", "provider_record_id": "cf-1"}]
+        fresh = [{"name": "example.com", "provider_status": "verified"}]
+        merged = _merge_provider_dns_status({"provider": [{"provider_status": "pending"}], "publication": publication}, fresh)
+        self.assertEqual(merged["provider"], fresh)
+        self.assertEqual(merged["publication"], publication)
 
     def test_registration_uses_get_before_create_for_idempotency(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
