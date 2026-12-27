@@ -54,7 +54,7 @@ def provision_default_records(connection_id: UUID, records: list[DNSRecordInput]
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT id,hostname,connection_type,provider_name,provider_zone_id
+                """SELECT id,tenant_id,hostname,connection_type,provider_name,provider_zone_id
                    FROM picho_domain_connections WHERE id=%s FOR UPDATE""",
                 (str(connection_id),),
             )
@@ -67,6 +67,26 @@ def provision_default_records(connection_id: UUID, records: list[DNSRecordInput]
                 raise ValueError("cloudflare_zone_not_provisioned")
             hostname = domain["hostname"].rstrip(".").lower()
             zone_id = domain["provider_zone_id"]
+            mail_records = [item for item in records if (
+                item.type == "MX" or
+                (item.type == "TXT" and (
+                    item.name.rstrip(".").lower().startswith("_dmarc.") or
+                    "._domainkey." in item.name.rstrip(".").lower() or
+                    (item.content or "").lower().startswith("v=spf1")
+                ))
+            )]
+            if mail_records:
+                if os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() != "true":
+                    raise ValueError("mail_service_not_enabled")
+                if os.getenv("PICHO_MAIL_INBOUND_READY", "false").strip().lower() != "true":
+                    raise ValueError("mail_inbound_readiness_not_approved")
+                cur.execute(
+                    "SELECT status FROM picho_mail_domains WHERE tenant_id=%s AND domain_name=%s",
+                    (domain["tenant_id"], hostname),
+                )
+                mail_domain = cur.fetchone()
+                if not mail_domain or mail_domain["status"] not in ("verified", "active"):
+                    raise ValueError("mail_domain_not_selected_or_verified")
             for item in records:
                 record = item.model_dump(exclude_none=True)
                 name = record["name"].rstrip(".").lower()
