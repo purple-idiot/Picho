@@ -25,6 +25,14 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("dns_publication_status", response.text)
         self.assertIn("TXT-managed · no Brevo integration", response.text)
 
+    def test_operator_domain_console_loads_dns_audit_history(self):
+        response = self.client.get("/picho-domain-console.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("/api/v1/admin/domain-connections/", response.text)
+        self.assertIn("/dns-audit?limit=50", response.text)
+        self.assertIn("DNS change audit", response.text)
+        self.assertIn("error_code", response.text)
+
     def test_static_assets_are_served(self):
         for asset in ("styles.css", "app.js", "picho-api.js", "picho-mail.js", "picho-domain-console.js"):
             with self.subTest(asset=asset):
