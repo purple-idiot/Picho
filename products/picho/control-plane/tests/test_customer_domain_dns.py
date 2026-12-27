@@ -24,9 +24,15 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
 
     def test_txt_domains_cannot_be_managed_through_cloudflare(self):
         row = {**self.domain, "connection_type": "txt", "provider_zone_id": None}
-        with patch.object(manager, "_domain_context", return_value=row):
+        cursor = unittest.mock.MagicMock()
+        cursor.fetchone.return_value = row
+        connection = unittest.mock.MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(manager, "connect", return_value=connection), patch.object(cloudflare_dns, "list_zone_records") as list_records:
             with self.assertRaisesRegex(ValueError, "requires_ns_connection"):
                 manager.list_customer_records(self.connection_id, self.domain["tenant_id"])
+        list_records.assert_not_called()
 
     def test_out_of_zone_record_is_rejected_before_provider_call(self):
         request = manager.DNSRecordInput(type="A", name="outside.other.test", content="192.0.2.10")
