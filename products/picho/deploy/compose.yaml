@@ -557,6 +557,35 @@ services:
     healthcheck:
       disable: true
 
+  domain-activation-worker:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "app.domain_activation_worker"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - picho_data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+
   origin:
     image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
