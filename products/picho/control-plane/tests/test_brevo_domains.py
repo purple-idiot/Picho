@@ -84,23 +84,36 @@ class BrevoDomainTests(unittest.TestCase):
         from app.brevo_domains import _prepare_dns
         context = {"connection_type": "txt", "domain_name": "example.com"}
         records = [{"type": "TXT", "name": "example.com", "value": "brevo-code=abc"}]
-        with patch("app.brevo_domains.cloudflare_dns.create_zone_record") as create:
+        with patch("app.brevo_domains.dmarc_policy.inspect_external_dmarc", return_value={
+            "publication_status": "customer_action_required",
+            "record_name": "_dmarc.example.com",
+            "record_value": "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com",
+        }) as inspect, patch("app.brevo_domains.cloudflare_dns.create_zone_record") as create:
             status, prepared = _prepare_dns(context, records)
         create.assert_not_called()
+        inspect.assert_called_once_with("example.com", None)
         self.assertEqual(status, "instructions_required")
         self.assertEqual(prepared[0]["publication_status"], "customer_action_required")
+        self.assertEqual(prepared[-1]["name"], "_dmarc.example.com")
 
     def test_dns_preparation_adds_only_and_never_updates_existing_records(self):
         from app.brevo_domains import _prepare_dns
-        context = {"connection_type": "ns", "provider_zone_id": "zone-1"}
+        context = {"connection_type": "ns", "domain_name": "example.com", "provider_zone_id": "zone-1"}
         records = [{"type": "TXT", "name": "example.com", "value": "brevo-code=abc"}]
         with patch("app.brevo_domains.cloudflare_dns.create_zone_record", return_value={
             "created": True, "record": {"id": "cf-1"}
-        }) as create:
+        }) as create, patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc", return_value={
+            "publication_status": "created",
+            "record_name": "_dmarc.example.com",
+            "record_value": "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com",
+            "provider_record_id": "dmarc-1",
+        }) as ensure:
             status, prepared = _prepare_dns(context, records)
         create.assert_called_once()
         self.assertEqual(status, "prepared")
         self.assertEqual(prepared[0]["publication_status"], "created")
+        ensure.assert_called_once_with("zone-1", "example.com", None)
+        self.assertEqual(prepared[-1]["publication_status"], "created")
 
 
 if __name__ == "__main__":
