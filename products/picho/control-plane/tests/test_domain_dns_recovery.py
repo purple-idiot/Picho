@@ -79,3 +79,20 @@ class CustomerDNSRecoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_restore_rejects_snapshot_outside_tenant_scope_before_provider_read(self):
+        domain = {
+            "id": str(uuid4()), "tenant_id": str(uuid4()), "hostname": "example.test",
+            "connection_type": "ns", "provider_name": "cloudflare", "provider_zone_id": "zone-1",
+        }
+        foreign_snapshot_id = uuid4()
+        with patch.object(recovery, "_domain_context", return_value=domain), \
+             patch.object(recovery, "_snapshot_rows", return_value=[]) as snapshots, \
+             patch.object(recovery.cloudflare_dns, "list_zone_records") as list_records:
+            with self.assertRaisesRegex(ValueError, "dns_default_snapshot_not_found"):
+                recovery.restore_customer_dns_defaults(
+                    uuid4(), domain["tenant_id"], "customer@example.test", [foreign_snapshot_id]
+                )
+        snapshots.assert_called_once()
+        list_records.assert_not_called()
