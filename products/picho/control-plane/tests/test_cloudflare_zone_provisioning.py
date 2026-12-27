@@ -210,7 +210,7 @@ class DomainProvisioningFailurePersistenceTests(unittest.TestCase):
             def cursor(self): return self.cursor_value
 
         connection = ExistingConnection()
-        with patch.object(domain_connections, "_connect", return_value=connection), \\
+        with patch.object(domain_connections, "_connect", return_value=connection), \
              patch.object(domain_connections.cloudflare_dns, "create_zone") as create_zone:
             result = domain_connections.provision_ns_domain_connection(
                 UUID("00000000-0000-0000-0000-000000000001")
