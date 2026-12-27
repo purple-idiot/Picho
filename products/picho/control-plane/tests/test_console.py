@@ -16,6 +16,15 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("Picho Console", response.text)
         self.assertIn("./app.js", response.text)
 
+    def test_mail_console_loads_persisted_brevo_status_for_both_roles(self):
+        response = self.client.get("/picho-mail.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("/api/v1/customer/mail/brevo-status", response.text)
+        self.assertIn("/api/v1/admin/mail/brevo-status", response.text)
+        self.assertIn("Brevo: not registered", response.text)
+        self.assertIn("dns_publication_status", response.text)
+        self.assertIn("TXT-managed · no Brevo integration", response.text)
+
     def test_static_assets_are_served(self):
         for asset in ("styles.css", "app.js", "picho-api.js", "picho-mail.js", "picho-domain-console.js"):
             with self.subTest(asset=asset):
