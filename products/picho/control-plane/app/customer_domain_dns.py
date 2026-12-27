@@ -4,6 +4,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -68,10 +69,30 @@ def _domain_context(connection_id: UUID, tenant_id: str) -> dict[str, Any]:
     return row
 
 
+def _dns_name(value: Any, *, allow_wildcard: bool = False) -> str:
+    """Normalize and validate an absolute DNS name without accepting empty labels."""
+    if not isinstance(value, str):
+        raise ValueError("dns_hostname_invalid")
+    name = value.strip().rstrip(".").lower()
+    if not name or len(name) > 253:
+        raise ValueError("dns_hostname_invalid")
+    labels = name.split(".")
+    for index, label in enumerate(labels):
+        if allow_wildcard and index == 0 and label == "*":
+            continue
+        if not label or len(label) > 63:
+            raise ValueError("dns_hostname_invalid")
+        if not re.fullmatch(r"[a-z0-9_-]+", label):
+            raise ValueError("dns_hostname_invalid")
+        if label.startswith("-") or label.endswith("-"):
+            raise ValueError("dns_hostname_invalid")
+    return name
+
+
 def _validated_record(request: DNSRecordInput, hostname: str) -> dict[str, Any]:
     record = request.model_dump(exclude_none=True)
-    name = record["name"].strip().rstrip(".").lower()
-    domain = hostname.rstrip(".").lower()
+    name = _dns_name(record["name"], allow_wildcard=True)
+    domain = _dns_name(hostname)
     if name != domain and not name.endswith("." + domain):
         raise ValueError("dns_name_outside_domain_zone")
     record["name"] = name
@@ -82,8 +103,18 @@ def _validated_record(request: DNSRecordInput, hostname: str) -> dict[str, Any]:
         if not isinstance(data, dict) or any(key not in data for key in required):
             raise ValueError("srv_data_required")
         for key in ("priority", "weight", "port"):
-            if not isinstance(data[key], int) or not 0 <= data[key] <= 65535:
+            if type(data[key]) is not int or not 0 <= data[key] <= 65535:
                 raise ValueError("srv_numeric_fields_invalid")
+        for key in ("service", "proto"):
+            if not isinstance(data[key], str) or not re.fullmatch(r"_[a-z0-9-]{1,62}", data[key].lower()):
+                raise ValueError("srv_service_or_protocol_invalid")
+            data[key] = data[key].lower()
+        data_name = _dns_name(data["name"])
+        if data_name != domain and not data_name.endswith("." + domain):
+            raise ValueError("srv_name_outside_domain_zone")
+        target = data["target"]
+        if target != ".":
+            data["target"] = _dns_name(target)
         if "content" in record or "priority" in record:
             raise ValueError("srv_fields_invalid")
     else:
@@ -99,12 +130,19 @@ def _validated_record(request: DNSRecordInput, hostname: str) -> dict[str, Any]:
                     raise ValueError("dns_a_record_requires_ipv4")
             except ValueError as exc:
                 raise ValueError("dns_a_record_requires_ipv4") from exc
-        if kind == "AAAA":
+        elif kind == "AAAA":
             try:
                 if ipaddress.ip_address(content).version != 6:
                     raise ValueError("dns_aaaa_record_requires_ipv6")
             except ValueError as exc:
                 raise ValueError("dns_aaaa_record_requires_ipv6") from exc
+        elif kind in {"CNAME", "MX"}:
+            try:
+                ipaddress.ip_address(content)
+            except ValueError:
+                record["content"] = _dns_name(content)
+            else:
+                raise ValueError("dns_target_requires_hostname")
     if kind == "MX" and not isinstance(record.get("priority"), int):
         raise ValueError("mx_priority_required")
     if kind != "MX" and kind != "SRV" and "priority" in record:
@@ -116,7 +154,6 @@ def _validated_record(request: DNSRecordInput, hostname: str) -> dict[str, Any]:
     if record["proxied"] and (name == "mail." + domain or name == "webmail." + domain):
         raise ValueError("mail_records_must_be_dns_only")
     return record
-
 
 def _audit_start(domain: dict[str, Any], actor: str, action: str, record_id: str | None,
                  record_type: str | None, record_name: str | None,
