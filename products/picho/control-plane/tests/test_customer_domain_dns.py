@@ -127,6 +127,30 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
 
 
 
+    def test_customer_cannot_access_another_tenants_dns_connection(self):
+        validation = patch("app.auth.validate_session")
+        validation.start()
+        client = TestClient(app)
+        tenant_id = str(uuid4())
+        token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id,
+        )
+        headers = {"Authorization": "Bearer " + token}
+        foreign_connection_id = uuid4()
+        try:
+            with patch("app.customer_domain_dns.list_customer_records", side_effect=LookupError("domain_connection_not_found")) as records:
+                response = client.get(
+                    f"/api/v1/customer/domain-connections/{foreign_connection_id}/dns-records",
+                    headers=headers,
+                )
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.json()["detail"], "domain_connection_not_found")
+            records.assert_called_once_with(foreign_connection_id, tenant_id)
+        finally:
+            client.close()
+            validation.stop()
+
     def test_customer_delete_requires_explicit_confirmation(self):
         validation = patch("app.auth.validate_session")
         validation.start()
