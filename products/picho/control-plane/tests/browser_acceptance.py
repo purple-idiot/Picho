@@ -567,7 +567,7 @@ def main() -> int:
                 customer.locator("#domain-connection-form").wait_for(timeout=15000)
                 txt_connection_domain = "txt-" + workspace_slug + ".example.test"
                 customer.locator("#dc-hostname").fill(txt_connection_domain)
-                customer.locator("#dc-type").select_option("txt")
+                customer.locator('input[name="dc-type"][value="txt"]').check()
                 try:
                     with customer.expect_response(
                         lambda response: urlsplit(response.url).path == "/api/v1/customer/domain-connections"
@@ -581,7 +581,7 @@ def main() -> int:
                         valid: form.checkValidity(),
                         validationMessage: form.validationMessage,
                         hostname: form.querySelector('#dc-hostname')?.value,
-                        connectionType: form.querySelector('#dc-type')?.value,
+                        connectionType: form.querySelector('input[name="dc-type"]:checked')?.value,
                         submitSeen: window.__pichoDomainSubmitSeen || false,
                         html: form.outerHTML
                     })""")
@@ -606,7 +606,7 @@ def main() -> int:
 
                 ns_connection_domain = "ns-" + workspace_slug + ".example.test"
                 customer.locator("#dc-hostname").fill(ns_connection_domain)
-                customer.locator("#dc-type").select_option("ns")
+                customer.locator('input[name="dc-type"][value="ns"]').check()
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/domain-connections")
                     and response.request.method == "POST",
@@ -618,6 +618,12 @@ def main() -> int:
                     raise AssertionError("Customer NS domain connection failed: " + ns_connection_response.text())
                 if ns_connection_response.json().get("connection_type") != "ns":
                     raise AssertionError("Customer NS connection returned the wrong DNS mode")
+                ns_customer_row = customer.locator("tr").filter(has_text=ns_connection_domain)
+                ns_customer_row.wait_for(timeout=15000)
+                if not ns_customer_row.locator("[data-domain-provision]").count() and not ns_customer_row.locator("[data-domain-verify-ns]").count():
+                    raise AssertionError("Customer NS onboarding did not expose nameserver provisioning or verification")
+                if ns_customer_row.locator("[data-domain-records]").count():
+                    raise AssertionError("Customer DNS management was exposed before nameserver delegation verification")
 
                 # The operator inventory must show both customer-owned DNS modes without performing provider writes.
                 operator.locator('button[data-page="domain-connections"]').click()
