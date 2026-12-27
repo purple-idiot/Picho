@@ -11,6 +11,23 @@ class CloudflareZoneProvisioningTests(unittest.TestCase):
             with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "cloudflare_account_not_configured"):
                 cloudflare_dns.create_zone("example.test")
 
+    def test_provider_http_error_does_not_expose_cloudflare_token_or_body(self):
+        import urllib.error
+        secret = "cloudflare-secret-test-value"
+        body = ("provider diagnostic " + secret).encode()
+        error = urllib.error.HTTPError(
+            "https://api.cloudflare.com/client/v4/zones", 401, "unauthorized",
+            {}, __import__("io").BytesIO(body),
+        )
+        with patch.dict(os.environ, {
+            "PICHO_CLOUDFLARE_API_TOKEN": secret,
+            "PICHO_CLOUDFLARE_ACCOUNT_ID": "test-account",
+        }), patch("app.cloudflare_dns.urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(cloudflare_dns.CloudflareError) as caught:
+                cloudflare_dns.create_zone("example.test")
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertNotIn("provider diagnostic", str(caught.exception))
+
     def test_zone_name_is_normalized_before_request_validation(self):
         with patch.dict(os.environ, {"PICHO_CLOUDFLARE_API_TOKEN": "test-token", "PICHO_CLOUDFLARE_ACCOUNT_ID": "test-account"}):
             with patch("app.cloudflare_dns.urllib.request.urlopen") as urlopen:
