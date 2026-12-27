@@ -287,3 +287,91 @@ class CustomerNameserverProvisioningApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+
+class CustomerDomainConnectionRemovalApiTests(unittest.TestCase):
+    def setUp(self):
+        self.validation = patch("app.auth.validate_session")
+        self.validation.start()
+        self.client = TestClient(app)
+        self.tenant_id = str(uuid4())
+        token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=self.tenant_id,
+        )
+        self.headers = {"Authorization": "Bearer " + token}
+
+    def tearDown(self):
+        self.client.close()
+        self.validation.stop()
+
+    @patch("app.domain_connections.remove_domain_connection")
+    def test_customer_can_remove_own_pending_domain_registration(self, remove):
+        connection_id = uuid4()
+        remove.return_value = {"id": str(connection_id), "status": "disabled", "removed": True}
+        response = self.client.delete(
+            f"/api/v1/customer/domain-connections/{connection_id}",
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["removed"])
+        remove.assert_called_once_with(connection_id, self.tenant_id)
+
+    def test_customer_domain_removal_requires_customer_identity(self):
+        response = self.client.delete(f"/api/v1/customer/domain-connections/{uuid4()}")
+        self.assertEqual(response.status_code, 401)
+
+    @patch("app.domain_connections.remove_domain_connection", side_effect=ValueError(
+        "active_domain_connection_must_be_disabled_first"
+    ))
+    def test_active_domain_connection_cannot_be_removed(self, remove):
+        response = self.client.delete(
+            f"/api/v1/customer/domain-connections/{uuid4()}",
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "active_domain_connection_must_be_disabled_first")
+
+
+class DomainConnectionReactivationTests(unittest.TestCase):
+    def test_readding_removed_ns_domain_reuses_existing_zone_and_connection(self):
+        connection_id = str(uuid4())
+        tenant_id = str(uuid4())
+        existing = {
+            "id": connection_id, "tenant_id": tenant_id,
+            "connection_type": "ns", "status": "disabled",
+            "provider_zone_id": "existing-cloudflare-zone",
+        }
+        reactivated = {
+            "id": connection_id, "tenant_id": tenant_id, "hostname": "example.test",
+            "connection_type": "ns", "status": "awaiting_nameserver_delegation",
+            "provider_zone_id": "existing-cloudflare-zone",
+            "nameservers": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"],
+        }
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        cursor = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [None, existing, reactivated]
+        with patch("app.domain_connections._connect", return_value=connection):
+            result = create_domain_connection(tenant_id, "example.test", "ns")
+        self.assertEqual(result["id"], connection_id)
+        self.assertEqual(result["status"], "awaiting_nameserver_delegation")
+        self.assertEqual(result["provider_zone_id"], "existing-cloudflare-zone")
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertTrue(any("UPDATE picho_domain_connections" in statement for statement in statements))
+        self.assertFalse(any("DELETE FROM" in statement for statement in statements))
+
+    def test_removed_domain_with_existing_cloudflare_zone_cannot_switch_to_txt(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        cursor = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [
+            None,
+            {"id": str(uuid4()), "tenant_id": str(uuid4()), "connection_type": "ns",
+             "status": "disabled", "provider_zone_id": "existing-cloudflare-zone"},
+        ]
+        with patch("app.domain_connections._connect", return_value=connection):
+            with self.assertRaisesRegex(ValueError, "domain_already_registered"):
+                create_domain_connection(str(uuid4()), "example.test", "txt")
+
