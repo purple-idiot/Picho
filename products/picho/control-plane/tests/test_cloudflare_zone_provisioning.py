@@ -162,7 +162,7 @@ class DomainProvisioningFailurePersistenceTests(unittest.TestCase):
                 return self.cursor_instance
 
         first = RetryConnection()
-        second = RetryConnection(provisioned=True)
+        second = RetryConnection()
         with patch.object(domain_connections, "_connect", side_effect=[first, second]), \
              patch.object(
                  domain_connections.cloudflare_dns, "create_zone",
