@@ -152,6 +152,7 @@ class DomainConnectionApiTests(unittest.TestCase):
         cursor = MagicMock()
         cursor.fetchone.return_value = row
         connection = MagicMock()
+        connection.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         with patch("app.domain_connections._connect", return_value=connection), patch.dict(
             "os.environ", {"PICHO_PUBLIC_BASE_URL": "https://hosting.picho.example"}
