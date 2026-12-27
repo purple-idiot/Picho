@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111c2d">
+<title>PH-DOMAIN · Picho Domain & DNS Tracker</title>
+<style>
+:root{color-scheme:light;--ink:#172235;--muted:#718096;--line:#e7ebf1;--bg:#f5f7fb;--nav:#111c2d;--blue:#496fe2;--green:#218866;--amber:#a87521}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,-apple-system,"Segoe UI",sans-serif}.shell{max-width:1120px;margin:auto;padding:28px 20px 56px}.top{display:flex;justify-content:space-between;gap:20px;align-items:center;margin-bottom:24px}.brand{font-weight:800;font-size:21px;letter-spacing:-.7px}.brand span{color:var(--blue)}.branch{font-size:12px;color:var(--muted);margin-top:5px}.pill{border-radius:30px;background:#fff3d9;color:var(--amber);padding:7px 11px;font-size:11px;font-weight:700}.hero{background:var(--nav);color:#fff;border-radius:16px;padding:25px;margin-bottom:18px}.eyebrow{font-size:10px;letter-spacing:1.6px;color:#aab8ce;font-weight:700}.hero h1{font-size:clamp(24px,4vw,34px);margin:8px 0}.hero p{color:#c0cada;line-height:1.6;max-width:720px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:20px}.stat{background:#1c2a3f;border:1px solid #34435a;border-radius:10px;padding:13px}.stat b{display:block;font-size:21px}.stat small{color:#aab8ce}.panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:19px;margin-top:15px}.panel h2{font-size:16px;margin:0 0 12px}.rules{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rule{border:1px solid var(--line);border-radius:10px;padding:14px}.rule h3{font-size:13px;margin:0 0 8px}.rule p{font-size:12px;line-height:1.55;color:var(--muted);margin:0}.milestones{display:grid;grid-template-columns:1fr 1fr;gap:10px}.milestone{border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;gap:12px;align-items:flex-start}.number{width:35px;height:35px;flex:0 0 35px;border-radius:9px;background:#eef2ff;color:#405fc5;display:grid;place-items:center;font-size:11px;font-weight:800}.milestone.current{border-color:#9ab0ff;background:#f8faff}.milestone h3{font-size:13px;margin:0 0 5px}.milestone p{font-size:11px;color:var(--muted);margin:0;line-height:1.45}.status{display:inline-block;margin-top:9px;border-radius:20px;padding:4px 8px;background:#f0f2f5;color:#657388;font-size:9px;font-weight:800;letter-spacing:.5px}.status.progress{background:#eaf0ff;color:#3d5fc9}.status.done{background:#e8f6ef;color:var(--green)}.checkpoint{background:#f8faff;border:1px solid #dbe4ff;border-radius:10px;padding:15px;font-size:12px;line-height:1.65}.checkpoint code{word-break:break-word}.actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}.btn{border:1px solid #dce3ec;border-radius:8px;background:#fff;color:#334155;padding:10px 13px;font-weight:650;font-size:11px;text-decoration:none;cursor:pointer}.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.foot{font-size:10px;color:#8a96a8;margin-top:20px;line-height:1.6}ul{padding-left:18px;color:var(--muted);font-size:12px;line-height:1.7}
+@media(max-width:700px){.shell{padding:18px 12px 40px}.stats{grid-template-columns:1fr 1fr}.milestones,.rules{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.hero{padding:19px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<header class="top"><div><div class="brand">picho<span>.</span> / PH-DOMAIN</div><div class="branch">purple-idiot/Picho · feature/picho-hosting</div></div><span class="pill">PROGRAMME IN PROGRESS</span></header>
+<section class="hero">
+<div class="eyebrow">CUSTOMER DOMAIN & DNS MANAGEMENT</div>
+<h1>PH-DOMAIN milestone tracker</h1>
+<p>Approved twelve-milestone delivery plan. This page tracks the Git-backed programme state. The roadmap document is the authoritative source for scope, acceptance criteria and continuation.</p>
+<div class="stats">
+<div class="stat"><b>12</b><small>Approved milestones</small></div>
+<div class="stat"><b>01</b><small>Current milestone</small></div>
+<div class="stat"><b>0</b><small>Accepted complete</small></div>
+<div class="stat"><b>NS / TXT</b><small>Two DNS paths</small></div>
+</div>
+</section>
+<section class="panel">
+<h2>Two onboarding models</h2>
+<div class="rules">
+<div class="rule"><h3>NS · Picho-managed DNS</h3><p>Picho creates the dedicated Cloudflare zone, provisions defaults, supplies nameservers and monitors delegation. Customer manages records through Picho.</p></div>
+<div class="rule"><h3>TXT · External DNS</h3><p>Picho issues and verifies the ownership TXT challenge only. Customer and their DNS provider retain DNS management, propagation and DNS security responsibility. No Cloudflare zone or Brevo automation.</p></div>
+</div>
+</section>
+<section class="panel">
+<h2>Milestone progress</h2>
+<div class="milestones">
+<article class="milestone current"><div class="number">01</div><div><h3>Domain onboarding architecture</h3><p>Connection type, lifecycle states, tenant ownership, uniqueness and provider abstraction.</p><span class="status progress">IN PROGRESS</span></div></article>
+<article class="milestone"><div class="number">02</div><div><h3>Cloudflare zone provisioning</h3><p>Dedicated zone, nameservers, persisted state, idempotency and safe failure handling.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">03</div><div><h3>Default DNS record engine</h3><p>Website and selected mail defaults; supported record types and provisioned-record tracking.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">04</div><div><h3>Nameserver delegation and activation</h3><p>Delegation checks, Cloudflare activation, propagation and lifecycle status.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">05</div><div><h3>Customer DNS record manager</h3><p>Tenant-scoped list, add, edit, delete, validation and audit history.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">06</div><div><h3>Default DNS restoration and recovery</h3><p>Preview, explicit restore, selective recovery and preservation of unrelated records.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">07</div><div><h3>External DNS / TXT verification</h3><p>External-provider ownership verification and customer DNS instructions only.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">08</div><div><h3>DNS diagnostics and health monitoring</h3><p>Missing records, SPF/DKIM/DMARC checks, propagation and actionable diagnostics.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">09</div><div><h3>Brevo sender-domain onboarding</h3><p>Mail-enabled NS domains, API registration, domain-specific DNS instructions and status.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">10</div><div><h3>Standard DMARC policy</h3><p>Brevo reporting, safe merge, policy preservation and conflict handling.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">11</div><div><h3>Customer and operator consoles</h3><p>Complete lifecycle views, customer DNS controls, integration status and diagnostics.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">12</div><div><h3>Security, integration and acceptance</h3><p>Tenant isolation, failure/retry tests, backup/rollback and independent acceptance.</p><span class="status">NOT STARTED</span></div></article>
+</div>
+</section>
+<section class="panel">
+<h2>Continuation checkpoint</h2>
+<div class="checkpoint"><b>Current:</b> PH-DOMAIN-01 — IN PROGRESS.<br><b>Completed:</b> Roadmap and tracking page established.<br><b>Next:</b> Inspect current domain schema, API contract and tests; define the exact NS/TXT lifecycle contract. Do not start PH-DOMAIN-02 until PH-DOMAIN-01 acceptance passes.<br><b>Guardrails:</b> Work only on <code>feature/picho-hosting</code>. Keep <code>main</code> untouched. No production DNS/customer-data changes without required safeguards and authorisation.<br><b>Source of truth:</b> <code>products/picho/docs/PH-DOMAIN-ROADMAP.md</code>.</div>
+<div class="actions">
+<a class="btn primary" href="https://github.com/purple-idiot/Picho/blob/feature/picho-hosting/products/picho/docs/PH-DOMAIN-ROADMAP.md">Open Git roadmap</a>
+<a class="btn" href="https://github.com/purple-idiot/Picho/tree/feature/picho-hosting">Open working branch</a>
+<button class="btn" id="copy-checkpoint" type="button">Copy resume instruction</button>
+</div>
+</section>
+<p class="foot">Tracker status is maintained in Git, not browser storage. After each accepted milestone, update the roadmap status and continuation checkpoint, then update this page in the same branch commit. No milestones or scope items may be added without explicit approval.</p>
+</main>
+<script>
+document.getElementById("copy-checkpoint").addEventListener("click",async()=>{const t="Resume PH-DOMAIN from products/picho/docs/PH-DOMAIN-ROADMAP.md. Verify feature/picho-hosting and latest HEAD. Current milestone PH-DOMAIN-01 is IN PROGRESS. Complete its architecture/lifecycle contract and acceptance before PH-DOMAIN-02. No scope additions, no main changes, and no production DNS/customer-data mutations without safeguards and explicit authorization.";const b=document.getElementById("copy-checkpoint");try{await navigator.clipboard.writeText(t);b.textContent="Copied";}catch(e){b.textContent="Copy unavailable";}});
+</script>
+</body>
+</html>
