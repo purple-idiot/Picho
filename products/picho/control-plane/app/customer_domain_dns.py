@@ -46,6 +46,10 @@ class DNSRecordInput(BaseModel):
     priority: int | None = Field(default=None, ge=0, le=65535)
 
 
+class DeleteDNSRecordRequest(BaseModel):
+    confirm: bool = Field(description="Must be true to confirm DNS record deletion.")
+
+
 def _domain_context(connection_id: UUID, tenant_id: str) -> dict[str, Any]:
     with connect() as db:
         with db.cursor() as cur:
@@ -272,8 +276,10 @@ def customer_update_dns_record(connection_id: UUID, record_id: str, request: DNS
 
 
 @router.delete("/api/v1/customer/domain-connections/{connection_id}/dns-records/{record_id}")
-def customer_delete_dns_record(connection_id: UUID, record_id: str,
+def customer_delete_dns_record(connection_id: UUID, record_id: str, request: DeleteDNSRecordRequest,
                                identity: dict = Depends(_customer)) -> dict[str, Any]:
+    if not request.confirm:
+        raise HTTPException(422, "dns_record_deletion_confirmation_required")
     try:
         return delete_customer_record(connection_id, identity["tenant_id"], identity["sub"], record_id)
     except LookupError as exc:
