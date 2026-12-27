@@ -5,6 +5,7 @@ on:
     branches: [feature/picho-hosting]
     paths:
       - "products/picho/deploy/MAIL-PREFLIGHT-REQUEST"
+      - ".github/workflows/picho-mail-preflight.yml"
 
 concurrency:
   group: picho-vm-mail-preflight
@@ -365,4 +366,74 @@ jobs:
           echo "SAFETY: no registrar settings or DNS records changed; only Picho activation-check state was refreshed"
 
           echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
+          REMOTE
+
+      - name: Create and verify axra.co.in Cloudflare zone (explicit request only)
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          request="$deploy/MAIL-PREFLIGHT-REQUEST"
+          grep -Fq "LIVE Cloudflare zone creation and verification authorized for axra.co.in" "$request"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          python3 - "$env_file" <<'PY'
+          import json, pathlib, sys, urllib.parse, urllib.request, urllib.error
+          values = {}
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              if not line or line.lstrip().startswith("#") or "=" not in line: continue
+              k, v = line.split("=", 1); values[k.strip()] = v.strip().strip('"').strip("'")
+          token = values.get("PICHO_CLOUDFLARE_API_TOKEN", "")
+          anchor = values.get("PICHO_CLOUDFLARE_ZONE_ID", "")
+          account = values.get("PICHO_CLOUDFLARE_ACCOUNT_ID", "")
+          if not token or not anchor: raise SystemExit("ZONE_CREATE=blocked (Cloudflare credentials incomplete)")
+          base = "https://api.cloudflare.com/client/v4"
+          def call(method, path, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(base + path, data=data, method=method,
+                  headers={"Authorization":"Bearer "+token,"Accept":"application/json","Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as r: return json.loads(r.read().decode())
+              except urllib.error.HTTPError as e:
+                  try: payload=json.loads(e.read().decode())
+                  except Exception: payload={}
+                  errors=payload.get("errors") or []
+                  detail="; ".join(str(x.get("code",""))+":"+str(x.get("message","")) for x in errors) or "HTTP "+str(e.code)
+                  raise RuntimeError(detail[:500])
+          anchor_data=call("GET","/zones/"+urllib.parse.quote(anchor))
+          if not anchor_data.get("success"): raise SystemExit("ZONE_CREATE=blocked (anchor-zone authentication rejected)")
+          if not account: account=(anchor_data.get("result") or {}).get("account",{}).get("id","")
+          if not account: raise SystemExit("ZONE_CREATE=blocked (shared Cloudflare account could not be derived)")
+          query=urllib.parse.urlencode({"name":"axra.co.in","account.id":account,"per_page":50})
+          listing=call("GET","/zones?"+query)
+          if not listing.get("success"): raise SystemExit("ZONE_CREATE=blocked (account-scoped zone listing rejected)")
+          matches=[z for z in (listing.get("result") or []) if str(z.get("name","")).lower()=="axra.co.in"]
+          if matches:
+              zone=matches[0]; print("ZONE_CREATE=already_exists_no_mutation")
+          else:
+              created=call("POST","/zones",{"name":"axra.co.in","account":{"id":account},"type":"full"})
+              if not created.get("success"):
+                  errs=created.get("errors") or []
+                  raise SystemExit("ZONE_CREATE=failed "+json.dumps(errs, separators=(",",":"))[:500])
+              zone=created.get("result") or {}
+              print("ZONE_CREATE=success")
+          zone_id=zone.get("id","")
+          if not zone_id: raise SystemExit("ZONE_VERIFY=failed (Cloudflare returned no zone ID)")
+          verified=call("GET","/zones/"+urllib.parse.quote(zone_id))
+          if not verified.get("success"): raise SystemExit("ZONE_VERIFY=failed (GET after create rejected)")
+          result=verified.get("result") or {}
+          if str(result.get("name","")).lower()!="axra.co.in": raise SystemExit("ZONE_VERIFY=failed (returned zone name mismatch)")
+          print("ZONE_VERIFY=success")
+          print("ZONE_NAME="+str(result.get("name")))
+          print("ZONE_STATUS="+str(result.get("status","unknown")))
+          print("ZONE_NAMESERVERS="+",".join(result.get("name_servers") or []))
+          PY
           REMOTE
