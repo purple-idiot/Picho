@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -113,7 +113,7 @@ class CustomerDNSRecoveryTests(unittest.TestCase):
     def test_missing_record_restore_recreates_record_and_repoints_snapshot(self):
         restored = {"id": "replacement-record", **recovery._snapshot_record(self.row)}
         event_id = uuid4()
-        db = __import__("unittest").mock.MagicMock()
+        db = MagicMock()\n        db.__enter__.return_value = db
         with patch.object(recovery, "_domain_context", return_value=self.domain), \
              patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
              patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[]), \
