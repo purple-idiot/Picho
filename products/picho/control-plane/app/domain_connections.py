@@ -95,7 +95,7 @@ def create_domain_connection(
             )
             existing = cursor.fetchone()
             if existing is not None:
-                if existing["tenant_id"] != tenant_id or existing["status"] != "disabled":
+                if str(existing["tenant_id"]) != str(tenant_id) or existing["status"] != "disabled":
                     raise ValueError("domain_already_registered")
                 if existing["provider_zone_id"] and existing["connection_type"] != connection_type:
                     raise ValueError("existing_cloudflare_zone_requires_ns_mode")
