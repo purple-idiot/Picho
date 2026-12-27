@@ -83,3 +83,71 @@ class PerDomainCloudflareRecordTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _DomainCursor:
+    def __init__(self, connection_type="ns"):
+        self.connection_type = connection_type
+        self.statements = []
+        self.fetchone_calls = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, query, params=None):
+        self.statements.append((query, params))
+
+    def fetchone(self):
+        self.fetchone_calls += 1
+        return {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "tenant_id": "tenant-1",
+            "hostname": "example.test",
+            "connection_type": self.connection_type,
+            "provider_name": "cloudflare",
+            "provider_zone_id": "zone-1",
+        }
+
+
+class _DomainConnection:
+    def __init__(self, connection_type="ns"):
+        self.cursor_instance = _DomainCursor(connection_type)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def cursor(self):
+        return self.cursor_instance
+
+
+class DomainDNSProvisioningTests(unittest.TestCase):
+    def test_txt_domain_never_calls_cloudflare(self):
+        from app import domain_dns
+        from uuid import UUID
+        from pydantic import TypeAdapter
+
+        db = _DomainConnection("txt")
+        record = domain_dns.DNSRecordInput(type="A", name="www.example.test", content="192.0.2.10")
+        with patch.object(domain_dns, "connect", return_value=db):
+            with patch.object(cloudflare_dns, "create_zone_record") as create:
+                with self.assertRaisesRegex(ValueError, "requires_ns_connection"):
+                    domain_dns.provision_default_records(UUID("00000000-0000-0000-0000-000000000001"), [record])
+        create.assert_not_called()
+
+    def test_record_outside_customer_zone_is_rejected(self):
+        from app import domain_dns
+        from uuid import UUID
+
+        db = _DomainConnection("ns")
+        record = domain_dns.DNSRecordInput(type="A", name="www.other.test", content="192.0.2.10")
+        with patch.object(domain_dns, "connect", return_value=db):
+            with patch.object(cloudflare_dns, "create_zone_record") as create:
+                with self.assertRaisesRegex(ValueError, "outside_domain_zone"):
+                    domain_dns.provision_default_records(UUID("00000000-0000-0000-0000-000000000001"), [record])
+        create.assert_not_called()
