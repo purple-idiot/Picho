@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import current_identity
 from app.mail_admin import connect, customer
-from app import cloudflare_dns
+from app import cloudflare_dns, dmarc_policy
 
 router = APIRouter(tags=["Brevo sender domains"])
 BREVO_API = "https://api.brevo.com/v3"
@@ -159,15 +159,47 @@ def _domain_context(domain_id: UUID, tenant_id: str) -> dict[str, Any]:
 
 
 def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tuple[str, list[dict[str, Any]]]:
-    """Add-only preparation for NS zones; TXT mode receives instructions only."""
+    """Prepare Brevo records and the standard DMARC policy without unsafe overwrites."""
+    domain_name = context["domain_name"].strip().rstrip(".").lower()
+    dmarc_owner = "_dmarc." + domain_name
+    provider_dmarc = [
+        record for record in records
+        if record.get("type") == "TXT" and record.get("name") == dmarc_owner
+    ]
+    other_records = [record for record in records if record not in provider_dmarc]
+
     if context["connection_type"] == "txt":
-        return "instructions_required", [
+        results = [
             {**record, "publication_status": "customer_action_required"}
-            for record in records
+            for record in other_records
         ]
+        if len(provider_dmarc) > 1:
+            return "conflict", results + [{
+                "type": "TXT", "name": dmarc_owner,
+                "publication_status": "conflict_requires_review",
+                "error_code": "dmarc_multiple_provider_records_requires_review",
+            }]
+        try:
+            dmarc_result = dmarc_policy.inspect_external_dmarc(
+                domain_name,
+                provider_dmarc[0]["value"] if provider_dmarc else None,
+            )
+            results.append({
+                "type": "TXT", "name": dmarc_owner,
+                "value": dmarc_result["record_value"],
+                "publication_status": dmarc_result["publication_status"],
+            })
+        except dmarc_policy.DmarcPolicyError as exc:
+            return "conflict", results + [{
+                "type": "TXT", "name": dmarc_owner,
+                "publication_status": "conflict_requires_review",
+                "error_code": str(exc),
+            }]
+        return "instructions_required", results
+
     results: list[dict[str, Any]] = []
     has_conflict = False
-    for record in records:
+    for record in other_records:
         try:
             outcome = cloudflare_dns.create_zone_record(
                 context["provider_zone_id"],
@@ -188,6 +220,34 @@ def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tupl
             has_conflict = True
             results.append({
                 **record,
+                "publication_status": "conflict_requires_review",
+                "error_code": str(exc),
+            })
+
+    if len(provider_dmarc) > 1:
+        has_conflict = True
+        results.append({
+            "type": "TXT", "name": dmarc_owner,
+            "publication_status": "conflict_requires_review",
+            "error_code": "dmarc_multiple_provider_records_requires_review",
+        })
+    else:
+        try:
+            dmarc_result = dmarc_policy.ensure_standard_dmarc(
+                context["provider_zone_id"],
+                domain_name,
+                provider_dmarc[0]["value"] if provider_dmarc else None,
+            )
+            results.append({
+                "type": "TXT", "name": dmarc_owner,
+                "value": dmarc_result["record_value"],
+                "publication_status": dmarc_result["publication_status"],
+                "provider_record_id": dmarc_result.get("provider_record_id"),
+            })
+        except (dmarc_policy.DmarcPolicyError, cloudflare_dns.CloudflareError) as exc:
+            has_conflict = True
+            results.append({
+                "type": "TXT", "name": dmarc_owner,
                 "publication_status": "conflict_requires_review",
                 "error_code": str(exc),
             })
