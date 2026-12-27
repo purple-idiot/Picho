@@ -1,7 +1,9 @@
-"""Cloudflare DNS integration for operator-managed Picho zones.
+"""Cloudflare DNS integration for Picho-managed customer zones.
 
-This adapter is deliberately additive: it can inspect and create records, but it
-never edits or deletes existing DNS records. Conflicts require operator review.
+Default provisioning remains additive and conflict-safe. Customer record updates
+and deletions are exposed only through the tenant-scoped manager, which resolves
+the zone from an authenticated customer's domain connection before calling this
+adapter with that explicit zone ID.
 """
 from __future__ import annotations
 
