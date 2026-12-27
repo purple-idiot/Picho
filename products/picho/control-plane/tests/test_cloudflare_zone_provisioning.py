@@ -108,7 +108,7 @@ class DomainProvisioningFailurePersistenceTests(unittest.TestCase):
 
         self.assertTrue(connection.committed)
         self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["_http_error"], "cloudflare_zone_provisioning_failed")
+        self.assertEqual(result["_http_error"], "domain_setup_temporarily_unavailable")
         self.assertTrue(any("status='failed'" in query for query, _ in connection.cursor_instance.statements))
     
     def test_failed_zone_provisioning_can_be_retried_without_duplicate_state(self):
