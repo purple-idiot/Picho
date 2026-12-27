@@ -331,6 +331,60 @@ jobs:
               print("BREVO_SMTP_AUTH=failed (" + type(exc).__name__ + ")")
               raise SystemExit(1)
           PY
+          echo "PREFLIGHT: Brevo domain-management API (read-only GET; key and response bodies never printed)"
+          python3 - "$env_file" <<'PY'
+          import json, pathlib, sys, urllib.error, urllib.parse, urllib.request
+          values = {}
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              if not line or line.lstrip().startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              values[key.strip()] = value.strip().strip('"').strip("'")
+          key = values.get("PICHO_BREVO_API_KEY", "").strip()
+          print("PICHO_BREVO_API_KEY=" + ("present" if key else "missing-or-empty"))
+          if not key:
+              print("BREVO_DOMAIN_API=not-tested (API key missing)")
+              raise SystemExit(0)
+          base = "https://api.brevo.com/v3/senders/domains/"
+          auth_ok = False
+          for domain in ("apsire.co.in", "axra.co.in"):
+              request = urllib.request.Request(
+                  base + urllib.parse.quote(domain, safe=""),
+                  headers={"api-key": key, "Accept": "application/json"},
+                  method="GET",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      data = json.loads(response.read().decode("utf-8"))
+                  if not isinstance(data, dict):
+                      print("BREVO_DOMAIN_" + domain.upper().replace(".", "_") + "=invalid-response")
+                      continue
+                  auth_ok = True
+                  print("BREVO_DOMAIN_" + domain.upper().replace(".", "_") + "=found")
+                  print("BREVO_DOMAIN_VERIFIED=" + str(data.get("verified") is True).lower())
+                  print("BREVO_DOMAIN_AUTHENTICATED=" + str(data.get("authenticated") is True).lower())
+                  records = data.get("dns_records")
+                  print("BREVO_DOMAIN_DNS_RECORD_COUNT=" + str(len(records) if isinstance(records, (list, dict)) else 0))
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      print("BREVO_DOMAIN_" + domain.upper().replace(".", "_") + "=not-registered")
+                  elif exc.code in (401, 403):
+                      print("BREVO_DOMAIN_API=authentication-rejected")
+                      raise SystemExit(1)
+                  elif exc.code == 429:
+                      print("BREVO_DOMAIN_API=rate-limited")
+                      raise SystemExit(1)
+                  else:
+                      print("BREVO_DOMAIN_API=http-error-" + str(exc.code))
+                      raise SystemExit(1)
+              except Exception as exc:
+                  print("BREVO_DOMAIN_API=failed (" + type(exc).__name__ + ")")
+                  raise SystemExit(1)
+          if auth_ok:
+              print("BREVO_DOMAIN_API=authenticated")
+          else:
+              print("BREVO_DOMAIN_API=no-domain-found; API key validity not conclusively established by domain lookups")
+          PY
           echo "PREFLIGHT: mail relay configuration presence (values never printed)"
           for key in PICHO_POSTFIX_RELAY_HOST PICHO_POSTFIX_RELAY_PORT PICHO_POSTFIX_RELAY_MODE PICHO_POSTFIX_RELAY_USERNAME PICHO_POSTFIX_RELAY_PASSWORD PICHO_EMAIL_SMTP_HOST PICHO_EMAIL_SMTP_PORT PICHO_EMAIL_SMTP_USERNAME PICHO_EMAIL_SMTP_PASSWORD PICHO_EMAIL_FROM PICHO_SUPPORT_EMAIL; do
             if grep -qE "^${key}=.+" "$env_file"; then echo "$key=present"; else echo "$key=missing-or-empty"; fi
