@@ -25,6 +25,12 @@ def _customer(identity: dict = Depends(current_identity)) -> dict:
     return identity
 
 
+def _operator(identity: dict = Depends(current_identity)) -> dict:
+    if identity.get("role") != "operator":
+        raise HTTPException(status_code=403, detail="operator_account_required")
+    return identity
+
+
 def connect():
     return psycopg.connect(
         host=os.getenv("PGHOST", "127.0.0.1"),
@@ -325,6 +331,45 @@ def customer_delete_dns_record(connection_id: UUID, record_id: str, request: Del
         raise HTTPException(409, str(exc)) from exc
     except cloudflare_dns.CloudflareError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+def list_operator_dns_audit(connection_id: UUID, limit: int = 100) -> list[dict[str, Any]]:
+    """Read DNS change history and provider failure codes for operator review."""
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM picho_domain_connections WHERE id=%s",
+                (str(connection_id),),
+            )
+            if cur.fetchone() is None:
+                raise LookupError("domain_connection_not_found")
+            cur.execute(
+                """SELECT a.id,a.tenant_id,t.name AS tenant_name,d.hostname,
+                          a.actor_identifier,a.action,a.provider_record_id,a.record_type,
+                          a.record_name,a.before_record,a.after_record,a.outcome,
+                          a.error_code,a.created_at,a.completed_at
+                   FROM picho_domain_dns_audit a
+                   JOIN picho_domain_connections d
+                     ON d.id=a.domain_connection_id AND d.tenant_id=a.tenant_id
+                   LEFT JOIN picho_tenants t ON t.id=a.tenant_id
+                   WHERE a.domain_connection_id=%s
+                   ORDER BY a.created_at DESC LIMIT %s""",
+                (str(connection_id), limit),
+            )
+            return list(cur.fetchall())
+
+
+@router.get("/api/v1/admin/domain-connections/{connection_id}/dns-audit")
+def operator_read_dns_audit(
+    connection_id: UUID, limit: int = 100,
+    identity: dict = Depends(_operator),
+) -> list[dict[str, Any]]:
+    if limit < 1 or limit > 200:
+        raise HTTPException(status_code=422, detail="limit_out_of_range")
+    try:
+        return list_operator_dns_audit(connection_id, limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/api/v1/customer/domain-connections/{connection_id}/dns-audit")
