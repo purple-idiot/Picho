@@ -23,6 +23,10 @@ class CustomerDNSRecoveryTests(unittest.TestCase):
             "proxied": False,
             "priority": None,
         }
+        self.domain = {
+            "id": str(uuid4()), "tenant_id": str(uuid4()), "hostname": "example.test",
+            "connection_type": "ns", "provider_name": "cloudflare", "provider_zone_id": "zone-1",
+        }
 
     def test_classifies_unchanged_modified_missing_and_conflict(self):
         expected = recovery._snapshot_record(self.row)
@@ -35,19 +39,15 @@ class CustomerDNSRecoveryTests(unittest.TestCase):
         self.assertEqual(recovery._classify(self.row, [conflict])[0], "conflict")
 
     def test_restore_refuses_conflict_before_any_provider_write(self):
-        domain = {
-            "id": str(uuid4()), "tenant_id": str(uuid4()), "hostname": "example.test",
-            "connection_type": "ns", "provider_name": "cloudflare", "provider_zone_id": "zone-1",
-        }
         conflict = {"id": "customer-record", **recovery._snapshot_record(self.row)}
-        with patch.object(recovery, "_domain_context", return_value=domain), \
+        with patch.object(recovery, "_domain_context", return_value=self.domain), \
              patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
              patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[conflict]), \
              patch.object(recovery.cloudflare_dns, "update_zone_record") as update, \
              patch.object(recovery.cloudflare_dns, "create_zone_record") as create:
             with self.assertRaisesRegex(ValueError, "conflict_requires_manual_review"):
                 recovery.restore_customer_dns_defaults(
-                    uuid4(), domain["tenant_id"], "customer@example.test", [self.snapshot_id]
+                    uuid4(), self.domain["tenant_id"], "customer@example.test", [self.snapshot_id]
                 )
         update.assert_not_called()
         create.assert_not_called()
@@ -76,23 +76,62 @@ class CustomerDNSRecoveryTests(unittest.TestCase):
             client.close()
             validation.stop()
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_restore_rejects_snapshot_outside_tenant_scope_before_provider_read(self):
-        domain = {
-            "id": str(uuid4()), "tenant_id": str(uuid4()), "hostname": "example.test",
-            "connection_type": "ns", "provider_name": "cloudflare", "provider_zone_id": "zone-1",
-        }
         foreign_snapshot_id = uuid4()
-        with patch.object(recovery, "_domain_context", return_value=domain), \
+        with patch.object(recovery, "_domain_context", return_value=self.domain), \
              patch.object(recovery, "_snapshot_rows", return_value=[]) as snapshots, \
              patch.object(recovery.cloudflare_dns, "list_zone_records") as list_records:
             with self.assertRaisesRegex(ValueError, "dns_default_snapshot_not_found"):
                 recovery.restore_customer_dns_defaults(
-                    uuid4(), domain["tenant_id"], "customer@example.test", [foreign_snapshot_id]
+                    uuid4(), self.domain["tenant_id"], "customer@example.test", [foreign_snapshot_id]
                 )
         snapshots.assert_called_once()
         list_records.assert_not_called()
+
+    def test_modified_record_restore_records_successful_audit_lifecycle(self):
+        current = {"id": "active-record", **recovery._snapshot_record(self.row), "content": "192.0.2.20"}
+        restored = {"id": "active-record", **recovery._snapshot_record(self.row)}
+        event_id = uuid4()
+        with patch.object(recovery, "_domain_context", return_value=self.domain), \
+             patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
+             patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[current]), \
+             patch.object(recovery.cloudflare_dns, "update_zone_record", return_value=restored) as update, \
+             patch.object(recovery, "_audit_start", return_value=event_id) as audit_start, \
+             patch.object(recovery, "_audit_finish") as audit_finish, \
+             patch.object(recovery, "_sync_managed") as sync:
+            result = recovery.restore_customer_dns_defaults(
+                uuid4(), self.domain["tenant_id"], "customer@example.test", [self.snapshot_id]
+            )
+        self.assertEqual(result["restored"], 1)
+        audit_start.assert_called_once_with(
+            self.domain, self.snapshot_id, "customer@example.test", "active-record", current
+        )
+        audit_finish.assert_called_once_with(event_id, "succeeded", restored)
+        update.assert_called_once()
+        sync.assert_called_once_with(self.domain, "active-record", restored)
+
+    def test_failed_provider_restore_records_failed_audit_lifecycle(self):
+        current = {"id": "active-record", **recovery._snapshot_record(self.row), "content": "192.0.2.20"}
+        event_id = uuid4()
+        with patch.object(recovery, "_domain_context", return_value=self.domain), \
+             patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
+             patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[current]), \
+             patch.object(
+                 recovery.cloudflare_dns, "update_zone_record",
+                 side_effect=recovery.cloudflare_dns.CloudflareError("provider_unavailable"),
+             ), \
+             patch.object(recovery, "_audit_start", return_value=event_id), \
+             patch.object(recovery, "_audit_finish") as audit_finish, \
+             patch.object(recovery, "_sync_managed") as sync:
+            with self.assertRaisesRegex(recovery.cloudflare_dns.CloudflareError, "provider_unavailable"):
+                recovery.restore_customer_dns_defaults(
+                    uuid4(), self.domain["tenant_id"], "customer@example.test", [self.snapshot_id]
+                )
+        audit_finish.assert_called_once_with(
+            event_id, "failed", error_code="provider_unavailable"
+        )
+        sync.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
