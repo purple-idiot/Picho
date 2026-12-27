@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import dns.exception
+import dns.resolver
+
 from app import cloudflare_dns
 
 DEFAULT_DMARC_POLICY = "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com"
@@ -92,6 +95,47 @@ def merge_reporting_addresses(existing_value: str, required_uris: list[str]) -> 
     return "; ".join(output)
 
 
+
+def _new_policy_value(required_uris: list[str]) -> str:
+    if required_uris == [DEFAULT_REPORTING_URI]:
+        return DEFAULT_DMARC_POLICY
+    return "v=DMARC1; p=none; rua=" + ",".join(required_uris)
+
+
+def inspect_external_dmarc(
+    domain_name: str,
+    provider_value: str | None = None,
+) -> dict[str, str]:
+    """Read public external DNS and return customer instructions without writing."""
+    owner = "_dmarc." + domain_name.strip().rstrip(".").lower()
+    resolver = dns.resolver.Resolver()
+    resolver.timeout = 2.0
+    resolver.lifetime = 5.0
+    try:
+        answers = resolver.resolve(owner, "TXT")
+        values = [b"".join(item.strings).decode("utf-8", "replace") for item in answers]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        values = []
+    except (dns.exception.DNSException, OSError, ValueError) as exc:
+        raise DmarcPolicyError("dmarc_dns_lookup_unavailable_requires_review") from exc
+
+    required_uris = _required_reporting_uris(provider_value)
+    if not values:
+        return {
+            "publication_status": "customer_action_required",
+            "record_name": owner,
+            "record_value": _new_policy_value(required_uris),
+        }
+    if len(values) != 1:
+        raise DmarcPolicyError("dmarc_multiple_or_conflicting_records_requires_review")
+    merged = merge_reporting_addresses(values[0], required_uris)
+    return {
+        "publication_status": "already_configured" if merged == values[0] else "customer_action_required",
+        "record_name": owner,
+        "record_value": merged,
+    }
+
+
 def ensure_standard_dmarc(
     zone_id: str,
     domain_name: str,
@@ -115,8 +159,7 @@ def ensure_standard_dmarc(
             outcome = cloudflare_dns.create_zone_record(zone_id, {
                 "type": "TXT",
                 "name": owner,
-                "content": DEFAULT_DMARC_POLICY if required_uris == [DEFAULT_REPORTING_URI]
-                           else "v=DMARC1; p=none; rua=" + ",".join(required_uris),
+                "content": _new_policy_value(required_uris),
                 "ttl": 1,
                 "proxied": False,
             })
