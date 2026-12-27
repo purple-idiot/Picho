@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS picho_domain_dns_default_snapshots (
     domain_connection_id UUID NOT NULL REFERENCES picho_domain_connections(id) ON DELETE CASCADE,
     provider_name TEXT NOT NULL,
     provider_record_id TEXT NOT NULL,
+    active_provider_record_id TEXT NOT NULL,
     record_type TEXT NOT NULL CHECK (record_type IN ('A','AAAA','CNAME','MX','TXT','SRV')),
     record_name TEXT NOT NULL,
     record_content TEXT,
