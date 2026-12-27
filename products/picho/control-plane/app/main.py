@@ -19,6 +19,7 @@ from app.domain_dns import router as domain_dns_router
 from app.domain_activation import router as domain_activation_router
 from app.customer_domain_dns import router as customer_domain_dns_router
 from app.domain_dns_recovery import router as domain_dns_recovery_router
+from app.dns_diagnostics import router as dns_diagnostics_router
 from app.mail_admin import router as mail_router
 from app.mail_dns import router as mail_dns_router
 from app import cloudflare_dns
@@ -1321,6 +1322,7 @@ app.include_router(domain_dns_router)
 app.include_router(domain_activation_router)
 app.include_router(customer_domain_dns_router)
 app.include_router(domain_dns_recovery_router)
+app.include_router(dns_diagnostics_router)
 app.include_router(mail_router)
 app.include_router(mail_dns_router)
 
