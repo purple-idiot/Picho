@@ -213,6 +213,45 @@ class BrevoDomainTests(unittest.TestCase):
         config.assert_not_called()
 
 
+    def test_saved_status_inventory_is_read_only_and_tenant_scoped(self):
+        from datetime import datetime, timezone
+        from app.brevo_domains import _saved_brevo_status_rows
+        row = {
+            "domain_id": uuid4(), "domain_name": "example.com",
+            "registration_status": "registered", "verified": True,
+            "authenticated": False, "dns_publication_status": "prepared",
+            "updated_at": datetime(2026, 12, 27, tzinfo=timezone.utc),
+        }
+
+        class Cursor:
+            def __init__(self):
+                self.query = ""
+                self.params = None
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params):
+                self.query, self.params = query, params
+            def fetchall(self): return [row]
+
+        class Database:
+            def __init__(self): self.cursor_value = Cursor()
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return self.cursor_value
+
+        db = Database()
+        with patch("app.brevo_domains.connect", return_value=db):
+            result = _saved_brevo_status_rows("tenant-1")
+        self.assertEqual(result[0]["domain_name"], "example.com")
+        self.assertEqual(result[0]["registration_status"], "registered")
+        self.assertTrue(result[0]["verified"])
+        self.assertFalse(result[0]["authenticated"])
+        self.assertEqual(result[0]["dns_publication_status"], "prepared")
+        self.assertIn("d.connection_type='ns'", db.cursor_value.query)
+        self.assertIn("m.tenant_id=%s", db.cursor_value.query)
+        self.assertEqual(db.cursor_value.params, ("tenant-1",))
+
+
 
 if __name__ == "__main__":
     unittest.main()
