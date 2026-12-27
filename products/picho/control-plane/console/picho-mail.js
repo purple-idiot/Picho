@@ -25,7 +25,7 @@
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading Picho Mail…</div></div>';
     try{
-      const [domains,boxes,aliases,settings,hostingDomains,domainConnections]=await Promise.all([
+      const [domains,boxes,aliases,settings,hostingDomains,domainConnections,brevoStatuses]=await Promise.all([
         api("/api/v1/customer/mail/domains"),api("/api/v1/customer/mail/mailboxes"),
         api("/api/v1/customer/mail/aliases"),api("/api/v1/customer/mail/settings"),
         api("/api/v1/customer/domains"),api("/api/v1/customer/domain-connections"),
@@ -61,7 +61,7 @@
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading mail operations…</div></div>';
     try{
-      const [overview,jobs,audit,domains,boxes,complaints,alerts,domainConnections]=await Promise.all([
+      const [overview,jobs,audit,domains,boxes,complaints,alerts,domainConnections,brevoStatuses]=await Promise.all([
         api("/api/v1/admin/mail/overview"),api("/api/v1/admin/mail/provisioning-jobs?limit=50"),
         api("/api/v1/admin/mail/audit?limit=50"),api("/api/v1/admin/mail/domains?limit=100"),
         api("/api/v1/admin/mail/mailboxes?limit=100"),api("/api/v1/admin/mail/complaints?limit=50"),
