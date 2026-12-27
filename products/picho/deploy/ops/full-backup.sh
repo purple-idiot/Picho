@@ -4,7 +4,7 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-COMPOSE=(docker compose --project-directory "${PICHO_FULL_BACKUP_PROJECT_DIR:-$DEPLOY_DIR}" -f "${PICHO_FULL_BACKUP_COMPOSE_FILE:-$DEPLOY_DIR/compose.yaml}")
+COMPOSE=(docker compose --project-name "${PICHO_FULL_BACKUP_PROJECT_NAME:-picho}" --project-directory "${PICHO_FULL_BACKUP_PROJECT_DIR:-$DEPLOY_DIR}" -f "${PICHO_FULL_BACKUP_COMPOSE_FILE:-$DEPLOY_DIR/compose.yaml}")
 STAGING_DIR="${PICHO_FULL_BACKUP_STAGING_DIR:-/var/lib/picho-full-backup}"
 RESTIC_TAG="picho-full-platform"
 STOPPED=0
