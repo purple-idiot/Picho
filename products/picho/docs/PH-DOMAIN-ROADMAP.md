@@ -40,7 +40,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | COMPLETE — ACCEPTED |
 | PH-DOMAIN-09 | Brevo sender-domain onboarding | COMPLETE — ACCEPTED |
 | PH-DOMAIN-10 | Standard DMARC policy | COMPLETE — ACCEPTED |
-| PH-DOMAIN-11 | Customer console and operator console | IN PROGRESS |
+| PH-DOMAIN-11 | Customer console and operator console | COMPLETE — ACCEPTED |
 | PH-DOMAIN-12 | Security, integration testing and independent acceptance | NOT STARTED |
 
 ## Milestone definitions and acceptance criteria
@@ -208,6 +208,8 @@ Operator experience:
 - View audit events and integration failures.
 
 **Acceptance:** Both consoles expose the complete domain lifecycle with correct tenant permissions.
+
+**PH-DOMAIN-11 acceptance record (2026-12-27): PASS — ACCEPTED.** The customer console exposes NS/TXT domain registration, TXT ownership instructions and verification, NS nameserver and activation visibility, tenant-scoped diagnostics and history, NS-managed Cloudflare DNS record create/edit/delete with explicit deletion confirmation, DNS change audit, and mail integration status with Brevo actions restricted to NS-managed domains. The operator console exposes cross-tenant domain inventory, Cloudflare zone and nameserver state, NS provisioning/retry and activation checks, diagnostics and history, persisted Brevo status, and DNS change audit details including tenant, actor, outcome and provider error code. Customer DNS record operations remain tenant-scoped; the operator audit endpoint is operator-only and scoped to the selected domain. Existing website-domain workflows remain separate. CI run [#794](https://github.com/purple-idiot/Picho/actions/runs/52089077873) passed all five jobs at commit `7191b207d230b573af7045fcd238d61c1c190821`: control-plane tests, Compose validation, SDK import, PostgreSQL migration/browser acceptance, and immutable image build/publish. Browser acceptance exercised TXT and NS customer registration, TXT instructions, operator inventory and the operator DNS audit panel. No production DNS, customer records, database or deployment settings were changed.
 
 ### PH-DOMAIN-12 — Security, integration testing and independent acceptance
 - Tenant isolation and authorization testing.
