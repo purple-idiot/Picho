@@ -67,6 +67,25 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(result, existing)
         request.assert_not_called()
 
+    def test_provider_http_error_does_not_expose_brevo_key_or_body(self):
+        import io
+        import os
+        import urllib.error
+        from app.brevo_domains import _brevo_request
+
+        secret = "brevo-secret-test-value"
+        error = urllib.error.HTTPError(
+            "https://api.brevo.com/v3/senders/domains", 401, "unauthorized",
+            {}, io.BytesIO(("provider diagnostic " + secret).encode()),
+        )
+        with patch.dict(os.environ, {"PICHO_BREVO_API_KEY": secret}), \
+             patch("app.brevo_domains.urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(BrevoError) as caught:
+                _brevo_request("GET", "/senders/domains/example.test")
+        self.assertEqual(str(caught.exception), "brevo_api_authentication_failed")
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertNotIn("provider diagnostic", str(caught.exception))
+
     def test_registration_rejects_api_errors_without_exposing_provider_body(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("brevo_api_authentication_failed", 401)):
             with self.assertRaises(BrevoError) as caught:
