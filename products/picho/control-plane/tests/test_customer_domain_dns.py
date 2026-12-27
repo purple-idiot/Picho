@@ -153,5 +153,61 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
             validation.stop()
 
 
+    def test_operator_dns_audit_is_domain_scoped_and_includes_tenant_context(self):
+        event = {
+            "id": str(uuid4()), "tenant_id": self.domain["tenant_id"],
+            "tenant_name": "Customer A", "hostname": "example.test",
+            "action": "update", "outcome": "failed",
+            "error_code": "cloudflare_rate_limited",
+        }
+        cursor = unittest.mock.MagicMock()
+        cursor.fetchone.return_value = {"id": str(self.connection_id)}
+        cursor.fetchall.return_value = [event]
+        connection = unittest.mock.MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(manager, "connect", return_value=connection):
+            result = manager.list_operator_dns_audit(self.connection_id, 50)
+        self.assertEqual(result, [event])
+        self.assertEqual(cursor.execute.call_args_list[0].args[1], (str(self.connection_id),))
+        self.assertEqual(cursor.execute.call_args_list[1].args[1], (str(self.connection_id), 50))
+        self.assertIn("picho_domain_dns_audit", cursor.execute.call_args_list[1].args[0])
+        self.assertIn("picho_tenants", cursor.execute.call_args_list[1].args[0])
+
+    def test_operator_dns_audit_route_is_operator_only(self):
+        validation = patch("app.auth.validate_session")
+        validation.start()
+        client = TestClient(app)
+        connection_id = uuid4()
+        operator_token = issue_access_token(
+            "operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes",
+        )
+        customer_token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=str(uuid4()),
+        )
+        try:
+            with patch("app.customer_domain_dns.list_operator_dns_audit", return_value=[]) as audit:
+                operator_response = client.get(
+                    f"/api/v1/admin/domain-connections/{connection_id}/dns-audit",
+                    headers={"Authorization": "Bearer " + operator_token},
+                )
+                self.assertEqual(operator_response.status_code, 200)
+                audit.assert_called_once_with(connection_id, 100)
+                customer_response = client.get(
+                    f"/api/v1/admin/domain-connections/{connection_id}/dns-audit",
+                    headers={"Authorization": "Bearer " + customer_token},
+                )
+                self.assertEqual(customer_response.status_code, 403)
+                self.assertEqual(client.get(
+                    f"/api/v1/admin/domain-connections/{connection_id}/dns-audit?limit=201",
+                    headers={"Authorization": "Bearer " + operator_token},
+                ).status_code, 422)
+        finally:
+            client.close()
+            validation.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
