@@ -61,7 +61,7 @@ def _domain_context(connection_id: UUID, tenant_id: str) -> dict[str, Any]:
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT id,tenant_id,hostname,connection_type,provider_name,provider_zone_id
+                """SELECT id,tenant_id,hostname,connection_type,status,provider_name,provider_zone_id
                    FROM picho_domain_connections WHERE id=%s AND tenant_id=%s""",
                 (str(connection_id), tenant_id),
             )
@@ -72,6 +72,8 @@ def _domain_context(connection_id: UUID, tenant_id: str) -> dict[str, Any]:
         raise ValueError("dns_management_requires_ns_connection")
     if row["provider_name"] != "cloudflare" or not row["provider_zone_id"]:
         raise ValueError("cloudflare_zone_not_provisioned")
+    if row["status"] != "active":
+        raise ValueError("nameserver_delegation_not_verified")
     return row
 
 
