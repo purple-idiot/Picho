@@ -163,5 +163,36 @@ class DomainConnectionApiTests(unittest.TestCase):
         self.assertFalse(result["picho_dns_writes"])
 
 
+    @patch("app.domain_connections._connect")
+    def test_operator_can_list_domain_connection_inventory(self, connect):
+        operator_token = issue_access_token(
+            "operator@example.test", "operator",
+            "test-only-secret-with-at-least-32-bytes",
+        )
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [{
+            "id": str(uuid4()), "tenant_id": str(uuid4()),
+            "hostname": "example.test", "connection_type": "ns",
+            "status": "awaiting_nameserver_delegation", "tenant_name": "Example",
+        }]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connect.return_value = connection
+        response = self.client.get(
+            "/api/v1/admin/domain-connections",
+            headers={"Authorization": "Bearer " + operator_token},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["hostname"], "example.test")
+        self.assertEqual(response.json()[0]["tenant_name"], "Example")
+
+    def test_customer_cannot_read_operator_domain_inventory(self):
+        response = self.client.get(
+            "/api/v1/admin/domain-connections", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 403)
+
+
 if __name__ == "__main__":
     unittest.main()
