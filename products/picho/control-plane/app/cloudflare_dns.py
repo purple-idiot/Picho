@@ -130,7 +130,7 @@ def create_zone(hostname: str) -> dict[str, Any]:
     token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
     account_id = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
     if not token:
-        raise CloudflareError("cloudflare_api_token_not_configured")
+        raise CloudflareError("cloudflare_account_not_configured")
     name = hostname.strip().rstrip(".").lower()
     if not name or len(name) > 253:
         raise CloudflareError("invalid_zone_name")
