@@ -232,10 +232,6 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
             client.close()
             validation.stop()
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_dns_management_is_blocked_until_nameserver_delegation_is_active(self):
         row = {**self.domain, "status": "awaiting_nameserver_delegation"}
         cursor = unittest.mock.MagicMock()
@@ -248,4 +244,8 @@ if __name__ == "__main__":
             with self.assertRaisesRegex(ValueError, "nameserver_delegation_not_verified"):
                 manager.list_customer_records(self.connection_id, self.domain["tenant_id"])
         list_records.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
 
