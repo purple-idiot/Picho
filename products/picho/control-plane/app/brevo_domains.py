@@ -283,6 +283,12 @@ def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) ->
         raise HTTPException(status, exc.code) from exc
 
 
+def _merge_provider_dns_status(saved_dns_records: Any, records: list[dict[str, str]]) -> dict[str, Any]:
+    """Refresh Brevo's view while preserving the independent DNS publication history."""
+    current = saved_dns_records if isinstance(saved_dns_records, dict) else {}
+    return {**current, "provider": records}
+
+
 def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
     domain_name = context["domain_name"].strip().rstrip(".").lower()
@@ -295,6 +301,7 @@ def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> 
                 cur.execute(
                     """UPDATE picho_brevo_sender_domains
                        SET verified=%s,authenticated=%s,
+                           dns_records=jsonb_set(COALESCE(dns_records,'{}'::jsonb),'{provider}',%s::jsonb,true),
                            registration_status='registered',updated_by=%s,updated_at=NOW()
                        WHERE tenant_id=%s AND mail_domain_id=%s
                        RETURNING id,brevo_domain_id,provider_domain_name,verified,authenticated,
@@ -302,7 +309,7 @@ def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> 
                     (
                         provider_response.get("verified") is True,
                         provider_response.get("authenticated") is True,
-                        actor, tenant_id, str(domain_id),
+                        json.dumps(records), actor, tenant_id, str(domain_id),
                     ),
                 )
                 saved = cur.fetchone()
