@@ -54,7 +54,7 @@ def provision_default_records(connection_id: UUID, records: list[DNSRecordInput]
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT id,tenant_id,hostname,connection_type,provider_name,provider_zone_id
+                """SELECT id,tenant_id,hostname,connection_type,status,provider_name,provider_zone_id
                    FROM picho_domain_connections WHERE id=%s FOR UPDATE""",
                 (str(connection_id),),
             )
@@ -65,6 +65,8 @@ def provision_default_records(connection_id: UUID, records: list[DNSRecordInput]
                 raise ValueError("dns_provisioning_requires_ns_connection")
             if domain["provider_name"] != "cloudflare" or not domain["provider_zone_id"]:
                 raise ValueError("cloudflare_zone_not_provisioned")
+            if domain["status"] != "active":
+                raise ValueError("nameserver_delegation_not_verified")
             hostname = domain["hostname"].rstrip(".").lower()
             zone_id = domain["provider_zone_id"]
             mail_records = [item for item in records if (
