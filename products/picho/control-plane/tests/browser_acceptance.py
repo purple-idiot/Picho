@@ -106,6 +106,16 @@ def main() -> int:
                 browser = playwright.chromium.launch(headless=True)
                 context = browser.new_context()
                 customer = context.new_page()
+                browser_page_errors: list[str] = []
+                browser_console_errors: list[str] = []
+                browser_failed_requests: list[str] = []
+                browser_requests: list[str] = []
+                customer.on("pageerror", lambda error: browser_page_errors.append(str(error)))
+                customer.on("console", lambda message: browser_console_errors.append(message.text) if message.type == "error" else None)
+                customer.on("requestfailed", lambda request: browser_failed_requests.append(
+                    f"{request.method} {request.url}: {request.failure}"
+                ))
+                customer.on("request", lambda request: browser_requests.append(f"{request.method} {request.url}"))
                 customer.add_init_script(
                     """(() => {
                       const originalFetch = window.fetch.bind(window);
@@ -558,13 +568,31 @@ def main() -> int:
                 txt_connection_domain = "txt-" + workspace_slug + ".example.test"
                 customer.locator("#dc-hostname").fill(txt_connection_domain)
                 customer.locator("#dc-type").select_option("txt")
-                with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domain-connections")
-                    and response.request.method == "POST",
-                    timeout=30000,
-                ) as txt_connection_info:
-                    customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
-                txt_connection_response = txt_connection_info.value
+                try:
+                    with customer.expect_response(
+                        lambda response: urlsplit(response.url).path == "/api/v1/customer/domain-connections"
+                        and response.request.method == "POST",
+                        timeout=30000,
+                    ) as txt_connection_info:
+                        customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
+                    txt_connection_response = txt_connection_info.value
+                except Exception as exc:
+                    form_diagnostics = customer.locator("#domain-connection-form").evaluate("""form => ({
+                        valid: form.checkValidity(),
+                        validationMessage: form.validationMessage,
+                        hostname: form.querySelector('#dc-hostname')?.value,
+                        connectionType: form.querySelector('#dc-type')?.value,
+                        submitSeen: window.__pichoDomainSubmitSeen || false,
+                        html: form.outerHTML
+                    })""")
+                    raise AssertionError(
+                        "TXT domain registration POST was not observed. "
+                        + "form=" + str(form_diagnostics)
+                        + " page_errors=" + str(browser_page_errors)
+                        + " console_errors=" + str(browser_console_errors)
+                        + " failed_requests=" + str(browser_failed_requests)
+                        + " recent_requests=" + str(browser_requests[-30:])
+                    ) from exc
                 if txt_connection_response.status != 201:
                     raise AssertionError("Customer TXT domain connection failed: " + txt_connection_response.text())
                 txt_connection = txt_connection_response.json()
