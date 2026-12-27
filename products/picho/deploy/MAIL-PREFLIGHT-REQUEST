@@ -10,3 +10,5 @@ PH-DOMAIN-12 live activation verification: for existing test domain apsire.co.in
 Post-deployment PH-DOMAIN-12 activation verification for deployed release ac10bac37d6aab7be7aa7a9a2ac38c9a58232947.
 
 LIVE Cloudflare zone creation and verification authorized for axra.co.in. Create the zone in the existing shared Cloudflare account only if it does not already exist, then verify it with a follow-up GET. Do not change apsire.co.in or any existing DNS records, and do not modify customer data, services, containers, volumes, databases or backups.
+
+Retry live Cloudflare zone creation and separate verification for axra.co.in after operator updated the existing token permissions. Do not change existing zones or DNS records.
