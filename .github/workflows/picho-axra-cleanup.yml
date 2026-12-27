@@ -1,0 +1,154 @@
+name: Picho — Axra exact-resource cleanup
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-CLEANUP-REQUEST"
+      - ".github/workflows/picho-axra-cleanup.yml"
+
+concurrency:
+  group: picho-axra-exact-axra-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Back up, inventory and clean only exact Axra provider resources
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          backup_dir="$HOME/picho-safety-backups/axra-lifecycle"
+          install -d -m 700 "$backup_dir"
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+          backup="$backup_dir/picho-pre-axra-cleanup-$stamp.dump"
+          tmp="$backup.tmp"
+          trap 'rm -f -- "$tmp"' EXIT
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T db pg_dump -U picho -d picho --format=custom --no-owner --no-acl > "$tmp"
+          test -s "$tmp"
+          chmod 600 "$tmp"
+          mv -T "$tmp" "$backup"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T db pg_restore --list < "$backup" >/dev/null
+          echo "AXRA_CLEANUP_BACKUP=verified"
+
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          import os, json, urllib.request, urllib.error, urllib.parse
+          import psycopg
+          from psycopg.rows import dict_row
+          from app import cloudflare_dns
+          domain = "axra.co.in"
+          db = psycopg.connect(host=os.getenv("PGHOST","db"), port=int(os.getenv("PGPORT","5432")),
+              dbname=os.getenv("PGDATABASE","picho"), user=os.getenv("PGUSER","picho"),
+              password=os.getenv("PGPASSWORD",""), row_factory=dict_row)
+          with db, db.cursor() as cur:
+              cur.execute("""
+                SELECT table_name,column_name FROM information_schema.columns
+                WHERE table_schema='public' AND column_name IN
+                ('hostname','domain_name','domain','email','provider_zone_id')
+                ORDER BY table_name,column_name
+              """)
+              cols=cur.fetchall()
+              counts=[]
+              for x in cols:
+                  t=x["table_name"]; col=x["column_name"]
+                  if col not in ("hostname","domain_name","domain"): continue
+                  cur.execute('SELECT count(*) AS n FROM "'+t+'" WHERE lower("'+col+'")=%s',(domain,))
+                  n=cur.fetchone()["n"]
+                  if n: counts.append({"table":t,"column":col,"count":n})
+              print("AXRA_DB_EXACT_DOMAIN_ROWS="+json.dumps(counts,sort_keys=True))
+              cur.execute("""
+                SELECT count(*) AS n FROM picho_customers
+                WHERE lower(email)=lower(%s)
+              """,("axra-mail-test@picho.invalid",))
+              print("AXRA_TEST_CUSTOMER_COUNT="+str(cur.fetchone()["n"]))
+              cur.execute("SELECT count(*) AS n FROM picho_tenants WHERE lower(slug)=%s",("axra-mail-test",))
+              print("AXRA_TEST_TENANT_COUNT="+str(cur.fetchone()["n"]))
+          db.close()
+
+          # Brevo: GET exact sender domain, delete only if present, then verify absence.
+          key=os.getenv("PICHO_BREVO_API_KEY","").strip()
+          if key:
+              url="https://api.brevo.com/v3/senders/domains/"+urllib.parse.quote(domain,safe="")
+              def brevo(method):
+                  req=urllib.request.Request(url,method=method,headers={"api-key":key,"Accept":"application/json"})
+                  try:
+                      with urllib.request.urlopen(req,timeout=20) as res: return res.status
+                  except urllib.error.HTTPError as e: return e.code
+              status=brevo("GET")
+              print("AXRA_BREVO_BEFORE="+str(status))
+              if status==200:
+                  deleted=brevo("DELETE")
+                  print("AXRA_BREVO_DELETE_HTTP="+str(deleted))
+                  after=brevo("GET")
+                  print("AXRA_BREVO_AFTER="+str(after))
+                  if after!=404: raise SystemExit("axra_brevo_delete_not_verified")
+              elif status==404: print("AXRA_BREVO_AFTER=404")
+              else: raise SystemExit("axra_brevo_inventory_failed")
+          else:
+              print("AXRA_BREVO=not_configured")
+
+          # Cloudflare: list exact zone in the configured account, then use guarded delete.
+          token=os.getenv("PICHO_CLOUDFLARE_API_TOKEN","").strip()
+          account=os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID","").strip()
+          anchor=os.getenv("PICHO_CLOUDFLARE_ZONE_ID","").strip()
+          if not token: raise SystemExit("axra_cloudflare_not_configured")
+          headers={"Authorization":"Bearer "+token,"Accept":"application/json"}
+          def cf(path):
+              req=urllib.request.Request("https://api.cloudflare.com/client/v4"+path,headers=headers)
+              with urllib.request.urlopen(req,timeout=20) as res: return json.loads(res.read())
+          if not account:
+              anchor_obj=cf("/zones/"+urllib.parse.quote(anchor,safe=""))["result"]
+              account=(anchor_obj.get("account") or {}).get("id","")
+          if not account: raise SystemExit("axra_cloudflare_account_unresolved")
+          q=urllib.parse.urlencode({"name":domain,"account.id":account,"per_page":50})
+          found=cf("/zones?"+q).get("result",[])
+          exact=[z for z in found if z.get("name","").lower()==domain]
+          if len(exact)>1: raise SystemExit("axra_cloudflare_zone_ambiguous")
+          if exact:
+              zone_id=exact[0]["id"]
+              print("AXRA_CLOUDFLARE_ZONE=exact-match")
+              cloudflare_dns.delete_zone(zone_id,domain)
+              print("AXRA_CLOUDFLARE_DELETE=accepted")
+              try:
+                  cf("/zones/"+urllib.parse.quote(zone_id,safe=""))
+                  raise SystemExit("axra_cloudflare_delete_not_verified")
+              except urllib.error.HTTPError as e:
+                  if e.code!=404: raise
+              print("AXRA_CLOUDFLARE_AFTER=404")
+          else:
+              print("AXRA_CLOUDFLARE_AFTER=absent")
+          PY
+          REMOTE
