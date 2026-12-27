@@ -184,7 +184,7 @@ jobs:
               records = data.get("result") or []
               for record in records:
                   name = record.get("name", "")
-                  if name == "aspire.co.in" or name.endswith(".aspire.co.in"):
+                  if name == "apsire.co.in" or name.endswith(".apsire.co.in"):
                       print("DNS_RECORD " + str(record.get("type")) + " " + name + " proxied=" + str(record.get("proxied", False)))
               count += len(records)
               info = data.get("result_info") or {}
@@ -211,7 +211,13 @@ jobs:
           echo "PREFLIGHT: existing Picho mail-domain/mailbox state (read-only, no tenant identifiers)"
           db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
           if [[ -n "$db_id" ]]; then
-            docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off -c "BEGIN READ ONLY; SELECT domain_name,status,dns_status,dkim_status FROM picho_mail_domains WHERE lower(domain_name)=lower('\\''apsire.co.in'\\''); SELECT d.domain_name,b.local_part,b.status,b.quota_bytes FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id WHERE lower(d.domain_name)=lower('\\''apsire.co.in'\\'') AND b.status NOT IN ('\\''deleted'\\'','\\''deleting'\\'') ORDER BY b.local_part; SELECT status,action,count(*) FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains d ON d.id=(j.payload->>'\\''domain_id'\\'')::uuid WHERE lower(d.domain_name)=lower('\\''apsire.co.in'\\'') GROUP BY status,action ORDER BY status,action; ROLLBACK;"' || echo "MAIL_DB_DIAGNOSTIC=unavailable (schema, database, or query error)"
+            docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off' <<'SQL' || echo "MAIL_DB_DIAGNOSTIC=unavailable (schema, database, or query error)"
+          BEGIN READ ONLY;
+          SELECT domain_name,status,dns_status,dkim_status FROM picho_mail_domains WHERE lower(domain_name)='apsire.co.in';
+          SELECT d.domain_name,b.local_part,b.status,b.quota_bytes FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id WHERE lower(d.domain_name)='apsire.co.in' AND b.status NOT IN ('deleted','deleting') ORDER BY b.local_part;
+          SELECT status,action,count(*) FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains d ON d.id=(j.payload->>'domain_id')::uuid WHERE lower(d.domain_name)='apsire.co.in' GROUP BY status,action ORDER BY status,action;
+          ROLLBACK;
+          SQL
           else
             echo "MAIL_DB_DIAGNOSTIC=database-container-missing"
           fi
