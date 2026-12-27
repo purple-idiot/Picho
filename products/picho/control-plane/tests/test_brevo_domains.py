@@ -67,6 +67,20 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(result, existing)
         request.assert_not_called()
 
+    def test_registration_can_be_retried_after_transient_provider_failure(self):
+        existing = {"id": "brevo-2", "domain": "example.com"}
+        with patch("app.brevo_domains._domain_config", side_effect=[
+            BrevoError("brevo_api_unavailable"),
+            existing,
+        ]) as lookup, patch("app.brevo_domains._brevo_request") as request:
+            with self.assertRaises(BrevoError) as first:
+                _register_or_reuse("example.com")
+            self.assertEqual(str(first.exception), "brevo_api_unavailable")
+            result = _register_or_reuse("example.com")
+        self.assertEqual(result, existing)
+        self.assertEqual(lookup.call_count, 2)
+        request.assert_not_called()
+
     def test_provider_http_error_does_not_expose_brevo_key_or_body(self):
         import io
         import os
