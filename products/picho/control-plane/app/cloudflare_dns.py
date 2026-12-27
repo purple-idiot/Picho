@@ -219,6 +219,50 @@ def list_zone_records(zone_id: str, name: str | None = None) -> list[dict[str, A
         page += 1
 
 
+
+def update_zone_txt_record(
+    zone_id: str,
+    record_id: str,
+    *,
+    expected_content: str,
+    content: str,
+) -> dict[str, Any]:
+    """CAS-style update of one TXT record, preserving its Cloudflare metadata.
+
+    This narrow operation exists for PH-DOMAIN-10's reporting-address merge.
+    It refuses stale, missing, duplicated or non-TXT targets and never changes
+    a record whose content differs from the value inspected by the caller.
+    """
+    if not zone_id.strip() or not record_id.strip() or not content.strip():
+        raise CloudflareError("dns_record_update_invalid")
+    matches = [item for item in list_zone_records(zone_id) if item.get("id") == record_id]
+    if len(matches) != 1:
+        raise CloudflareError("dns_record_identity_conflict_requires_manual_review")
+    existing = matches[0]
+    if str(existing.get("type", "")).upper() != "TXT":
+        raise CloudflareError("dns_record_type_conflict_requires_manual_review")
+    if str(existing.get("content", "")) != expected_content:
+        raise CloudflareError("dns_record_changed_requires_manual_review")
+    payload: dict[str, Any] = {
+        "type": "TXT",
+        "name": existing["name"],
+        "content": content,
+        "ttl": existing.get("ttl", 1),
+        "proxied": bool(existing.get("proxied", False)),
+    }
+    for key in ("comment", "tags", "settings"):
+        if key in existing:
+            payload[key] = existing[key]
+    result = _zone_request(
+        "PUT",
+        zone_id,
+        "/dns_records/" + urllib.parse.quote(record_id, safe=""),
+        payload,
+    )
+    return result.get("result") or {}
+
+
+
 def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
     """Create or reuse an exact record in the specified zone; never update/delete."""
     record_type = str(record.get("type", "")).upper()
