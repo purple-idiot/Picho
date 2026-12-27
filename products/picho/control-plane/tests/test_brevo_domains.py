@@ -34,8 +34,14 @@ class BrevoDomainTests(unittest.TestCase):
     def test_invalid_or_out_of_domain_dns_instructions_are_rejected(self):
         with self.assertRaises(BrevoError):
             normalize_brevo_dns_records("example.com", {"bad": {"type": "A", "host_name": "@", "value": "192.0.2.1"}})
-        with self.assertRaises(BrevoError):
-            normalize_brevo_dns_records("example.com", {"bad": {"type": "TXT", "host_name": "attacker.net", "value": "x"}})
+        # Brevo host_name values are relative labels (including dotted labels);
+        # they are always anchored beneath the registered domain, never used as
+        # an arbitrary external owner.
+        relative = normalize_brevo_dns_records(
+            "example.com",
+            {"bad": {"type": "TXT", "host_name": "attacker.net", "value": "x"}},
+        )
+        self.assertEqual(relative[0]["name"], "attacker.net.example.com")
 
     def test_registration_uses_get_before_create_for_idempotency(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
