@@ -20,8 +20,8 @@
 <p>Approved twelve-milestone delivery plan. This page tracks the Git-backed programme state. The roadmap document is the authoritative source for scope, acceptance criteria and continuation.</p>
 <div class="stats">
 <div class="stat"><b>12</b><small>Approved milestones</small></div>
-<div class="stat"><b>01</b><small>Current milestone</small></div>
-<div class="stat"><b>0</b><small>Accepted complete</small></div>
+<div class="stat"><b>02</b><small>Current milestone</small></div>
+<div class="stat"><b>1</b><small>Accepted complete</small></div>
 <div class="stat"><b>NS / TXT</b><small>Two DNS paths</small></div>
 </div>
 </section>
@@ -35,8 +35,8 @@
 <section class="panel">
 <h2>Milestone progress</h2>
 <div class="milestones">
-<article class="milestone current"><div class="number">01</div><div><h3>Domain onboarding architecture</h3><p>Connection type, lifecycle states, tenant ownership, uniqueness and provider abstraction.</p><span class="status progress">IN PROGRESS</span></div></article>
-<article class="milestone"><div class="number">02</div><div><h3>Cloudflare zone provisioning</h3><p>Dedicated zone, nameservers, persisted state, idempotency and safe failure handling.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">01</div><div><h3>Domain onboarding architecture</h3><p>NS/TXT registration API, lifecycle states, tenant ownership, uniqueness checks and provider-neutral DNS contract.</p><span class="status done">COMPLETE · ACCEPTED</span></div></article>
+<article class="milestone current"><div class="number">02</div><div><h3>Cloudflare zone provisioning</h3><p>Dedicated zone, nameservers, persisted state, idempotency and safe failure handling.</p><span class="status progress">NEXT · NOT STARTED</span></div></article>
 <article class="milestone"><div class="number">03</div><div><h3>Default DNS record engine</h3><p>Website and selected mail defaults; supported record types and provisioned-record tracking.</p><span class="status">NOT STARTED</span></div></article>
 <article class="milestone"><div class="number">04</div><div><h3>Nameserver delegation and activation</h3><p>Delegation checks, Cloudflare activation, propagation and lifecycle status.</p><span class="status">NOT STARTED</span></div></article>
 <article class="milestone"><div class="number">05</div><div><h3>Customer DNS record manager</h3><p>Tenant-scoped list, add, edit, delete, validation and audit history.</p><span class="status">NOT STARTED</span></div></article>
@@ -51,7 +51,7 @@
 </section>
 <section class="panel">
 <h2>Continuation checkpoint</h2>
-<div class="checkpoint"><b>Current:</b> PH-DOMAIN-01 — IN PROGRESS.<br><b>Completed:</b> Roadmap and tracking page established.<br><b>Next:</b> Inspect current domain schema, API contract and tests; define the exact NS/TXT lifecycle contract. Do not start PH-DOMAIN-02 until PH-DOMAIN-01 acceptance passes.<br><b>Guardrails:</b> Work only on <code>feature/picho-hosting</code>. Keep <code>main</code> untouched. No production DNS/customer-data changes without required safeguards and authorisation.<br><b>Source of truth:</b> <code>products/picho/docs/PH-DOMAIN-ROADMAP.md</code>.</div>
+<div class="checkpoint"><b>Current:</b> PH-DOMAIN-02 — NOT STARTED. PH-DOMAIN-01 accepted COMPLETE on 2026-12-27.<br><b>Completed:</b> Tenant-scoped NS/TXT registration and listing API, lifecycle states, migration 039, same-tenant site validation and provider-neutral DNS contract. CI #651 passed at the initial implementation SHA; follow-up provider-contract commits are awaiting their CI gate.<br><b>Next:</b> Verify latest CI, then begin dedicated Cloudflare zone provisioning. No production migration or DNS operation.<br><b>Guardrails:</b> Work only on <code>feature/picho-hosting</code>. Keep <code>main</code> untouched. No production DNS/customer-data changes without required safeguards and authorisation.<br><b>Source of truth:</b> <code>products/picho/docs/PH-DOMAIN-ROADMAP.md</code>.</div>
 <div class="actions">
 <a class="btn primary" href="https://github.com/purple-idiot/Picho/blob/feature/picho-hosting/products/picho/docs/PH-DOMAIN-ROADMAP.md">Open Git roadmap</a>
 <a class="btn" href="https://github.com/purple-idiot/Picho/tree/feature/picho-hosting">Open working branch</a>
