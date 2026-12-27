@@ -110,12 +110,12 @@ def provision_default_records(connection_id: UUID, records: list[DNSRecordInput]
                     )
                     cur.execute(
                         """INSERT INTO picho_domain_dns_default_snapshots
-                           (id,tenant_id,domain_connection_id,provider_name,provider_record_id,
+                           (id,tenant_id,domain_connection_id,provider_name,provider_record_id,active_provider_record_id,
                             record_type,record_name,record_content,record_data,ttl,proxied,priority)
-                           VALUES (%s,%s,%s,'cloudflare',%s,%s,%s,%s,%s::jsonb,%s,%s,%s)
+                           VALUES (%s,%s,%s,'cloudflare',%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)
                            ON CONFLICT (domain_connection_id,provider_record_id) DO NOTHING""",
                         (str(uuid4()), str(domain["tenant_id"]), str(connection_id),
-                         provider_record["id"], provider_record["type"], provider_record["name"],
+                         provider_record["id"], provider_record["id"], provider_record["type"], provider_record["name"],
                          provider_record.get("content"),
                          json.dumps(provider_record.get("data")) if provider_record.get("data") is not None else None,
                          provider_record.get("ttl", 1), bool(provider_record.get("proxied", False)),
