@@ -1,0 +1,1 @@
+Publish only the existing Picho-generated DKIM public TXT record for apsire.co.in. Do not generate or rotate keys; do not alter existing DNS records.
