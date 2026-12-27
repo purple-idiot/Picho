@@ -19,3 +19,6 @@ Read-only Brevo domain API verification: check PICHO_BREVO_API_KEY presence and 
 
 
 Read-only Brevo API key parser verification after adding support for optional shell export prefix. GET only for existing apsire.co.in and axra.co.in sender-domain records. Never print key or provider response bodies; no registration, DNS, email, service, database, volume, backup or customer data changes.
+
+
+Read-only Brevo API verification after operator added PICHO_BREVO_API_KEY to protected VM deploy/.env. GET only for existing apsire.co.in and axra.co.in sender-domain records. Never print credentials or provider response bodies. No registration, DNS, mail sending, infrastructure, database, volume, backup, or customer-data changes.
