@@ -31,7 +31,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | ID | Milestone | Status |
 |---|---|---|
 | PH-DOMAIN-01 | Domain onboarding architecture | COMPLETE |
-| PH-DOMAIN-02 | Cloudflare zone provisioning | NOT STARTED |
+| PH-DOMAIN-02 | Cloudflare zone provisioning | IN PROGRESS |
 | PH-DOMAIN-03 | Default DNS record engine | NOT STARTED |
 | PH-DOMAIN-04 | Nameserver delegation and activation | NOT STARTED |
 | PH-DOMAIN-05 | Customer DNS record manager | NOT STARTED |
