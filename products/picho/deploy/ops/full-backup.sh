@@ -95,13 +95,10 @@ record_volume() {
     return 0
   fi
   seen[$volume]=1
-  mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
-  if [[ -z "$mountpoint" || ! -d "$mountpoint" ]]; then
-    echo "Docker volume mountpoint unavailable: $volume" >&2
-    return 1
-  fi
   archive="$stage/volumes/$label.tar.gz"
-  tar --numeric-owner --xattrs --acls -czf "$archive" -C "$mountpoint" .
+  docker run --rm -v "$volume:/picho-volume:ro" ubuntu:24.04 \
+    tar --numeric-owner --xattrs --acls -czf - -C /picho-volume . > "$archive"
+  test -s "$archive"
   chmod 600 "$archive"
   printf '%s\t%s\t%s\n' "$label" "$volume" "$(basename "$archive")" >> "$stage/volume-map.tsv"
 }
