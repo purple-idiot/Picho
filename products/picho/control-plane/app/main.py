@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from app.domain_connections import router as domain_connections_router
 from app.domain_dns import router as domain_dns_router
 from app.domain_activation import router as domain_activation_router
+from app.customer_domain_dns import router as customer_domain_dns_router
 from app.mail_admin import router as mail_router
 from app.mail_dns import router as mail_dns_router
 from app import cloudflare_dns
@@ -1317,6 +1318,7 @@ def cloudflare_create_dns_record(
 app.include_router(domain_connections_router)
 app.include_router(domain_dns_router)
 app.include_router(domain_activation_router)
+app.include_router(customer_domain_dns_router)
 app.include_router(mail_router)
 app.include_router(mail_dns_router)
 
