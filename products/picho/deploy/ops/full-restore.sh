@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/compose.yaml")
+COMPOSE=(docker compose --project-directory "${PICHO_FULL_BACKUP_PROJECT_DIR:-$DEPLOY_DIR}" -f "${PICHO_FULL_BACKUP_COMPOSE_FILE:-$DEPLOY_DIR/compose.yaml}")
 STAGING_DIR="${PICHO_FULL_BACKUP_STAGING_DIR:-/var/lib/picho-full-backup}"
 RESTIC_TAG="picho-full-platform"
 RESTORE_ROOT=""
@@ -40,18 +40,28 @@ if [[ "$snapshot" != "latest" && ! "$snapshot" =~ ^[a-f0-9]{8,64}$ ]]; then
   exit 2
 fi
 
-exec 9>/run/lock/picho-full-platform.lock
+LOCK_FILE="${PICHO_FULL_BACKUP_LOCK_FILE:-/run/lock/picho-full-platform.lock}"
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
   echo "Another Picho full backup or restore operation is already running." >&2
   exit 1
 fi
 
-restore_root="$(mktemp -d /var/tmp/picho-restore.XXXXXX)"
+RESTORE_TMPDIR="${PICHO_FULL_RESTORE_TMPDIR:-/var/tmp}"
+mkdir -p "$RESTORE_TMPDIR"
+restore_root="$(mktemp -d "$RESTORE_TMPDIR/picho-restore.XXXXXX")"
 chmod 700 "$restore_root"
 trap 'rm -rf -- "$restore_root"' EXIT
 
 restic restore "$snapshot" --tag "$RESTIC_TAG" --target "$restore_root"
-restored_stage="$restore_root$STAGING_DIR"
+restored_staging_root="$restore_root$STAGING_DIR"
+mapfile -t stage_metadata < <(find "$restored_staging_root" -mindepth 2 -maxdepth 2 -type f -name backup-metadata.txt -print)
+if [[ "${#stage_metadata[@]}" -ne 1 ]]; then
+  echo "Selected snapshot must contain exactly one Picho full-platform backup set." >&2
+  exit 1
+fi
+restored_stage="$(dirname "${stage_metadata[0]}")"
 if [[ ! -d "$restored_stage/volumes" || ! -s "$restored_stage/database.dump" || ! -s "$restored_stage/volume-map.tsv" ]]; then
   echo "Selected snapshot does not contain a complete Picho full-platform backup." >&2
   exit 1
