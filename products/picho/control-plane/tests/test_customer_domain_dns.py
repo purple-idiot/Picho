@@ -2,6 +2,10 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from fastapi.testclient import TestClient
+from app.auth import issue_access_token
+from app.main import app
+
 from app import customer_domain_dns as manager
 from app import cloudflare_dns
 
@@ -83,6 +87,33 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
         query, params = cursor.execute.call_args.args
         self.assertIn("tenant_id=%s", query)
         self.assertEqual(params, (str(self.connection_id), self.domain["tenant_id"]))
+
+
+
+    def test_customer_delete_requires_explicit_confirmation(self):
+        validation = patch("app.auth.validate_session")
+        validation.start()
+        client = TestClient(app)
+        tenant_id = str(uuid4())
+        token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id,
+        )
+        headers = {"Authorization": "Bearer " + token}
+        try:
+            with patch("app.customer_domain_dns.delete_customer_record") as delete:
+                url = f"/api/v1/customer/domain-connections/{uuid4()}/dns-records/record-1"
+                denied = client.request("DELETE", url, headers=headers, json={"confirm": False})
+                self.assertEqual(denied.status_code, 422)
+                self.assertEqual(denied.json()["detail"], "dns_record_deletion_confirmation_required")
+                delete.assert_not_called()
+                delete.return_value = {"deleted": True, "record_id": "record-1"}
+                accepted = client.request("DELETE", url, headers=headers, json={"confirm": True})
+                self.assertEqual(accepted.status_code, 200)
+                delete.assert_called_once()
+        finally:
+            client.close()
+            validation.stop()
 
 
 if __name__ == "__main__":
