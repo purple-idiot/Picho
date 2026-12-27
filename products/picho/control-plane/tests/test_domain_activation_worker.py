@@ -11,6 +11,7 @@ class DomainActivationWorkerTests(unittest.TestCase):
         cursor = MagicMock()
         cursor.fetchall.return_value = [{"id": expected}]
         connection = MagicMock()
+        connection.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
 
         with patch.object(domain_activation_worker, "_connect", return_value=connection):
