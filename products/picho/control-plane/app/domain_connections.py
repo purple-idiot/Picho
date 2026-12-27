@@ -99,7 +99,9 @@ def list_domain_connections(tenant_id: str) -> list[dict[str, Any]]:
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT id,site_id,hostname,connection_type,status,
+                """SELECT id,site_id,hostname,connection_type,status,provider_name,
+                          provider_zone_id,nameservers,provisioned_at,
+                          activation_checked_at,activation_error,
                           verification_token,created_at,updated_at
                    FROM picho_domain_connections
                    WHERE tenant_id=%s ORDER BY created_at DESC""",
