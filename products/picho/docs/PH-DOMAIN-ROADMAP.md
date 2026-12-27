@@ -34,7 +34,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-02 | Cloudflare zone provisioning | COMPLETE |
 | PH-DOMAIN-03 | Default DNS record engine | COMPLETE |
 | PH-DOMAIN-04 | Nameserver delegation and activation | COMPLETE |
-| PH-DOMAIN-05 | Customer DNS record manager | NOT STARTED |
+| PH-DOMAIN-05 | Customer DNS record manager | IN PROGRESS |
 | PH-DOMAIN-06 | Default DNS restoration and recovery | NOT STARTED |
 | PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | NOT STARTED |
