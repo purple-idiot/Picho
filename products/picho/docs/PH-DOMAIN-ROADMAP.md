@@ -1,0 +1,209 @@
+# PH-DOMAIN — Customer Domain & DNS Management
+
+**Programme:** PH-DOMAIN  
+**Repository:** `purple-idiot/Picho`  
+**Branch:** `feature/picho-hosting`  
+**Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
+**Programme status:** IN PROGRESS  
+**Current milestone:** PH-DOMAIN-01 — Domain onboarding architecture  
+**Next action:** Complete PH-DOMAIN-01 architecture and lifecycle contract, then proceed to PH-DOMAIN-02.
+
+## Scope lock
+
+This roadmap is the approved scope. Execute the twelve milestones in order. Do not add milestones, enhancements, features, or scope changes midway. Any proposed change requires the user's explicit approval before work changes.
+
+Preserve `main`; work only on `feature/picho-hosting`. Never delete, reset, overwrite, or otherwise destructively alter real customer data. Before any operation affecting customer records, databases, persistent volumes, backups, or account state, verify the target and take a backup. Prefer read-only diagnostics and non-destructive, reversible changes.
+
+## Product rules
+
+- **NS onboarding:** Picho creates a dedicated Cloudflare zone for the domain, provisions default DNS records, provides the assigned nameservers, and monitors delegation/activation. Cloudflare is the DNS and security provider for this mode.
+- **TXT onboarding:** Picho generates and verifies its ownership TXT challenge only. The customer retains their DNS provider and responsibility for DNS, DNS security, propagation and record management. No Cloudflare zone creation, no Cloudflare DNS API changes, and no Brevo registration by Picho in this mode.
+- Website DNS and mail DNS are separate concerns. Brevo integration applies only to mail-enabled NS-managed domains.
+- Customer DNS edits and deletions are customer-authorised operations. Picho executes the requested operation and records it; Picho does not silently change customer records.
+- Restore defaults is an explicit customer action. It restores Picho defaults without deleting unrelated/customer-created records or silently weakening existing mail policies.
+- Use separate Cloudflare and Brevo API credentials. Never log credentials.
+- Existing customer domains and DNS records are not automatically migrated or mutated.
+
+## Milestones and status
+
+Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
+
+| ID | Milestone | Status |
+|---|---|---|
+| PH-DOMAIN-01 | Domain onboarding architecture | IN PROGRESS |
+| PH-DOMAIN-02 | Cloudflare zone provisioning | NOT STARTED |
+| PH-DOMAIN-03 | Default DNS record engine | NOT STARTED |
+| PH-DOMAIN-04 | Nameserver delegation and activation | NOT STARTED |
+| PH-DOMAIN-05 | Customer DNS record manager | NOT STARTED |
+| PH-DOMAIN-06 | Default DNS restoration and recovery | NOT STARTED |
+| PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
+| PH-DOMAIN-08 | DNS diagnostics and health monitoring | NOT STARTED |
+| PH-DOMAIN-09 | Brevo sender-domain onboarding | NOT STARTED |
+| PH-DOMAIN-10 | Standard DMARC policy | NOT STARTED |
+| PH-DOMAIN-11 | Customer console and operator console | NOT STARTED |
+| PH-DOMAIN-12 | Security, integration testing and independent acceptance | NOT STARTED |
+
+## Milestone definitions and acceptance criteria
+
+### PH-DOMAIN-01 — Domain onboarding architecture
+- Separate website domains from mail-domain registrations.
+- Add domain connection type: Cloudflare NS or external DNS TXT.
+- Design domain lifecycle states and transitions.
+- Establish tenant ownership and domain uniqueness.
+- Define DNS provider abstraction for future providers.
+
+**Acceptance:** Both connection methods can be registered independently without breaking existing website-domain workflows.
+
+### PH-DOMAIN-02 — Cloudflare zone provisioning
+- Integrate Cloudflare account-level zone creation.
+- Create a dedicated zone for each customer domain.
+- Retrieve assigned Cloudflare nameservers.
+- Persist zone ID, nameservers and provisioning status.
+- Make provisioning idempotent.
+- Handle existing zones and provider errors safely.
+
+**Acceptance:** Every eligible NS-mode domain receives its own Cloudflare zone and nameserver instructions.
+
+### PH-DOMAIN-03 — Default DNS record engine
+- Publish initial website DNS records.
+- Publish mail DNS records when mail hosting is selected.
+- Support A, AAAA, CNAME, MX, TXT and SRV.
+- Add TTL and DNS-only/proxy controls where appropriate.
+- Track which records Picho originally provisioned.
+
+**Acceptance:** Initial DNS setup is repeatable and does not duplicate records.
+
+### PH-DOMAIN-04 — Nameserver delegation and activation
+- Display assigned nameservers in customer console.
+- Check public NS delegation.
+- Verify Cloudflare zone activation.
+- Check DNS propagation and authoritative responses.
+- Report pending, active and failed states.
+- Automatically retry safe read-only checks.
+
+**Acceptance:** Domain becomes active only after authoritative delegation and required DNS checks pass.
+
+### PH-DOMAIN-05 — Customer DNS record manager
+- List all records for the customer's zone.
+- Add new records.
+- Edit existing records.
+- Delete records with confirmation.
+- Validate hostnames, types, values and priorities.
+- Prevent modification of records belonging to another tenant.
+- Record every change in an audit trail.
+
+**Acceptance:** Customers can manage their DNS independently through Picho.
+
+### PH-DOMAIN-06 — Default DNS restoration and recovery
+- Maintain a snapshot of Picho's initial defaults.
+- Identify missing or modified defaults.
+- Show differences before restoration.
+- Restore selected records only after explicit customer confirmation.
+- Never automatically restore customer-modified records.
+- Preserve unrelated records and existing mail configurations.
+
+**Acceptance:** Restore is selective, reversible and auditable.
+
+### PH-DOMAIN-07 — External DNS / TXT verification
+- Register domains without changing nameservers.
+- Display Picho ownership TXT challenge.
+- Provide website and mail DNS instructions.
+- Verify DNS externally.
+- Detect missing and conflicting records.
+- Show configuration status without attempting to control external DNS.
+
+**Acceptance:** Domains hosted with GoDaddy, Namecheap or other DNS providers can use Picho services without transferring DNS management.
+
+### PH-DOMAIN-08 — DNS diagnostics and health monitoring
+- Detect missing A, CNAME, MX and TXT records.
+- Validate SPF, DKIM and DMARC.
+- Detect duplicate SPF and DMARC records.
+- Identify DNS propagation and delegation failures.
+- Provide actionable diagnostics and timestamps.
+
+**Acceptance:** Customers and operators can identify exactly what is misconfigured.
+
+### PH-DOMAIN-09 — Brevo sender-domain onboarding
+- Integrate Brevo API using a separate API credential.
+- Register sender domains idempotently.
+- Retrieve domain-specific verification and DKIM instructions.
+- Provision the returned DNS records in Cloudflare-managed zones.
+- Present DNS instructions for external DNS customers.
+- Track verification and authentication status.
+- Do not automatically authenticate a domain without explicit approval.
+
+**Acceptance:** A mail-enabled domain can be registered with Brevo and its required DNS records prepared.
+
+### PH-DOMAIN-10 — Standard DMARC policy
+Default monitoring policy:
+```
+v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com
+```
+- Use the exact Brevo API-provided DMARC requirements where applicable.
+- Create the record only when none exists.
+- Merge reporting addresses into an existing valid record when necessary.
+- Preserve existing policies, tags and reporting destinations.
+- Never create duplicate DMARC records.
+- Flag malformed or conflicting records for operator review.
+
+**Acceptance:** All newly onboarded mail domains receive a consistent, safe DMARC configuration without weakening existing customer policies.
+
+### PH-DOMAIN-11 — Customer console and operator console
+Customer experience:
+- Add domain.
+- Select NS or TXT.
+- View nameservers and DNS instructions.
+- View activation and verification status.
+- Manage DNS records for Cloudflare-managed zones.
+- Manage mail-domain integration.
+- See diagnostics and audit history.
+
+Operator experience:
+- View all customer domains.
+- Inspect Cloudflare zone and Brevo registration status.
+- Retry failed provisioning.
+- Review DNS conflicts.
+- View audit events and integration failures.
+
+**Acceptance:** Both consoles expose the complete domain lifecycle with correct tenant permissions.
+
+### PH-DOMAIN-12 — Security, integration testing and independent acceptance
+- Tenant isolation and authorization testing.
+- Cloudflare API failure and retry testing.
+- Brevo API failure and retry testing.
+- NS propagation and external TXT testing.
+- DNS conflict and restoration testing.
+- Concurrency and idempotency tests.
+- Audit-log verification.
+- No-secret logging checks.
+- Backup and rollback procedures.
+- Independent acceptance review.
+
+**Acceptance:** All tests pass, no customer data is lost or overwritten, and the release is approved.
+
+## Dependency and release gates
+
+1. PH-DOMAIN-01 through 04: NS onboarding works in a controlled test zone.
+2. PH-DOMAIN-05 through 08: DNS management and external DNS workflows pass.
+3. PH-DOMAIN-09 and 10: Brevo and DMARC integration passes.
+4. PH-DOMAIN-11 and 12: Full acceptance before production rollout.
+
+## Continuation checkpoint
+
+This section is the authoritative handoff point when a chat/session ends or context overflows.
+
+- Repository: `purple-idiot/Picho`
+- Branch: `feature/picho-hosting`
+- `main`: must remain untouched.
+- Programme: PH-DOMAIN
+- Current milestone: PH-DOMAIN-01 — IN PROGRESS.
+- Completed in this kickoff: roadmap and tracker specification established; tracking webpage created.
+- Current milestone implementation/acceptance: not yet completed.
+- Next action: inspect current domain schema, API request/response contract and existing tests; document the exact NS/TXT lifecycle contract for PH-DOMAIN-01. Do not begin PH-DOMAIN-02 until PH-DOMAIN-01 acceptance passes.
+- No live Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings have been changed by this programme kickoff.
+- Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
+- Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
+
+## Resume instruction
+
+Resume PH-DOMAIN from this checkpoint. Re-read this roadmap, verify the current branch and HEAD, inspect the current milestone's implementation and tests, and continue only within the approved milestone. Do not add scope, skip milestones, modify `main`, or make production DNS/customer-data changes without the required explicit authorisation and safeguards.
