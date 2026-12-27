@@ -61,7 +61,7 @@ jobs:
           SELECT 'AXRA_CONNECTION_ROWS=' || count(*) FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
           SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(hostname)='axra.co.in';
           SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
-          SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(domain_name)='axra.co.in';
+          SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
           SELECT 'AXRA_CUSTOMER_ROWS=' || count(*) FROM picho_customers WHERE lower(email)='axra-mail-test@picho.invalid';
           SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
           ROLLBACK;
