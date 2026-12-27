@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-10 — Standard DMARC policy  
-**Next action:** Implement the approved safe DMARC policy workflow, preserving existing customer policies and reporting destinations.
+**Current milestone:** PH-DOMAIN-12 — Security, integration testing and independent acceptance  
+**Next action:** Complete the approved PH-DOMAIN-12 security, integration, failure/retry, concurrency, audit, secret-handling and backup/rollback acceptance checks.
 
 ## Scope lock
 
@@ -41,7 +41,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-09 | Brevo sender-domain onboarding | COMPLETE — ACCEPTED |
 | PH-DOMAIN-10 | Standard DMARC policy | COMPLETE — ACCEPTED |
 | PH-DOMAIN-11 | Customer console and operator console | COMPLETE — ACCEPTED |
-| PH-DOMAIN-12 | Security, integration testing and independent acceptance | NOT STARTED |
+| PH-DOMAIN-12 | Security, integration testing and independent acceptance | IN PROGRESS |
 
 ## Milestone definitions and acceptance criteria
 
