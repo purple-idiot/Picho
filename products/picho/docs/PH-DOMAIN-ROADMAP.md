@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-03 — Default DNS record engine  
-**Next action:** Implement repeatable initial website and selected mail DNS records for Picho-managed Cloudflare zones.
+**Current milestone:** PH-DOMAIN-05 — Customer DNS record manager  
+**Next action:** Implement tenant-scoped DNS record listing, add/edit/delete, validation and audit history.
 
 ## Scope lock
 
@@ -33,7 +33,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-01 | Domain onboarding architecture | COMPLETE |
 | PH-DOMAIN-02 | Cloudflare zone provisioning | COMPLETE |
 | PH-DOMAIN-03 | Default DNS record engine | COMPLETE |
-| PH-DOMAIN-04 | Nameserver delegation and activation | IN PROGRESS |
+| PH-DOMAIN-04 | Nameserver delegation and activation | COMPLETE |
 | PH-DOMAIN-05 | Customer DNS record manager | NOT STARTED |
 | PH-DOMAIN-06 | Default DNS restoration and recovery | NOT STARTED |
 | PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
@@ -88,6 +88,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 - Automatically retry safe read-only checks.
 
 **Acceptance:** Domain becomes active only after authoritative delegation and required DNS checks pass.
+
+**PH-DOMAIN-04 acceptance record (2026-12-27): PASS.** Read-only activation checks verify Cloudflare zone activation, public NS delegation and authoritative SOA responses; lifecycle status and check history are persisted as pending, active or failed. Assigned nameservers and activation state are exposed through customer domain overview. A bounded background worker automatically retries only eligible pending NS/Cloudflare connections when checks are due; it performs no DNS writes. CI run [#693](https://github.com/purple-idiot/Picho/actions/runs/52074418921) passed all five jobs at fix commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`, including control-plane tests, Compose validation, PostgreSQL migration/browser validation, SDK import and immutable image publishing. No production DNS, Cloudflare zone configuration or customer data was changed.
 
 ### PH-DOMAIN-05 — Customer DNS record manager
 - List all records for the customer's zone.
@@ -202,12 +204,12 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-04 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-03 accepted COMPLETE on 2026-12-27.
-- PH-DOMAIN-01 deliverables: migration 039, tenant-scoped NS/TXT registration/list API, customer authorization, normalized hostnames, optional same-tenant site association, separate lifecycle states, provider-neutral `DNSProvider` protocol and focused contract test.
-- PH-DOMAIN-01 acceptance CI passed; PH-DOMAIN-02 CI run #667 passed at commit `927cf65562051befa8fae7a1648a29fed5fa7ab5` across control-plane tests, PostgreSQL migration validation, Compose validation, SDK import and immutable image build.
-- PH-DOMAIN-02 implementation includes migration 040, account-scoped Cloudflare zone lookup/create, persisted zone ID/nameservers/status, operator-only provisioning, safe failure persistence and idempotent reuse. No live Cloudflare zone was created and no production migration was applied.
-- Next action: begin PH-DOMAIN-03 — Default DNS record engine only. Keep all DNS writes out of production; no deployment or customer DNS changes without explicit approval and safeguards.
-- No live Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings have been changed by this programme kickoff.
+- Current milestone: PH-DOMAIN-05 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-04 accepted COMPLETE on 2026-12-27.
+- PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
+- PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
+- PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
+- Next action: begin PH-DOMAIN-05 — Customer DNS record manager only. Keep all production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
+- No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-04.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
 
