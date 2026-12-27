@@ -1,0 +1,70 @@
+name: Picho — Axra state verification
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-STATE-CHECK-REQUEST"
+      - ".github/workflows/picho-axra-state-check.yml"
+
+concurrency:
+  group: picho-axra-state-verification
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Read-only Axra verification
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
+          test -n "$db_id"
+          echo "AXRA_STATE_CHECK=connected"
+          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT 'AXRA_CONNECTION_ROWS=' || count(*) FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
+          SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(domain)='axra.co.in';
+          SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
+          SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(domain_name)='axra.co.in';
+          SELECT 'AXRA_CUSTOMER_ROWS=' || count(*) FROM picho_customers WHERE lower(email)='axra-mail-test@picho.invalid';
+          SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
+          ROLLBACK;
+          SQL
+          echo "AXRA_STATE_CHECK=complete"
+          REMOTE
