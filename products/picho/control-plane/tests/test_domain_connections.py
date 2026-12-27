@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.auth import issue_access_token
 from app.domain_connections import (
     create_domain_connection, list_domain_connections, txt_challenge_matches,
+    txt_challenge_status, _website_dns_instructions, get_txt_domain_dns_instructions,
 )
 from app.main import app
 
@@ -108,6 +109,57 @@ class DomainConnectionApiTests(unittest.TestCase):
         self.assertEqual(self.client.post(
             f"/api/v1/customer/domain-connections/{connection_id}/verify"
         ).status_code, 401)
+
+
+    def test_txt_challenge_status_distinguishes_missing_conflict_and_resolver_failure(self):
+        token = "picho-verify=challenge"
+        self.assertEqual(txt_challenge_status(token, [token]), "verified")
+        self.assertEqual(txt_challenge_status(token, []), "missing")
+        self.assertEqual(txt_challenge_status(token, ["picho-verify=other"]), "conflict")
+        self.assertEqual(txt_challenge_status(token, None), "unavailable")
+
+    def test_website_dns_instructions_use_configured_public_target_without_writes(self):
+        with patch.dict("os.environ", {"PICHO_PUBLIC_BASE_URL": "https://hosting.picho.example"}):
+            result = _website_dns_instructions("customer.example", str(uuid4()))
+        self.assertEqual(result["status"], "instructions_available")
+        self.assertEqual(result["record_value"], "hosting.picho.example")
+        self.assertFalse(result["picho_dns_writes"])
+        self.assertIn("ALIAS/ANAME", result["record_type"])
+
+    def test_website_dns_instructions_fail_closed_when_public_target_missing(self):
+        with patch.dict("os.environ", {"PICHO_PUBLIC_BASE_URL": ""}):
+            result = _website_dns_instructions("customer.example", str(uuid4()))
+        self.assertEqual(result["status"], "target_unavailable")
+        self.assertNotIn("record_value", result)
+
+    def test_website_dns_instructions_do_not_emit_self_referential_target(self):
+        with patch.dict("os.environ", {"PICHO_PUBLIC_BASE_URL": "https://customer.example"}):
+            result = _website_dns_instructions("customer.example", str(uuid4()))
+        self.assertEqual(result["status"], "target_unavailable")
+
+    def test_website_dns_instructions_report_unassociated_domain(self):
+        result = _website_dns_instructions("customer.example", None)
+        self.assertEqual(result["status"], "not_associated")
+
+    def test_txt_instructions_include_site_and_external_mail_guidance(self):
+        connection_id = uuid4()
+        site_id = uuid4()
+        row = {
+            "id": connection_id, "hostname": "customer.example", "site_id": site_id,
+            "connection_type": "txt", "status": "pending_txt_verification",
+            "verification_token": "picho-verify=challenge",
+        }
+        cursor = MagicMock()
+        cursor.fetchone.return_value = row
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_connections._connect", return_value=connection), patch.dict(
+            "os.environ", {"PICHO_PUBLIC_BASE_URL": "https://hosting.picho.example"}
+        ):
+            result = get_txt_domain_dns_instructions(self.tenant_id, connection_id)
+        self.assertEqual(result["website_dns"]["record_value"], "hosting.picho.example")
+        self.assertIn("/dns/records", result["mail_dns"]["instructions_endpoint"])
+        self.assertFalse(result["picho_dns_writes"])
 
 
 if __name__ == "__main__":

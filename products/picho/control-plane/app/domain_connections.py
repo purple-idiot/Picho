@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import secrets
+from urllib.parse import urlsplit
 
 import dns.exception
 import dns.resolver
@@ -139,26 +140,58 @@ def customer_read_domain_connections(
 
 
 
-def _resolve_txt_values(record_name: str) -> list[str]:
-    """Read public TXT answers from recursive DNS; never writes provider DNS."""
+def _resolve_txt_values(record_name: str) -> list[str] | None:
+    """Read public TXT answers; None means resolver failure, [] means no records."""
     try:
         resolver = dns.resolver.Resolver()
         resolver.lifetime = 5.0
         resolver.timeout = 2.0
         answers = resolver.resolve(record_name, "TXT")
-        values = []
-        for answer in answers:
-            values.append(
-                b"".join(answer.strings).decode("utf-8", "replace")
-            )
-        return values
-    except (dns.exception.DNSException, OSError, ValueError):
+        return [b"".join(answer.strings).decode("utf-8", "replace") for answer in answers]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
         return []
+    except (dns.exception.DNSException, OSError, ValueError):
+        return None
 
 
 def txt_challenge_matches(token: str, values: list[str]) -> bool:
     """Require an exact TXT value match; partial or substring matches do not pass."""
     return bool(token) and token in values
+
+
+def txt_challenge_status(token: str, values: list[str] | None) -> str:
+    """Distinguish missing, conflicting and temporarily unavailable public DNS answers."""
+    if values is None:
+        return "unavailable"
+    if not values:
+        return "missing"
+    return "verified" if txt_challenge_matches(token, values) else "conflict"
+
+
+def _website_dns_instructions(hostname: str, site_id: str | None) -> dict[str, object]:
+    """Return read-only website DNS guidance using the configured public ingress hostname."""
+    if not site_id:
+        return {"status": "not_associated", "message": "Associate this domain with a Picho website to receive website routing instructions."}
+    base_url = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
+    if not base_url:
+        return {"status": "target_unavailable", "message": "Picho public website target is not configured by the operator."}
+    try:
+        parsed = urlsplit(base_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("invalid_public_base_url")
+        target = normalize_domain(parsed.hostname)
+    except (UnicodeError, ValueError):
+        return {"status": "target_unavailable", "message": "Picho public website target is not configured as a valid HTTPS hostname."}
+    if target == hostname:
+        return {"status": "target_unavailable", "message": "Picho public website target cannot be the customer domain itself."}
+    return {
+        "status": "instructions_available",
+        "record_name": hostname,
+        "record_type": "CNAME for a subdomain; ALIAS/ANAME or provider CNAME flattening for a zone apex",
+        "record_value": target,
+        "picho_dns_writes": False,
+        "message": "Add this routing record at your current DNS provider. A standard CNAME cannot be used at a DNS zone apex. If your provider does not support ALIAS, ANAME or CNAME flattening, ask the operator for an approved A/AAAA target.",
+    }
 
 
 def get_txt_domain_dns_instructions(
@@ -168,7 +201,7 @@ def get_txt_domain_dns_instructions(
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT id,hostname,connection_type,status,verification_token
+                """SELECT id,hostname,site_id,connection_type,status,verification_token
                    FROM picho_domain_connections
                    WHERE tenant_id=%s AND id=%s""",
                 (tenant_id, str(connection_id)),
@@ -191,6 +224,14 @@ def get_txt_domain_dns_instructions(
         "purpose": "Prove domain ownership. Add this TXT record at your current DNS provider.",
         "dns_management": "external_customer_managed",
         "picho_dns_writes": False,
+        "website_dns": _website_dns_instructions(
+            row["hostname"], str(row["site_id"]) if row["site_id"] else None
+        ),
+        "mail_dns": {
+            "instructions_endpoint": "/api/v1/customer/mail/domains/{mail_domain_id}/dns/records",
+            "status_endpoint": "/api/v1/customer/mail/domains/{mail_domain_id}/dns/status",
+            "message": "For an existing mail-domain registration, use its tenant-scoped DNS records and status endpoints. They provide external-provider instructions and read-only checks; do not use Cloudflare propagation for TXT mode.",
+        },
     }
 
 
@@ -223,12 +264,12 @@ def verify_txt_domain_connection(
         raise ValueError("txt_verification_token_unavailable")
 
     record_name = "_picho-verification." + row["hostname"]
-    found = txt_challenge_matches(token, _resolve_txt_values(record_name))
-    if not found:
+    dns_status = txt_challenge_status(token, _resolve_txt_values(record_name))
+    if dns_status != "verified":
         return {
             "id": str(row["id"]), "domain": row["hostname"],
             "connection_type": "txt", "status": "pending_txt_verification",
-            "verified": False,
+            "verified": False, "dns_status": dns_status,
         }
 
     with _connect() as connection:
@@ -247,6 +288,7 @@ def verify_txt_domain_connection(
                 return {
                     "id": str(verified["id"]), "domain": verified["hostname"],
                     "connection_type": "txt", "status": "active", "verified": True,
+                    "dns_status": "verified",
                 }
             # A concurrent lifecycle change or token rotation must not be
             # overwritten by a stale DNS lookup.
@@ -265,6 +307,7 @@ def verify_txt_domain_connection(
                 "status": current["status"],
                 "verified": current["connection_type"] == "txt"
                     and current["status"] == "active",
+                "dns_status": "verified" if current["status"] == "active" else "changed_during_lookup",
             }
 
 
