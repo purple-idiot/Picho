@@ -49,10 +49,32 @@
         (mode==="records"?await recordsPanel(id):"");
     }catch(e){out.innerHTML='<div class="notice api-error">'+esc(e.message)+'</div>';}
   }
+  function dnsRecordPayload(type,name,content,ttl,seed={}){
+    const payload={type,name,ttl,proxied:false};
+    if(type==="MX"){
+      const raw=prompt("MX priority (0–65535):",String(seed.priority??10));
+      if(raw===null)throw new Error("DNS record edit cancelled.");
+      const priority=Number(raw);
+      if(!Number.isInteger(priority)||priority<0||priority>65535)throw new Error("MX priority must be between 0 and 65535.");
+      payload.content=content;payload.priority=priority;
+    }else if(type==="SRV"){
+      const current=seed.data||{};
+      const ask=(label,key,fallback)=>{const value=prompt(label,String(current[key]??fallback));if(value===null)throw new Error("DNS record edit cancelled.");return value;};
+      const service=ask("SRV service (for example _sip)","service","_service");
+      const proto=ask("SRV protocol (for example _tcp)","proto","_tcp");
+      const priority=Number(ask("SRV priority","priority",10));
+      const weight=Number(ask("SRV weight","weight",5));
+      const port=Number(ask("SRV port","port",5060));
+      const target=ask("SRV target hostname","target",name);
+      if([priority,weight,port].some(v=>!Number.isInteger(v)||v<0||v>65535))throw new Error("SRV priority, weight and port must be between 0 and 65535.");
+      payload.data={service,proto,name,priority,weight,port,target};
+    }else payload.content=content;
+    return payload;
+  }
   async function recordsPanel(id){
     const records=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(id)+"/dns-records");
     const audit=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(id)+"/dns-audit?limit=20");
-    const rows=records.map(r=>'<tr><td>'+esc(r.type)+'</td><td>'+esc(r.name)+'</td><td>'+esc(r.content||JSON.stringify(r.data||{}))+'</td><td>'+esc(r.ttl)+'</td><td><button class="btn" data-dns-edit="'+esc(r.id)+'" data-dns-type="'+esc(r.type)+'" data-dns-name="'+esc(r.name)+'" data-dns-content="'+esc(r.content||"")+'" data-dns-ttl="'+esc(r.ttl)+'">Edit</button> <button class="btn" data-dns-delete="'+esc(r.id)+'">Delete</button></td></tr>').join("");
+    const rows=records.map(r=>'<tr><td>'+esc(r.type)+'</td><td>'+esc(r.name)+'</td><td>'+esc(r.content||JSON.stringify(r.data||{}))+'</td><td>'+esc(r.ttl)+'</td><td><button class="btn" data-dns-edit="'+esc(r.id)+'" data-dns-type="'+esc(r.type)+'" data-dns-name="'+esc(r.name)+'" data-dns-content="'+esc(r.content||"")+'" data-dns-priority="'+esc(r.priority??"")+'" data-dns-data="'+esc(JSON.stringify(r.data||{}))+'" data-dns-ttl="'+esc(r.ttl)+'">Edit</button> <button class="btn" data-dns-delete="'+esc(r.id)+'">Delete</button></td></tr>').join("");
     const logs=audit.map(a=>'<tr><td>'+esc(date(a.created_at))+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.record_name)+'</td><td>'+esc(a.outcome)+'</td></tr>').join("");
     return panel("Cloudflare DNS records","Only NS-managed domains with a provisioned Cloudflare zone can be managed here.",'<form id="dns-record-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:14px"><div class="field"><label>Type</label><select id="dns-type"><option>A</option><option>AAAA</option><option>CNAME</option><option>TXT</option><option>MX</option><option>SRV</option></select></div><div class="field"><label>Name</label><input id="dns-name" required></div><div class="field"><label>Content</label><input id="dns-content" required></div><div class="field"><label>TTL</label><input id="dns-ttl" type="number" min="1" max="86400" value="1"></div><button class="btn primary" type="submit" style="align-self:end">Add record</button><p id="dns-feedback" role="status" style="grid-column:1/-1"></p></form>'+(rows?'<div class="table-wrap"><table><thead><tr><th>TYPE</th><th>NAME</th><th>VALUE</th><th>TTL</th><th>ACTION</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty">No records found.</div>'))+
       panel("DNS change audit","Recent customer DNS record operations.",'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>ACTION</th><th>RECORD</th><th>RESULT</th></tr></thead><tbody>'+logs+'</tbody></table></div>');
@@ -92,7 +114,7 @@
       if(b.dataset.domainDetail){await showCustomerDetail(b.dataset.domainDetail);return;}
       if(b.dataset.domainRecords){await showCustomerDetail(b.dataset.domainRecords,"records");return;}
       if(b.dataset.copyValue){await navigator.clipboard.writeText(b.dataset.copyValue);notify("TXT value copied.");return;}
-      if(b.dataset.dnsEdit){const value=prompt("New DNS record value:",b.dataset.dnsContent||"");if(value===null)return;const ttl=Number(prompt("TTL (seconds; 1 = automatic):",b.dataset.dnsTtl||"1"));if(!Number.isInteger(ttl)||ttl<1||ttl>86400)throw new Error("TTL must be between 1 and 86400.");await api("/api/v1/customer/domain-connections/"+encodeURIComponent(selectedDomain)+"/dns-records/"+encodeURIComponent(b.dataset.dnsEdit),{method:"PATCH",body:JSON.stringify({type:b.dataset.dnsType,name:b.dataset.dnsName,content:value,ttl,proxied:false})});notify("DNS record updated.");await showCustomerDetail(selectedDomain,"records");return;}
+      if(b.dataset.dnsEdit){const type=b.dataset.dnsType;const value=type==="SRV"?"":prompt("New DNS record value:",b.dataset.dnsContent||"");if(value===null)return;const ttlRaw=prompt("TTL (seconds; 1 = automatic):",b.dataset.dnsTtl||"1");if(ttlRaw===null)return;const ttl=Number(ttlRaw);if(!Number.isInteger(ttl)||ttl<1||ttl>86400)throw new Error("TTL must be between 1 and 86400.");let data={};try{data=JSON.parse(b.dataset.dnsData||"{}");}catch(_){}const payload=dnsRecordPayload(type,b.dataset.dnsName,value,ttl,{priority:b.dataset.dnsPriority,data});await api("/api/v1/customer/domain-connections/"+encodeURIComponent(selectedDomain)+"/dns-records/"+encodeURIComponent(b.dataset.dnsEdit),{method:"PATCH",body:JSON.stringify(payload)});notify("DNS record updated.");await showCustomerDetail(selectedDomain,"records");return;}
       if(b.dataset.dnsDelete){if(!confirm("Delete this DNS record? This action affects the live DNS zone."))return;await api("/api/v1/customer/domain-connections/"+encodeURIComponent(selectedDomain)+"/dns-records/"+encodeURIComponent(b.dataset.dnsDelete),{method:"DELETE",body:JSON.stringify({confirm:true})});notify("DNS record deleted.");await showCustomerDetail(selectedDomain,"records");return;}
       if(b.dataset.adminProvision){if(!confirm("Provision or retry the dedicated Cloudflare zone for this domain?"))return;await api("/api/v1/admin/domain-connections/"+encodeURIComponent(b.dataset.adminProvision)+"/provision-zone",{method:"POST"});notify("Zone provisioning request completed.");await adminDomains();return;}
       if(b.dataset.adminActivate){await api("/api/v1/admin/domain-connections/"+encodeURIComponent(b.dataset.adminActivate)+"/check-activation",{method:"POST"});notify("Activation check completed.");await adminDomains();return;}
@@ -108,7 +130,7 @@
     }
     if(e.target.id==="dns-record-form"){
       e.preventDefault();const feedback=document.getElementById("dns-feedback");
-      try{await api("/api/v1/customer/domain-connections/"+encodeURIComponent(selectedDomain)+"/dns-records",{method:"POST",body:JSON.stringify({type:document.getElementById("dns-type").value,name:document.getElementById("dns-name").value,content:document.getElementById("dns-content").value,ttl:Number(document.getElementById("dns-ttl").value)})});notify("DNS record added.");await showCustomerDetail(selectedDomain,"records");}
+      try{const type=document.getElementById("dns-type").value;const name=document.getElementById("dns-name").value;const content=document.getElementById("dns-content").value;const ttl=Number(document.getElementById("dns-ttl").value);if(!Number.isInteger(ttl)||ttl<1||ttl>86400)throw new Error("TTL must be between 1 and 86400.");const payload=dnsRecordPayload(type,name,content,ttl);await api("/api/v1/customer/domain-connections/"+encodeURIComponent(selectedDomain)+"/dns-records",{method:"POST",body:JSON.stringify(payload)});notify("DNS record added.");await showCustomerDetail(selectedDomain,"records");}
       catch(err){feedback.textContent=err.message;}
     }
   });
