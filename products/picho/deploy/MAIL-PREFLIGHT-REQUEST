@@ -12,3 +12,5 @@ Post-deployment PH-DOMAIN-12 activation verification for deployed release ac10ba
 LIVE Cloudflare zone creation and verification authorized for axra.co.in. Create the zone in the existing shared Cloudflare account only if it does not already exist, then verify it with a follow-up GET. Do not change apsire.co.in or any existing DNS records, and do not modify customer data, services, containers, volumes, databases or backups.
 
 Retry live Cloudflare zone creation and separate verification for axra.co.in after operator updated the existing token permissions. Do not change existing zones or DNS records.
+
+Post-registrar-delegation verification for axra.co.in: verify the existing exact Cloudflare zone and report its status/nameservers; query public authoritative NS and SOA delegation. Read-only only. Do not create/delete zones, change DNS records, registrar settings, services, containers, volumes, databases, backups, or customer data. Do not inspect or print secrets.
