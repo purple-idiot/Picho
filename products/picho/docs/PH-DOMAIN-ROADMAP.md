@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-06 — Default DNS restoration and recovery  
-**Next action:** Implement preview and selective, explicitly confirmed restoration of Picho-provisioned DNS defaults.
+**Current milestone:** PH-DOMAIN-07 — External DNS / TXT verification  
+**Next action:** Implement external DNS ownership verification and customer DNS instructions without controlling external DNS.
 
 ## Scope lock
 
@@ -35,7 +35,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-03 | Default DNS record engine | COMPLETE |
 | PH-DOMAIN-04 | Nameserver delegation and activation | COMPLETE |
 | PH-DOMAIN-05 | Customer DNS record manager | COMPLETE |
-| PH-DOMAIN-06 | Default DNS restoration and recovery | IN PROGRESS |
+| PH-DOMAIN-06 | Default DNS restoration and recovery | COMPLETE |
 | PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | NOT STARTED |
 | PH-DOMAIN-09 | Brevo sender-domain onboarding | NOT STARTED |
@@ -114,7 +114,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 
 **Acceptance:** Restore is selective, reversible and auditable.
 
-**PH-DOMAIN-06 implementation checkpoint (2026-12-27): IN PROGRESS.** Migration 044 adds immutable snapshots for defaults newly created by Picho and a separate recovery audit trail. The default provisioner records the original provider values and keeps a separate active provider-record ID so restoration can recreate a deleted default without changing its saved content. Customer preview classifies snapshots as unchanged, modified, missing or conflict; legacy Picho-managed records that predate snapshot capture are reported as unavailable and are never guessed or restored. Customer restore requires explicit confirmation and selected snapshot IDs; conflicting customer-created records are refused rather than overwritten. No production DNS or customer data was changed. Full CI verification is pending.
+**PH-DOMAIN-06 acceptance record (2026-12-27): PASS.** Migration 044 adds immutable snapshots for defaults newly created by Picho and a separate recovery audit trail. The default provisioner records original provider values and keeps a separate active provider-record ID so restoration can recreate a deleted default without changing its saved content. Customer preview classifies snapshots as unchanged, modified, missing or conflict; legacy Picho-managed records that predate snapshot capture are reported as unavailable and are never guessed or restored. Customer restore requires explicit confirmation and selected snapshot IDs; conflicts are refused rather than overwriting customer-created records. CI run [#720](https://github.com/purple-idiot/Picho/actions/runs/52076428188) passed all five jobs at commit `ff8763876c87ce2ec69fa972ceeb758eeba69cf5`, including control-plane tests, SDK import, PostgreSQL migration validation, Compose validation and immutable image publishing. No production DNS or customer data was changed.
 
 ### PH-DOMAIN-07 — External DNS / TXT verification
 - Register domains without changing nameservers.
@@ -208,13 +208,14 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-06 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-05 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-07 — NOT STARTED; PH-DOMAIN-01 through PH-DOMAIN-06 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
 - PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
 - PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
 - PH-DOMAIN-05 acceptance CI run #708 passed all five jobs at commit `800c9f63083b5eb41150860c136b4a1d691af9bc`: https://github.com/purple-idiot/Picho/actions/runs/52075910120
-- Current PH-DOMAIN-06 implementation: immutable default snapshots for newly created records, customer preview/classification, explicit selected restore and separate recovery audit. Legacy records without a trustworthy initial snapshot are not restored.
-- Next action: complete PH-DOMAIN-06 tests and full CI acceptance only. Keep all production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
+- PH-DOMAIN-06 acceptance: CI run #720 passed all five jobs at `ff8763876c87ce2ec69fa972ceeb758eeba69cf5`: https://github.com/purple-idiot/Picho/actions/runs/52076428188
+- PH-DOMAIN-06 implementation: immutable default snapshots for newly created records, customer preview/classification, explicit selected restore and separate recovery audit. Legacy records without a trustworthy initial snapshot are not restored.
+- Next action: begin PH-DOMAIN-07 — External DNS / TXT verification, strictly within its approved definition. Keep production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
 - PH-DOMAIN-05 added tenant-scoped record management and audit APIs, Cloudflare record mutation methods, migration 043 and focused validation tests. No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-05.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
