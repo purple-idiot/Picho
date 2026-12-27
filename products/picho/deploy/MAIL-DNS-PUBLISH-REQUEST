@@ -1,0 +1,1 @@
+Publish initial mail DNS records for apsire.co.in: mail/webmail A, MX, Brevo SPF and DMARC. Preserve existing records.
