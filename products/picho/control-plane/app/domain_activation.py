@@ -1,0 +1,155 @@
+"""Read-only nameserver delegation and Cloudflare activation checks (PH-DOMAIN-04)."""
+from __future__ import annotations
+
+import os
+from typing import Any
+from uuid import UUID
+
+import dns.flags
+import dns.message
+import dns.name
+import dns.query
+import dns.rdatatype
+import dns.resolver
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException
+from psycopg.rows import dict_row
+
+from app.auth import current_identity
+from app import cloudflare_dns
+
+router = APIRouter(tags=["admin domains"])
+
+
+def operator(identity: dict = Depends(current_identity)) -> dict:
+    if identity.get("role") != "operator":
+        raise HTTPException(403, "operator_account_required")
+    return identity
+
+
+def connect():
+    return psycopg.connect(
+        host=os.getenv("PGHOST", "127.0.0.1"),
+        port=int(os.getenv("PGPORT", "5432")),
+        dbname=os.getenv("PGDATABASE", "picho"),
+        user=os.getenv("PGUSER", "picho"),
+        password=os.getenv("PGPASSWORD", ""),
+        connect_timeout=3,
+        row_factory=dict_row,
+    )
+
+
+def public_nameservers(hostname: str) -> list[str]:
+    resolver = dns.resolver.Resolver()
+    resolver.lifetime = 5
+    answers = resolver.resolve(hostname, "NS", lifetime=5)
+    return sorted({str(item.target).rstrip(".").lower() for item in answers})
+
+
+def authoritative_soa_seen(hostname: str, nameservers: list[str]) -> bool:
+    resolver = dns.resolver.Resolver()
+    resolver.lifetime = 4
+    zone_name = dns.name.from_text(hostname.rstrip(".") + ".")
+    for nameserver in nameservers:
+        try:
+            addresses = resolver.resolve(nameserver, "A", lifetime=4)
+            for address in addresses:
+                query = dns.message.make_query(hostname, dns.rdatatype.SOA)
+                response = dns.query.udp(query, str(address), timeout=4)
+                if not (response.flags & dns.flags.AA):
+                    continue
+                if any(
+                    rrset.rdtype == dns.rdatatype.SOA and rrset.name == zone_name
+                    for rrset in response.answer
+                ):
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def evaluate_activation(
+    provider_status: str, assigned_nameservers: list[str],
+    observed_nameservers: list[str], authoritative: bool,
+) -> tuple[str, str | None]:
+    assigned = {item.rstrip(".").lower() for item in assigned_nameservers}
+    observed = {item.rstrip(".").lower() for item in observed_nameservers}
+    if provider_status in {"deleted", "moved"}:
+        return "failed", "cloudflare_zone_" + provider_status
+    if provider_status != "active":
+        return "awaiting_nameserver_delegation", "cloudflare_zone_not_active"
+    if not assigned or observed != assigned:
+        return "awaiting_nameserver_delegation", "nameserver_delegation_pending"
+    if not authoritative:
+        return "awaiting_nameserver_delegation", "authoritative_dns_response_pending"
+    return "active", None
+
+
+def check_domain_activation(connection_id: UUID) -> dict[str, Any] | None:
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT id,hostname,connection_type,status,provider_name,
+                          provider_zone_id,nameservers
+                   FROM picho_domain_connections WHERE id=%s""",
+                (str(connection_id),),
+            )
+            domain = cur.fetchone()
+    if domain is None:
+        return None
+    if domain["connection_type"] != "ns":
+        raise ValueError("activation_check_requires_ns_connection")
+    if domain["provider_name"] != "cloudflare" or not domain["provider_zone_id"]:
+        raise ValueError("cloudflare_zone_not_provisioned")
+
+    assigned = [str(item).rstrip(".").lower() for item in (domain["nameservers"] or [])]
+    try:
+        zone_response = cloudflare_dns._zone_request("GET", domain["provider_zone_id"])
+        zone = zone_response.get("result") or {}
+        observed = public_nameservers(domain["hostname"])
+        authoritative = authoritative_soa_seen(domain["hostname"], assigned)
+        status, error = evaluate_activation(
+            str(zone.get("status") or ""), assigned, observed, authoritative
+        )
+    except cloudflare_dns.CloudflareError as exc:
+        status, error = "failed", str(exc)[:240]
+        observed = []
+        authoritative = False
+    except Exception:
+        status, error = "awaiting_nameserver_delegation", "dns_delegation_check_unavailable"
+        observed = []
+        authoritative = False
+
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """UPDATE picho_domain_connections
+                   SET status=%s,activation_checked_at=NOW(),
+                       activation_attempts=activation_attempts+1,
+                       activation_error=%s,updated_at=NOW()
+                   WHERE id=%s AND provider_zone_id=%s""",
+                (status, error, str(connection_id), domain["provider_zone_id"]),
+            )
+    return {
+        "id": str(connection_id),
+        "hostname": domain["hostname"],
+        "status": status,
+        "provider_status": (zone.get("status") if "zone" in locals() else None),
+        "assigned_nameservers": assigned,
+        "observed_nameservers": observed,
+        "authoritative_soa": authoritative,
+        "activation_error": error,
+    }
+
+
+@router.post("/api/v1/admin/domain-connections/{connection_id}/check-activation")
+def operator_check_domain_activation(
+    connection_id: UUID, identity: dict = Depends(operator),
+) -> dict[str, object]:
+    try:
+        result = check_domain_activation(connection_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if result is None:
+        raise HTTPException(404, "domain_connection_not_found")
+    return result
