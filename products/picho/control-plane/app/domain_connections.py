@@ -151,7 +151,18 @@ def provision_ns_domain_connection(connection_id: UUID) -> dict[str, Any] | None
                 zone = cloudflare_dns.create_zone(row['hostname'])
             except cloudflare_dns.CloudflareError as exc:
                 cursor.execute("UPDATE picho_domain_connections SET status='failed',provisioning_error=%s,updated_at=NOW() WHERE id=%s", (str(exc)[:240], str(connection_id)))
-                raise
+                # Return normally so the connection context commits the failed
+                # state. The HTTP layer converts this result into a 503 only
+                # after the transaction has exited successfully.
+                return {
+                    "id": str(connection_id),
+                    "hostname": row["hostname"],
+                    "connection_type": "ns",
+                    "status": "failed",
+                    "provisioning_error": str(exc)[:240],
+                    "provisioning_attempts": None,
+                    "_http_error": "cloudflare_zone_provisioning_failed",
+                }
             import json
             cursor.execute("""UPDATE picho_domain_connections SET provider_name='cloudflare',provider_zone_id=%s,nameservers=%s::jsonb,status='awaiting_nameserver_delegation',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=%s RETURNING id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts""", (zone['zone_id'], json.dumps(zone['nameservers']), str(connection_id)))
             return cursor.fetchone()
@@ -163,8 +174,8 @@ def operator_provision_domain_zone(connection_id: UUID, identity: dict = Depends
         result = provision_ns_domain_connection(connection_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except cloudflare_dns.CloudflareError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if result is not None and result.get("_http_error"):
+        raise HTTPException(status_code=503, detail=result["_http_error"])
     if result is None:
         raise HTTPException(status_code=404, detail='domain_connection_not_found')
     return result
