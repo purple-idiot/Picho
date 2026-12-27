@@ -70,7 +70,7 @@ class DmarcPolicyTests(unittest.TestCase):
              }) as update:
             result = ensure_standard_dmarc("zone-1", "example.com")
         self.assertEqual(result["publication_status"], "updated_reporting")
-        self.assertEqual(update.call_args.args[2], existing["content"])
+        self.assertEqual(update.call_args.kwargs["expected_content"], existing["content"])
         self.assertIn("p=reject", update.call_args.kwargs["content"])
 
     def test_malformed_record_is_flagged_without_update(self):
