@@ -434,7 +434,7 @@ def _saved_brevo_status_rows(tenant_id: str | None = None) -> list[dict[str, Any
     """Read persisted Brevo status without contacting Brevo or changing DNS."""
     with connect() as db:
         with db.cursor() as cur:
-            query = """SELECT m.id AS domain_id,m.domain_name,
+            query = """SELECT m.id AS domain_id,m.tenant_id,m.domain_name,
                               COALESCE(s.registration_status,'not_registered') AS registration_status,
                               s.verified,s.authenticated,
                               COALESCE(s.dns_publication_status,'not_started') AS dns_publication_status,
@@ -454,6 +454,7 @@ def _saved_brevo_status_rows(tenant_id: str | None = None) -> list[dict[str, Any
             rows = cur.fetchall()
     return [{
         "domain_id": str(row["domain_id"]),
+        "tenant_id": str(row["tenant_id"]),
         "domain_name": row["domain_name"],
         "registration_status": row["registration_status"],
         "verified": row["verified"],
