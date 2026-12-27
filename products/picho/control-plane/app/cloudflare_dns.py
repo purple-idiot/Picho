@@ -406,3 +406,66 @@ def delete_zone_record(zone_id: str, record_id: str) -> dict[str, Any]:
     if str(deleted.get("id", "")) != record_id:
         raise CloudflareError("dns_record_delete_not_confirmed")
     return deleted
+
+
+def delete_zone(zone_id: str, expected_hostname: str) -> dict[str, Any]:
+    """Delete one exact customer zone after confirming its hostname and account.
+
+    The configured anchor zone resolves the operator-owned Cloudflare account.
+    This intentionally refuses deletion of the anchor zone or any other zone.
+    """
+    token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+    account_id = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
+    anchor_zone_id = os.getenv("PICHO_CLOUDFLARE_ZONE_ID", "").strip()
+    if not token or not zone_id.strip():
+        raise CloudflareError("cloudflare_zone_not_configured")
+    expected = expected_hostname.strip().rstrip(".").lower()
+    if not expected:
+        raise CloudflareError("invalid_zone_name")
+    if anchor_zone_id and zone_id == anchor_zone_id:
+        raise CloudflareError("refusing_to_delete_anchor_zone")
+
+    # Resolve the account using the same configured anchor-zone mechanism as create_zone.
+    def account_request(method: str, path: str) -> dict[str, Any]:
+        request = urllib.request.Request(
+            API_BASE + path, method=method,
+            headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise CloudflareError("cloudflare_zone_not_found") from exc
+            raise CloudflareError("cloudflare_api_error:" + str(exc.code)) from exc
+        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            raise CloudflareError("cloudflare_api_unavailable") from exc
+        if not result.get("success"):
+            raise CloudflareError("cloudflare_api_rejected_request")
+        return result
+
+    if not account_id and anchor_zone_id:
+        anchor = account_request(
+            "GET", "/zones/" + urllib.parse.quote(anchor_zone_id, safe="")
+        ).get("result") or {}
+        account_id = str((anchor.get("account") or {}).get("id") or "").strip()
+    if not account_id:
+        raise CloudflareError("cloudflare_account_not_configured")
+
+    zone = account_request(
+        "GET", "/zones/" + urllib.parse.quote(zone_id, safe="")
+    ).get("result") or {}
+    if str(zone.get("id") or "") != zone_id:
+        raise CloudflareError("cloudflare_zone_identity_mismatch")
+    if str(zone.get("name") or "").lower() != expected:
+        raise CloudflareError("cloudflare_zone_hostname_mismatch")
+    if str((zone.get("account") or {}).get("id") or "") != account_id:
+        raise CloudflareError("cloudflare_zone_account_mismatch")
+
+    result = account_request(
+        "DELETE", "/zones/" + urllib.parse.quote(zone_id, safe="")
+    ).get("result") or {}
+    if str(result.get("id") or "") != zone_id:
+        raise CloudflareError("cloudflare_zone_delete_not_confirmed")
+    return {"deleted": True, "zone_id": zone_id, "name": expected}
+
