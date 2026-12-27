@@ -183,3 +183,41 @@ class DomainProvisioningFailurePersistenceTests(unittest.TestCase):
         self.assertTrue(any("provisioning_attempts=provisioning_attempts+1" in query
                             for query, _ in first.cursor_instance.statements))
 
+    def test_repeated_provision_request_reuses_persisted_zone_without_provider_write(self):
+        from uuid import UUID
+        from app import domain_connections
+
+        class ExistingCursor:
+            def __init__(self):
+                self.statements = []
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params=None): self.statements.append((query, params))
+            def fetchone(self):
+                return {
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "hostname": "example.test", "connection_type": "ns",
+                    "status": "awaiting_nameserver_delegation",
+                    "provider_name": "cloudflare", "provider_zone_id": "zone-existing",
+                    "nameservers": ["ada.ns.cloudflare.com"], "provisioned_at": None,
+                    "provisioning_attempts": 1,
+                }
+
+        class ExistingConnection:
+            def __init__(self): self.cursor_value = ExistingCursor()
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return self.cursor_value
+
+        connection = ExistingConnection()
+        with patch.object(domain_connections, "_connect", return_value=connection), \\
+             patch.object(domain_connections.cloudflare_dns, "create_zone") as create_zone:
+            result = domain_connections.provision_ns_domain_connection(
+                UUID("00000000-0000-0000-0000-000000000001")
+            )
+
+        self.assertEqual(result["provider_zone_id"], "zone-existing")
+        self.assertEqual(result["status"], "awaiting_nameserver_delegation")
+        self.assertEqual(len(connection.cursor_value.statements), 2)
+        self.assertIn("FOR UPDATE", connection.cursor_value.statements[0][0])
+        create_zone.assert_not_called()
