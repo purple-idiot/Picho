@@ -430,6 +430,51 @@ def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> 
         raise HTTPException(status, exc.code) from exc
 
 
+def _saved_brevo_status_rows(tenant_id: str | None = None) -> list[dict[str, Any]]:
+    """Read persisted Brevo status without contacting Brevo or changing DNS."""
+    with connect() as db:
+        with db.cursor() as cur:
+            query = """SELECT m.id AS domain_id,m.domain_name,
+                              COALESCE(s.registration_status,'not_registered') AS registration_status,
+                              s.verified,s.authenticated,
+                              COALESCE(s.dns_publication_status,'not_started') AS dns_publication_status,
+                              s.updated_at
+                       FROM picho_mail_domains m
+                       JOIN picho_domain_connections d
+                         ON d.tenant_id=m.tenant_id AND d.hostname=m.domain_name
+                       LEFT JOIN picho_brevo_sender_domains s
+                         ON s.tenant_id=m.tenant_id AND s.mail_domain_id=m.id
+                       WHERE d.connection_type='ns'"""
+            params: tuple[Any, ...] = ()
+            if tenant_id is not None:
+                query += " AND m.tenant_id=%s"
+                params = (tenant_id,)
+            query += " ORDER BY m.domain_name"
+            cur.execute(query, params)
+            rows = cur.fetchall()
+    return [{
+        "domain_id": str(row["domain_id"]),
+        "domain_name": row["domain_name"],
+        "registration_status": row["registration_status"],
+        "verified": row["verified"],
+        "authenticated": row["authenticated"],
+        "dns_publication_status": row["dns_publication_status"],
+        "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+    } for row in rows]
+
+
+@router.get("/api/v1/customer/mail/brevo-status")
+def customer_brevo_status_inventory(who=Depends(customer)):
+    return _saved_brevo_status_rows(str(who["tenant_id"]))
+
+
+@router.get("/api/v1/admin/mail/brevo-status")
+def operator_brevo_status_inventory(identity: dict = Depends(current_identity)):
+    if identity.get("role") != "operator":
+        raise HTTPException(403, "operator_account_required")
+    return _saved_brevo_status_rows()
+
+
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/register", status_code=201)
 def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
     return register_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
