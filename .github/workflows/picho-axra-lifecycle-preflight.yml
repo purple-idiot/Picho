@@ -1,0 +1,101 @@
+name: Picho — Axra lifecycle safety gate
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-LIFECYCLE-PREFLIGHT-REQUEST"
+      - ".github/workflows/picho-axra-lifecycle-preflight.yml"
+
+concurrency:
+  group: picho-axra-lifecycle-safety-gate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  safety-gate:
+    name: Verify isolated Axra test targets and create pre-test DB backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Verify target uniqueness and create a non-destructive database backup
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST"
+          test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+
+          test_email="axra-mail-test@picho.invalid"
+          test_slug="axra-mail-test"
+          test_plan="picho-test-shared"
+
+          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
+          test -n "$db_id"
+
+          echo "AXRA_PREFLIGHT: exact test target uniqueness (read-only; values not echoed)"
+          docker exec -i \
+            -e AXRA_TEST_EMAIL="$test_email" \
+            -e AXRA_TEST_SLUG="$test_slug" \
+            -e AXRA_TEST_PLAN="$test_plan" \
+            "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v email="$AXRA_TEST_EMAIL" -v slug="$AXRA_TEST_SLUG" -v plan="$AXRA_TEST_PLAN"' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT 'AXRA_CUSTOMER_EMAIL_MATCHES=' || count(*) FROM picho_customers WHERE lower(email)=lower(:'email');
+          SELECT 'AXRA_TENANT_SLUG_MATCHES=' || count(*) FROM picho_tenants WHERE lower(slug)=lower(:'slug');
+          SELECT 'AXRA_PLAN_MATCHES=' || count(*) FROM picho_hosting_plans WHERE slug=:'plan' AND active=true;
+          ROLLBACK;
+          SQL
+
+          echo "AXRA_PREFLIGHT: creating a new isolated pre-test PostgreSQL backup (no existing backup removed)"
+          backup_dir="$HOME/picho-safety-backups/axra-lifecycle"
+          install -d -m 700 "$backup_dir"
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+          backup="$backup_dir/picho-pre-axra-lifecycle-$stamp.dump"
+          temporary="$backup.tmp"
+          checksum_tmp="$backup.sha256.tmp"
+          test ! -e "$backup" && test ! -e "$temporary" && test ! -e "$backup.sha256"
+          trap 'rm -f -- "$temporary" "$checksum_tmp"' EXIT
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-acl > "$temporary"
+          test -s "$temporary"
+          chmod 600 "$temporary"
+          mv -T -- "$temporary" "$backup"
+          (cd "$backup_dir" && sha256sum "$(basename "$backup")" > "$checksum_tmp")
+          chmod 600 "$checksum_tmp"
+          mv -T -- "$checksum_tmp" "$backup.sha256"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T db pg_restore --list < "$backup" > /dev/null
+          trap - EXIT
+          echo "AXRA_BACKUP=created-and-archive-verified"
+          echo "AXRA_BACKUP_FILE=$(basename "$backup")"
+          echo "AXRA_BACKUP_SHA256=$(awk '{print $1}' "$backup.sha256")"
+          echo "AXRA_BACKUP_PATH=$backup"
+          echo "SAFETY: no customer records, DNS, Cloudflare zones, services, containers, volumes, or existing backups changed"
+          REMOTE
