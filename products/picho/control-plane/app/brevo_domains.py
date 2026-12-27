@@ -202,11 +202,11 @@ def _save_registration(
     published_records: list[dict[str, Any]],
     actor: str,
 ) -> dict[str, Any]:
-    provider_domain_id = str(provider_response.get("id") or "")
+    raw_provider_domain_id = provider_response.get("id")
+    # Brevo's domain-configuration GET response omits the create-response ID.
+    # SQL NULL preserves an existing ID on conflict and remains unique-safe.
+    provider_domain_id = str(raw_provider_domain_id) if raw_provider_domain_id is not None else None
     provider_domain_name = str(provider_response.get("domain_name") or provider_response.get("domain") or context["domain_name"]).lower()
-    if not provider_domain_id:
-        # Brevo configuration GET can omit an ID; retain the ID already stored.
-        provider_domain_id = ""
     verified = provider_response.get("verified") is True
     authenticated = provider_response.get("authenticated") is True
     with connect() as db:
