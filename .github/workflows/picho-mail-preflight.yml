@@ -368,7 +368,7 @@ jobs:
           echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
           REMOTE
 
-      - name: Create and verify axra.co.in Cloudflare zone (explicit request only)
+      - name: Verify exact axra.co.in Cloudflare zone and public delegation (read-only)
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -385,53 +385,47 @@ jobs:
           test "$(stat -c '%a' "$env_file")" = "600"
           python3 - "$env_file" <<'PY'
           import json, pathlib, sys, urllib.parse, urllib.request, urllib.error
-          values = {}
+          values={}
           for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
               if not line or line.lstrip().startswith("#") or "=" not in line: continue
-              k, v = line.split("=", 1); values[k.strip()] = v.strip().strip('"').strip("'")
-          token = values.get("PICHO_CLOUDFLARE_API_TOKEN", "")
-          anchor = values.get("PICHO_CLOUDFLARE_ZONE_ID", "")
-          account = values.get("PICHO_CLOUDFLARE_ACCOUNT_ID", "")
-          if not token or not anchor: raise SystemExit("ZONE_CREATE=blocked (Cloudflare credentials incomplete)")
-          base = "https://api.cloudflare.com/client/v4"
-          def call(method, path, body=None):
-              data = None if body is None else json.dumps(body).encode()
-              req = urllib.request.Request(base + path, data=data, method=method,
-                  headers={"Authorization":"Bearer "+token,"Accept":"application/json","Content-Type":"application/json"})
-              try:
-                  with urllib.request.urlopen(req, timeout=20) as r: return json.loads(r.read().decode())
-              except urllib.error.HTTPError as e:
-                  try: payload=json.loads(e.read().decode())
-                  except Exception: payload={}
-                  errors=payload.get("errors") or []
-                  detail="; ".join(str(x.get("code",""))+":"+str(x.get("message","")) for x in errors) or "HTTP "+str(e.code)
-                  raise RuntimeError(detail[:500])
-          anchor_data=call("GET","/zones/"+urllib.parse.quote(anchor))
-          if not anchor_data.get("success"): raise SystemExit("ZONE_CREATE=blocked (anchor-zone authentication rejected)")
-          if not account: account=(anchor_data.get("result") or {}).get("account",{}).get("id","")
-          if not account: raise SystemExit("ZONE_CREATE=blocked (shared Cloudflare account could not be derived)")
+              k,v=line.split("=",1); values[k.strip()]=v.strip().strip('"').strip("'")
+          token=values.get("PICHO_CLOUDFLARE_API_TOKEN","")
+          anchor=values.get("PICHO_CLOUDFLARE_ZONE_ID","")
+          account=values.get("PICHO_CLOUDFLARE_ACCOUNT_ID","")
+          if not token or not anchor: raise SystemExit("AXRA_ZONE_CHECK=blocked (Cloudflare credentials incomplete)")
+          base="https://api.cloudflare.com/client/v4"
+          def get(path):
+              req=urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})
+              with urllib.request.urlopen(req,timeout=20) as response: return json.loads(response.read().decode())
+          anchor_data=get("/zones/"+urllib.parse.quote(anchor))
+          az=anchor_data.get("result") or {}
+          if not anchor_data.get("success") or str(az.get("name","")).lower()!="apsire.co.in":
+              raise SystemExit("AXRA_ZONE_CHECK=blocked (configured anchor verification failed)")
+          if not account: account=(az.get("account") or {}).get("id","")
+          if not account: raise SystemExit("AXRA_ZONE_CHECK=blocked (account scope unavailable)")
           query=urllib.parse.urlencode({"name":"axra.co.in","account.id":account,"per_page":50})
-          listing=call("GET","/zones?"+query)
-          if not listing.get("success"): raise SystemExit("ZONE_CREATE=blocked (account-scoped zone listing rejected)")
-          matches=[z for z in (listing.get("result") or []) if str(z.get("name","")).lower()=="axra.co.in"]
-          if matches:
-              zone=matches[0]; print("ZONE_CREATE=already_exists_no_mutation")
-          else:
-              created=call("POST","/zones",{"name":"axra.co.in","account":{"id":account},"type":"full"})
-              if not created.get("success"):
-                  errs=created.get("errors") or []
-                  raise SystemExit("ZONE_CREATE=failed "+json.dumps(errs, separators=(",",":"))[:500])
-              zone=created.get("result") or {}
-              print("ZONE_CREATE=success")
-          zone_id=zone.get("id","")
-          if not zone_id: raise SystemExit("ZONE_VERIFY=failed (Cloudflare returned no zone ID)")
-          verified=call("GET","/zones/"+urllib.parse.quote(zone_id))
-          if not verified.get("success"): raise SystemExit("ZONE_VERIFY=failed (GET after create rejected)")
-          result=verified.get("result") or {}
-          if str(result.get("name","")).lower()!="axra.co.in": raise SystemExit("ZONE_VERIFY=failed (returned zone name mismatch)")
-          print("ZONE_VERIFY=success")
-          print("ZONE_NAME="+str(result.get("name")))
-          print("ZONE_STATUS="+str(result.get("status","unknown")))
-          print("ZONE_NAMESERVERS="+",".join(result.get("name_servers") or []))
+          listing=get("/zones?"+query)
+          if not listing.get("success"): raise SystemExit("AXRA_ZONE_CHECK=failed (account-scoped lookup rejected)")
+          matches=[z for z in (listing.get("result") or []) if str(z.get("name","")).lower()=="axra.co.in" and str((z.get("account") or {}).get("id",""))==account]
+          if len(matches)!=1: raise SystemExit("AXRA_ZONE_CHECK=failed (exact Axra zone missing or ambiguous)")
+          zone=matches[0]
+          zone_id=str(zone.get("id",""))
+          if not zone_id or zone_id==anchor: raise SystemExit("AXRA_ZONE_CHECK=failed (Axra zone ID invalid or equals anchor)")
+          detail=get("/zones/"+urllib.parse.quote(zone_id))
+          z=detail.get("result") or {}
+          if not detail.get("success") or str(z.get("name","")).lower()!="axra.co.in":
+              raise SystemExit("AXRA_ZONE_CHECK=failed (exact zone detail verification failed)")
+          print("AXRA_ZONE_CHECK=success")
+          print("AXRA_ZONE_NAME="+str(z.get("name")))
+          print("AXRA_ZONE_STATUS="+str(z.get("status","unknown")))
+          print("AXRA_ZONE_NAMESERVERS="+",".join(z.get("name_servers") or []))
           PY
+          echo "AXRA_PUBLIC_DNS_DELEGATION (recursive resolver):"
+          for qtype in NS SOA; do
+            echo "AXRA_DNS $qtype:"
+            dig +time=5 +tries=1 +noall +answer axra.co.in "$qtype"
+          done
+          echo "AXRA_PUBLIC_PARENT_DELEGATION:"
+          dig +time=5 +tries=1 +noall +authority co.in NS
+          echo "SAFETY: read-only exact Axra zone and public DNS check; no DNS, registrar, customer, database, volume, backup, or service changes"
           REMOTE
