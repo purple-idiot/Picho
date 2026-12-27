@@ -552,6 +552,56 @@ def main() -> int:
                     raise AssertionError("Website deletion did not reject a site with release dependencies")
                 customer.locator("#toast").get_by_text("site_has_domains_releases_or_publication_jobs").wait_for()
 
+                # Exercise the PH-DOMAIN-11 customer NS/TXT connection console and operator inventory.
+                customer.locator('button[data-page="domain-connections"]').click()
+                customer.locator("#domain-connection-form").wait_for(timeout=15000)
+                txt_connection_domain = "txt-" + workspace_slug + ".example.test"
+                customer.locator("#dc-hostname").fill(txt_connection_domain)
+                customer.locator("#dc-type").select_option("txt")
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domain-connections")
+                    and response.request.method == "POST",
+                    timeout=15000,
+                ) as txt_connection_info:
+                    customer.locator("#domain-connection-form button[type=submit]").click()
+                txt_connection_response = txt_connection_info.value
+                if txt_connection_response.status != 201:
+                    raise AssertionError("Customer TXT domain connection failed: " + txt_connection_response.text())
+                txt_connection = txt_connection_response.json()
+                if txt_connection.get("connection_type") != "txt":
+                    raise AssertionError("Customer TXT connection returned the wrong DNS mode: " + str(txt_connection))
+                txt_row = customer.locator("tr").filter(has_text=txt_connection_domain)
+                txt_row.wait_for(timeout=15000)
+                txt_row.locator("[data-domain-instructions]").click()
+                customer.locator("#domain-detail-panel").get_by_text("_picho-verification." + txt_connection_domain, exact=False).wait_for()
+                customer.locator("#domain-detail-panel").get_by_text("picho-verify:", exact=False).wait_for()
+
+                ns_connection_domain = "ns-" + workspace_slug + ".example.test"
+                customer.locator("#dc-hostname").fill(ns_connection_domain)
+                customer.locator("#dc-type").select_option("ns")
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domain-connections")
+                    and response.request.method == "POST",
+                    timeout=15000,
+                ) as ns_connection_info:
+                    customer.locator("#domain-connection-form button[type=submit]").click()
+                ns_connection_response = ns_connection_info.value
+                if ns_connection_response.status != 201:
+                    raise AssertionError("Customer NS domain connection failed: " + ns_connection_response.text())
+                if ns_connection_response.json().get("connection_type") != "ns":
+                    raise AssertionError("Customer NS connection returned the wrong DNS mode")
+
+                # The operator inventory must show both customer-owned DNS modes without performing provider writes.
+                operator.locator('button[data-page="domain-connections"]').click()
+                operator.locator("text=" + txt_connection_domain).wait_for(timeout=15000)
+                operator.locator("text=" + ns_connection_domain).wait_for(timeout=15000)
+                txt_operator_row = operator.locator("tr").filter(has_text=txt_connection_domain)
+                ns_operator_row = operator.locator("tr").filter(has_text=ns_connection_domain)
+                if "TXT" not in txt_operator_row.inner_text() or "External DNS" not in txt_operator_row.inner_text():
+                    raise AssertionError("Operator inventory did not identify TXT-managed external DNS")
+                if "NS" not in ns_operator_row.inner_text() or "Provision / retry zone" not in ns_operator_row.inner_text():
+                    raise AssertionError("Operator inventory did not expose NS provisioning controls")
+
                 # Create a tenant mail domain from the verified hosting-domain selector.
                 # Mail DNS activation is intentionally not performed in this browser test.
                 mail_domain = test_domain
