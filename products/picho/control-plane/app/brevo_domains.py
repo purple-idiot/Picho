@@ -158,6 +158,12 @@ def _domain_context(domain_id: UUID, tenant_id: str) -> dict[str, Any]:
     return row
 
 
+def _require_ns_managed(context: dict[str, Any]) -> None:
+    """Brevo sender registration is restricted to active NS-managed domains."""
+    if context.get("connection_type") != "ns":
+        raise HTTPException(409, "brevo_requires_ns_managed_domain")
+
+
 def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tuple[str, list[dict[str, Any]]]:
     """Prepare Brevo records and the standard DMARC policy without unsafe overwrites."""
     domain_name = context["domain_name"].strip().rstrip(".").lower()
@@ -344,6 +350,7 @@ def _save_registration(
 
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
+    _require_ns_managed(context)
     domain_name = context["domain_name"].strip().rstrip(".").lower()
     try:
         provider_response = _register_or_reuse(domain_name)
@@ -369,6 +376,7 @@ def _merge_provider_dns_status(saved_dns_records: Any, records: list[dict[str, s
 
 def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
+    _require_ns_managed(context)
     domain_name = context["domain_name"].strip().rstrip(".").lower()
     try:
         provider_response = _domain_config(domain_name)
