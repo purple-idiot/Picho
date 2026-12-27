@@ -39,8 +39,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-07 | External DNS / TXT verification | COMPLETE — ACCEPTED |
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | COMPLETE — ACCEPTED |
 | PH-DOMAIN-09 | Brevo sender-domain onboarding | COMPLETE — ACCEPTED |
-| PH-DOMAIN-10 | Standard DMARC policy | IN PROGRESS |
-| PH-DOMAIN-11 | Customer console and operator console | NOT STARTED |
+| PH-DOMAIN-10 | Standard DMARC policy | COMPLETE — ACCEPTED |
+| PH-DOMAIN-11 | Customer console and operator console | IN PROGRESS |
 | PH-DOMAIN-12 | Security, integration testing and independent acceptance | NOT STARTED |
 
 ## Milestone definitions and acceptance criteria
@@ -188,6 +188,8 @@ v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com
 
 **Acceptance:** All newly onboarded mail domains receive a consistent, safe DMARC configuration without weakening existing customer policies.
 
+**PH-DOMAIN-10 acceptance record (2026-12-27): PASS — ACCEPTED.** The standard DMARC workflow uses the approved monitoring policy for new records, preserves existing policy tags and reporting destinations when merging, refuses malformed or conflicting records, and prevents duplicate DMARC records. NS-managed domains use guarded Cloudflare updates with expected-content checks and per-domain transaction locking; external/TXT domains are inspected read-only and are never changed by Picho. CI run [#768](https://github.com/purple-idiot/Picho/actions/runs/52083409907) passed all five jobs at commit `31d58b184f0c23a8cc486031f3785a0635d968ba`, including control-plane tests, SDK import, PostgreSQL migration/browser acceptance, Compose validation and immutable image build/publish. No production DNS, customer data or deployment settings were changed.
+
 ### PH-DOMAIN-11 — Customer console and operator console
 Customer experience:
 - Add domain.
@@ -236,7 +238,7 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-10 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-09 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-11 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-10 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
 - PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
 - PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
@@ -246,7 +248,10 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - PH-DOMAIN-07 acceptance: website routing guidance, mail DNS endpoint guidance, read-only exact TXT verification and missing/conflict/unavailable status reporting; CI #726 passed all five jobs at `48852aee0e7831c822df331a6a5104e4c47184eb`: https://github.com/purple-idiot/Picho/actions/runs/52078024141
 - PH-DOMAIN-08 acceptance: read-only customer/operator DNS diagnostics, append-only timestamped history, and bounded periodic worker for NS/TXT domains; CI #733 passed all five jobs at `cf46ecee76d99ecd9c0e28e79e1dad7881c98871`: https://github.com/purple-idiot/Picho/actions/runs/52079373574
 - PH-DOMAIN-09 acceptance: CI #739 passed all five jobs at `6a8420e37bd7bddf3f168c91388db492106d5731`: https://github.com/purple-idiot/Picho/actions/runs/52080688663. Brevo sender-domain registration, add-only NS DNS preparation, TXT-mode instructions, status refresh persistence and preservation of publication history are accepted. No automatic Brevo authentication or production DNS writes.
-- Next action: implement PH-DOMAIN-10 Standard DMARC policy exactly as defined above. Preserve existing customer policies, tags and reporting destinations; never create duplicate DMARC records.
+- PH-DOMAIN-10 acceptance: safe standard DMARC policy workflow accepted; CI #768 passed all five jobs at `31d58b184f0c23a8cc486031f3785a0635d968ba`: https://github.com/purple-idiot/Picho/actions/runs/52083409907. Existing policy tags/reporting destinations are preserved, malformed/conflicting records are refused, and TXT-mode DNS remains read-only.
+- PH-DOMAIN-11 implementation: customer DNS connections page supports NS/TXT registration, TXT instructions and verification, NS nameserver visibility, diagnostics/history and Cloudflare DNS record operations; operator page supports domain inventory, NS zone provisioning/retry, activation checks and diagnostics/history. Existing legacy website-domain registration remains intact. Existing mail console exposes customer Brevo sender registration/status refresh and operator Brevo status refresh.
+- PH-DOMAIN-11 CI checkpoint: run #768 passed all five jobs at commit `31d58b184f0c23a8cc486031f3785a0635d968ba`: https://github.com/purple-idiot/Picho/actions/runs/52083409907. The earlier browser regression in run #767 was fixed by separating the new DNS connections page from the existing customer Domains page.
+- Next action: finish PH-DOMAIN-11 functional review against its full acceptance criteria, close any UI/API contract gaps, then update the roadmap and tracker only after verification.
 - PH-DOMAIN-05 added tenant-scoped record management and audit APIs, Cloudflare record mutation methods, migration 043 and focused validation tests. No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-05.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
