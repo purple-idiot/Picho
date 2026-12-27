@@ -1,1 +1,1 @@
-Authorized read-only Axra lifecycle safety gate. Verify exact test customer email and tenant slug uniqueness, confirm active picho-test-shared plan, then create a new timestamped PostgreSQL custom-format backup in a dedicated mode-700 directory and verify its archive structure. Never overwrite or prune existing backups. Do not create customer, tenant, domain, mailbox, DNS, or Brevo resources in this gate. Do not modify services, containers, volumes, existing customer records, Cloudflare zones, or registrar settings.
+Axra lifecycle preflight requested 2026-12-27T18:58:28.420Z
