@@ -93,3 +93,76 @@ class DomainProvisioningFailurePersistenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["_http_error"], "cloudflare_zone_provisioning_failed")
         self.assertTrue(any("status='failed'" in query for query, _ in connection.cursor_instance.statements))
+    
+    def test_failed_zone_provisioning_can_be_retried_without_duplicate_state(self):
+        from uuid import UUID
+        from app import domain_connections
+
+        connection_id = UUID("00000000-0000-0000-0000-000000000001")
+
+        class RetryCursor:
+            def __init__(self, provisioned=False):
+                self.provisioned = provisioned
+                self.statements = []
+                self.fetches = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def execute(self, query, params=None):
+                self.statements.append((query, params))
+
+            def fetchone(self):
+                self.fetches += 1
+                if self.fetches == 1:
+                    return {
+                        "id": str(connection_id), "hostname": "example.test",
+                        "connection_type": "ns", "status": "failed",
+                        "provider_zone_id": "zone-recovered" if self.provisioned else None,
+                    }
+                return {
+                    "id": str(connection_id), "hostname": "example.test",
+                    "connection_type": "ns", "status": "awaiting_nameserver_delegation",
+                    "provider_name": "cloudflare", "provider_zone_id": "zone-recovered",
+                    "nameservers": ["ada.ns.cloudflare.com"],
+                    "provisioned_at": None, "provisioning_attempts": 2,
+                }
+
+        class RetryConnection:
+            def __init__(self, provisioned=False):
+                self.cursor_instance = RetryCursor(provisioned)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def cursor(self):
+                return self.cursor_instance
+
+        first = RetryConnection()
+        second = RetryConnection(provisioned=True)
+        with patch.object(domain_connections, "_connect", side_effect=[first, second]), \
+             patch.object(
+                 domain_connections.cloudflare_dns, "create_zone",
+                 side_effect=[
+                     cloudflare_dns.CloudflareError("cloudflare_api_unavailable"),
+                     {"zone_id": "zone-recovered", "nameservers": ["ada.ns.cloudflare.com"]},
+                 ],
+             ) as create_zone:
+            failed = domain_connections.provision_ns_domain_connection(connection_id)
+            recovered = domain_connections.provision_ns_domain_connection(connection_id)
+
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(recovered["provider_zone_id"], "zone-recovered")
+        self.assertEqual(recovered["status"], "awaiting_nameserver_delegation")
+        self.assertEqual(create_zone.call_count, 2)
+        for connection in (first, second):
+            self.assertTrue(any("FOR UPDATE" in query for query, _ in connection.cursor_instance.statements))
+        self.assertTrue(any("provisioning_attempts=provisioning_attempts+1" in query
+                            for query, _ in first.cursor_instance.statements))
+
