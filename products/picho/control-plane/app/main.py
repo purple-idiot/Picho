@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.domain_connections import router as domain_connections_router
 from app.mail_admin import router as mail_router
 from app.mail_dns import router as mail_dns_router
 from app import cloudflare_dns
@@ -1311,6 +1312,7 @@ def cloudflare_create_dns_record(
         raise HTTPException(status_code=status, detail=detail) from exc
 
 
+app.include_router(domain_connections_router)
 app.include_router(mail_router)
 app.include_router(mail_dns_router)
 
