@@ -357,21 +357,42 @@ class DomainConnectionReactivationTests(unittest.TestCase):
         self.assertEqual(result["id"], connection_id)
         self.assertEqual(result["status"], "awaiting_nameserver_delegation")
         self.assertEqual(result["provider_zone_id"], "existing-cloudflare-zone")
-        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        statements = [item.args[0] for item in cursor.execute.call_args_list]
         self.assertTrue(any("UPDATE picho_domain_connections" in statement for statement in statements))
         self.assertFalse(any("DELETE FROM" in statement for statement in statements))
 
+    def test_remove_marks_pending_connection_disabled_without_deleting_dns_or_audit(self):
+        from app.domain_connections import remove_domain_connection
+        connection_id = uuid4()
+        tenant_id = str(uuid4())
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        cursor = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [
+            {"id": connection_id, "status": "failed"},
+            {"id": connection_id, "status": "disabled"},
+        ]
+        with patch("app.domain_connections._connect", return_value=connection):
+            result = remove_domain_connection(connection_id, tenant_id)
+        self.assertTrue(result["removed"])
+        self.assertEqual(result["status"], "disabled")
+        statements = [item.args[0] for item in cursor.execute.call_args_list]
+        self.assertTrue(any("UPDATE picho_domain_connections SET status='disabled'" in statement for statement in statements))
+        self.assertFalse(any("DELETE FROM" in statement for statement in statements))
+
     def test_removed_domain_with_existing_cloudflare_zone_cannot_switch_to_txt(self):
+        tenant_id = str(uuid4())
         connection = MagicMock()
         connection.__enter__.return_value = connection
         cursor = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
         cursor.fetchone.side_effect = [
             None,
-            {"id": str(uuid4()), "tenant_id": str(uuid4()), "connection_type": "ns",
+            {"id": str(uuid4()), "tenant_id": tenant_id, "connection_type": "ns",
              "status": "disabled", "provider_zone_id": "existing-cloudflare-zone"},
         ]
         with patch("app.domain_connections._connect", return_value=connection):
-            with self.assertRaisesRegex(ValueError, "domain_already_registered"):
-                create_domain_connection(str(uuid4()), "example.test", "txt")
+            with self.assertRaisesRegex(ValueError, "existing_cloudflare_zone_requires_ns_mode"):
+                create_domain_connection(tenant_id, "example.test", "txt")
 
