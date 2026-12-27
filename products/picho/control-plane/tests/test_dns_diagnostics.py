@@ -47,11 +47,13 @@ class DomainDnsDiagnosticsTests(unittest.TestCase):
         self.assertEqual(compare_dns_values(["1.2.3.4"], ["1.2.3.5"]), "conflict")
         self.assertEqual(compare_dns_values(["1.2.3.4"], None), "unavailable")
         self.assertEqual(compare_dns_values(None, []), "not_configured")
+        self.assertEqual(compare_dns_values(["AbC"], ["abc"], "TXT"), "conflict")
+        self.assertEqual(compare_dns_values(["AbC"], ["AbC"], "TXT"), "present")
 
     def test_website_route_accepts_exact_cname(self):
         self.assertEqual(
             evaluate_website_route(
-                "hosting.example.net", ["hosting.example.net"], [], [],
+                "hosting.example.net", ["hosting.example.net"], ["192.0.2.10"], ["2001:db8::10"],
                 ["192.0.2.10"], ["2001:db8::10"],
             ),
             "present",

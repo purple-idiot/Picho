@@ -74,16 +74,19 @@ def _lookup_dns(name: str, record_type: str) -> list[str] | None:
 
 
 def compare_dns_values(
-    expected: list[str] | None, observed: list[str] | None
+    expected: list[str] | None, observed: list[str] | None, record_type: str = ""
 ) -> str:
-    """Classify an exact DNS RRset comparison without treating lookup failure as absence."""
+    """Classify exact RRsets; TXT content remains case-sensitive."""
     if observed is None:
         return "unavailable"
     if expected is None:
         return "not_configured"
     if not observed:
         return "missing"
-    normalize = lambda values: {str(value).strip().rstrip(".").lower() for value in values}
+    if record_type.upper() == "TXT":
+        normalize = lambda values: {str(value).strip() for value in values}
+    else:
+        normalize = lambda values: {str(value).strip().rstrip(".").lower() for value in values}
     return "present" if normalize(expected) == normalize(observed) else "conflict"
 
 
@@ -100,8 +103,8 @@ def evaluate_website_route(
         return "unavailable"
     expected = expected_target.rstrip(".").lower()
     if observed_cname:
-        if observed_a or observed_aaaa:
-            return "conflict"
+        # A and AAAA queries follow a CNAME and therefore also return the
+        # target's addresses. The CNAME RRset itself is the authoritative test.
         return "present" if observed_cname == [expected] else "conflict"
     actual_ips = set(observed_a) | set(observed_aaaa)
     target_ips = set(target_a or []) | set(target_aaaa or [])
@@ -154,7 +157,7 @@ def _check(
         "record_name": name,
         "expected": expected,
         "observed": observed,
-        "status": compare_dns_values(expected, observed),
+        "status": compare_dns_values(expected, observed, record_type),
         "detail": detail,
     }
 
@@ -273,7 +276,7 @@ def _provider_record_checks(zone_id: str) -> list[dict[str, Any]]:
                 else:
                     expected_values.append(content)
             expected = sorted(set(expected_values))
-            status = compare_dns_values(expected, observed)
+            status = compare_dns_values(expected, observed, kind)
         checks.append({
             "category": "managed_record",
             "record_type": kind,
