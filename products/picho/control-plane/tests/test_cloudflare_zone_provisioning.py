@@ -35,6 +35,12 @@ class _ProvisioningCursor:
         self.statements = []
         self.fetchone_calls = 0
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
     def execute(self, query, params=None):
         self.statements.append((query, params))
 
