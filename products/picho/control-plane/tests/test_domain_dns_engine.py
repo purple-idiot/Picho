@@ -97,6 +97,7 @@ class PerDomainCloudflareRecordTests(unittest.TestCase):
         result = cloudflare_dns.update_zone_txt_record(
             "customer-zone-7", "dmarc-1",
             expected_content="v=DMARC1; p=reject",
+            expected_name="_dmarc.example.test",
             content="v=DMARC1; p=reject; rua=mailto:rua@dmarc.brevo.com",
         )
         self.assertIn("rua=mailto:rua@dmarc.brevo.com", result["content"])
@@ -115,6 +116,7 @@ class PerDomainCloudflareRecordTests(unittest.TestCase):
             cloudflare_dns.update_zone_txt_record(
                 "customer-zone-7", "dmarc-1",
                 expected_content="v=DMARC1; p=none",
+                expected_name="_dmarc.example.test",
                 content="v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com",
             )
         urlopen.assert_called_once()
