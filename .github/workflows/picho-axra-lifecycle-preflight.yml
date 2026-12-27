@@ -84,7 +84,7 @@ jobs:
           checksum_tmp="$backup.sha256.tmp"
           test ! -e "$backup" && test ! -e "$temporary" && test ! -e "$backup.sha256"
           trap 'rm -f -- "$temporary" "$checksum_tmp"' EXIT
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-acl > "$temporary"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T db pg_dump -U picho -d picho --format=custom --no-owner --no-acl > "$temporary"
           test -s "$temporary"
           chmod 600 "$temporary"
           mv -T -- "$temporary" "$backup"
