@@ -6,7 +6,7 @@
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
 **Current milestone:** PH-DOMAIN-07 — External DNS / TXT verification  
-**Next action:** Implement external DNS ownership verification and customer DNS instructions without controlling external DNS.
+**Next action:** Complete website/mail DNS instructions, missing/conflict diagnostics and external DNS status reporting without controlling external DNS.
 
 ## Scope lock
 
@@ -36,7 +36,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-04 | Nameserver delegation and activation | COMPLETE |
 | PH-DOMAIN-05 | Customer DNS record manager | COMPLETE |
 | PH-DOMAIN-06 | Default DNS restoration and recovery | COMPLETE |
-| PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
+| PH-DOMAIN-07 | External DNS / TXT verification | IN PROGRESS |
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | NOT STARTED |
 | PH-DOMAIN-09 | Brevo sender-domain onboarding | NOT STARTED |
 | PH-DOMAIN-10 | Standard DMARC policy | NOT STARTED |
@@ -126,6 +126,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 
 **Acceptance:** Domains hosted with GoDaddy, Namecheap or other DNS providers can use Picho services without transferring DNS management.
 
+**PH-DOMAIN-07 implementation checkpoint (2026-12-27): IN PROGRESS.** Customer-facing TXT instructions and tenant-scoped external TXT verification are implemented for TXT connections. The verifier performs read-only public DNS lookups, requires an exact challenge match, and updates only the tenant-owned connection lifecycle state. NS connections cannot use the TXT verification routes. CI run [#723](https://github.com/purple-idiot/Picho/actions/runs/52077279554) passed all five jobs at commit `497dffbe403e1fe504791a3490b615d4fa726abb`. Remaining PH-DOMAIN-07 work: complete website/mail DNS instructions and missing/conflict diagnostics/status reporting for external DNS. No DNS provider writes, Cloudflare provisioning or Brevo registration are performed for TXT mode.
+
 ### PH-DOMAIN-08 — DNS diagnostics and health monitoring
 - Detect missing A, CNAME, MX and TXT records.
 - Validate SPF, DKIM and DMARC.
@@ -208,14 +210,15 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-07 — NOT STARTED; PH-DOMAIN-01 through PH-DOMAIN-06 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-07 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-06 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
 - PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
 - PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
 - PH-DOMAIN-05 acceptance CI run #708 passed all five jobs at commit `800c9f63083b5eb41150860c136b4a1d691af9bc`: https://github.com/purple-idiot/Picho/actions/runs/52075910120
 - PH-DOMAIN-06 acceptance: CI run #720 passed all five jobs at `ff8763876c87ce2ec69fa972ceeb758eeba69cf5`: https://github.com/purple-idiot/Picho/actions/runs/52076428188
 - PH-DOMAIN-06 implementation: immutable default snapshots for newly created records, customer preview/classification, explicit selected restore and separate recovery audit. Legacy records without a trustworthy initial snapshot are not restored.
-- Next action: begin PH-DOMAIN-07 — External DNS / TXT verification, strictly within its approved definition. Keep production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
+- PH-DOMAIN-07 initial implementation: tenant-scoped TXT ownership instructions and read-only exact-value DNS verification; CI #723 passed all five jobs at `497dffbe403e1fe504791a3490b615d4fa726abb`: https://github.com/purple-idiot/Picho/actions/runs/52077279554
+- Next action: complete website/mail DNS instructions and missing/conflict diagnostics/status reporting for external DNS, strictly within PH-DOMAIN-07. Keep production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
 - PH-DOMAIN-05 added tenant-scoped record management and audit APIs, Cloudflare record mutation methods, migration 043 and focused validation tests. No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-05.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
