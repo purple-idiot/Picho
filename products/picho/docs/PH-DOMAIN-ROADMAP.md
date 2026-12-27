@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-02 — Cloudflare zone provisioning  
-**Next action:** Implement dedicated Cloudflare zone creation and persist zone ID, nameservers and provisioning status.
+**Current milestone:** PH-DOMAIN-03 — Default DNS record engine  
+**Next action:** Implement repeatable initial website and selected mail DNS records for Picho-managed Cloudflare zones.
 
 ## Scope lock
 
@@ -31,7 +31,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | ID | Milestone | Status |
 |---|---|---|
 | PH-DOMAIN-01 | Domain onboarding architecture | COMPLETE |
-| PH-DOMAIN-02 | Cloudflare zone provisioning | IN PROGRESS |
+| PH-DOMAIN-02 | Cloudflare zone provisioning | COMPLETE |
 | PH-DOMAIN-03 | Default DNS record engine | NOT STARTED |
 | PH-DOMAIN-04 | Nameserver delegation and activation | NOT STARTED |
 | PH-DOMAIN-05 | Customer DNS record manager | NOT STARTED |
@@ -65,6 +65,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 - Handle existing zones and provider errors safely.
 
 **Acceptance:** Every eligible NS-mode domain receives its own Cloudflare zone and nameserver instructions.
+
+**PH-DOMAIN-02 acceptance record (2026-12-27): PASS.** Migration 040 adds provider-zone metadata and provisioning attempt/error tracking; the Cloudflare adapter performs account-scoped exact-domain lookup before creation and returns assigned nameservers; the operator-only provisioning endpoint persists zone ID, nameservers, status and safe failure details, with idempotent reuse of an existing persisted zone; required account-scoped token configuration is documented and passed through Compose. CI run [#667](https://github.com/purple-idiot/Picho/actions/runs/52068775147) completed successfully at branch commit `927cf65562051befa8fae7a1648a29fed5fa7ab5`; control-plane tests, PostgreSQL migration validation, Compose validation, SDK import and immutable image build all passed. No live Cloudflare zone was created, no production migration was applied and no customer DNS was changed.
 
 ### PH-DOMAIN-03 — Default DNS record engine
 - Publish initial website DNS records.
@@ -198,10 +200,11 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-02 — NOT STARTED; PH-DOMAIN-01 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-03 — IN PROGRESS; PH-DOMAIN-01 and PH-DOMAIN-02 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 deliverables: migration 039, tenant-scoped NS/TXT registration/list API, customer authorization, normalized hostnames, optional same-tenant site association, separate lifecycle states, provider-neutral `DNSProvider` protocol and focused contract test.
-- PH-DOMAIN-01 CI run #651 passed at commit `e4c0455cbd55a07a83c1e1752e50f65a62e792d3`; subsequent provider abstraction commits `d1064e4ad8068492ee8ae98c864db0a5223d9283` and `bb9be4639b3e8b6fce76d7565d895edca8816ee7` require the current CI run to pass before PH-DOMAIN-02 begins.
-- Next action: verify CI on the latest branch HEAD, then begin PH-DOMAIN-02 only. Do not apply migration 039 to production or deploy without explicit approval and safeguards.
+- PH-DOMAIN-01 acceptance CI passed; PH-DOMAIN-02 CI run #667 passed at commit `927cf65562051befa8fae7a1648a29fed5fa7ab5` across control-plane tests, PostgreSQL migration validation, Compose validation, SDK import and immutable image build.
+- PH-DOMAIN-02 implementation includes migration 040, account-scoped Cloudflare zone lookup/create, persisted zone ID/nameservers/status, operator-only provisioning, safe failure persistence and idempotent reuse. No live Cloudflare zone was created and no production migration was applied.
+- Next action: begin PH-DOMAIN-03 — Default DNS record engine only. Keep all DNS writes out of production; no deployment or customer DNS changes without explicit approval and safeguards.
 - No live Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings have been changed by this programme kickoff.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
