@@ -85,18 +85,13 @@ while IFS=$'\t' read -r label volume archive_name; do
     exit 1
   fi
   docker volume inspect "$volume" >/dev/null 2>&1 || docker volume create "$volume" >/dev/null
-  mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
-  if [[ -z "$mountpoint" || ! -d "$mountpoint" || "$mountpoint" != /var/lib/docker/volumes/*/_data ]]; then
-    echo "Unexpected Docker volume mountpoint for $volume: $mountpoint" >&2
-    exit 1
-  fi
   if tar -tzf "$archive" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
     echo "Unsafe path detected in volume archive: $archive_name" >&2
     exit 1
   fi
   echo "Restoring Docker volume: $label ($volume)"
-  find "$mountpoint" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-  tar --numeric-owner --same-owner --same-permissions --xattrs --acls -xzf "$archive" -C "$mountpoint"
+  docker run --rm -i -v "$volume:/picho-volume" ubuntu:24.04 \
+    bash -euc 'find /picho-volume -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar --numeric-owner --same-owner --same-permissions --xattrs --acls -xzf - -C /picho-volume' < "$archive"
 done < "$restored_stage/volume-map.tsv"
 
 echo "Starting PostgreSQL and applying database snapshot."
