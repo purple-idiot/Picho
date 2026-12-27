@@ -254,6 +254,24 @@ def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tupl
     return ("conflict" if has_conflict else "prepared"), results
 
 
+def _prepare_dns_serialized(
+    context: dict[str, Any],
+    records: list[dict[str, str]],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Serialize per-mail-domain DMARC inspection and publication across workers."""
+    domain_id = context.get("mail_domain_id")
+    if not domain_id:
+        return _prepare_dns(context, records)
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                ("picho-dmarc:" + str(domain_id),),
+            )
+            return _prepare_dns(context, records)
+
+
+
 def _save_registration(
     context: dict[str, Any],
     provider_response: dict[str, Any],
@@ -332,7 +350,7 @@ def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) ->
         records = normalize_brevo_dns_records(
             domain_name, provider_response.get("dns_records")
         )
-        publication_status, published_records = _prepare_dns(context, records)
+        publication_status, published_records = _prepare_dns_serialized(context, records)
         return _save_registration(
             context, provider_response, records, publication_status, published_records, actor
         )
