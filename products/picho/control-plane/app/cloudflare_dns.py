@@ -129,8 +129,8 @@ def create_zone(hostname: str) -> dict[str, Any]:
     """
     token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
     account_id = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
-    if not token or not account_id:
-        raise CloudflareError("cloudflare_account_not_configured")
+    if not token:
+        raise CloudflareError("cloudflare_api_token_not_configured")
     name = hostname.strip().rstrip(".").lower()
     if not name or len(name) > 253:
         raise CloudflareError("invalid_zone_name")
@@ -152,6 +152,19 @@ def create_zone(hostname: str) -> dict[str, Any]:
         if not result.get("success"):
             raise CloudflareError("cloudflare_api_rejected_request")
         return result
+
+    # Picho uses one operator-owned Cloudflare account. The account ID is
+    # optional when a known Picho zone is already configured: resolve its
+    # account from that zone instead of requiring a second manual setting.
+    if not account_id:
+        anchor_zone_id = os.getenv("PICHO_CLOUDFLARE_ZONE_ID", "").strip()
+        if anchor_zone_id:
+            anchor = account_request(
+                "GET", "/zones/" + urllib.parse.quote(anchor_zone_id, safe="")
+            ).get("result") or {}
+            account_id = str((anchor.get("account") or {}).get("id") or "").strip()
+        if not account_id:
+            raise CloudflareError("cloudflare_account_not_configured")
 
     query = urllib.parse.urlencode({"name": name, "account.id": account_id, "per_page": 50})
     found = account_request("GET", "/zones?" + query).get("result") or []
