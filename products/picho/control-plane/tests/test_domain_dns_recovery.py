@@ -110,6 +110,35 @@ class CustomerDNSRecoveryTests(unittest.TestCase):
         update.assert_called_once()
         sync.assert_called_once_with(self.domain, "active-record", restored)
 
+    def test_missing_record_restore_recreates_record_and_repoints_snapshot(self):
+        restored = {"id": "replacement-record", **recovery._snapshot_record(self.row)}
+        event_id = uuid4()
+        db = __import__("unittest").mock.MagicMock()
+        with patch.object(recovery, "_domain_context", return_value=self.domain), \
+             patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
+             patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[]), \
+             patch.object(
+                 recovery.cloudflare_dns, "create_zone_record",
+                 return_value={"created": True, "record": restored},
+             ) as create, \
+             patch.object(recovery, "connect", return_value=db), \
+             patch.object(recovery, "_audit_start", return_value=event_id) as audit_start, \
+             patch.object(recovery, "_audit_finish") as audit_finish, \
+             patch.object(recovery, "_sync_managed") as sync:
+            result = recovery.restore_customer_dns_defaults(
+                uuid4(), self.domain["tenant_id"], "customer@example.test", [self.snapshot_id]
+            )
+        self.assertEqual(result["restored"], 1)
+        create.assert_called_once_with("zone-1", recovery._snapshot_record(self.row))
+        audit_start.assert_called_once_with(
+            self.domain, self.snapshot_id, "customer@example.test", "active-record", None
+        )
+        audit_finish.assert_called_once_with(event_id, "succeeded", restored)
+        sync.assert_called_once_with(self.domain, "replacement-record", restored)
+        executed_sql = " ".join(str(call.args[0]) for call in db.cursor.return_value.__enter__.return_value.execute.call_args_list)
+        self.assertIn("UPDATE picho_domain_dns_default_snapshots", executed_sql)
+        self.assertIn("replacement-record", str(db.cursor.return_value.__enter__.return_value.execute.call_args))
+
     def test_failed_provider_restore_records_failed_audit_lifecycle(self):
         current = {"id": "active-record", **recovery._snapshot_record(self.row), "content": "192.0.2.20"}
         event_id = uuid4()
