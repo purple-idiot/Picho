@@ -217,7 +217,7 @@ class BrevoDomainTests(unittest.TestCase):
         from datetime import datetime, timezone
         from app.brevo_domains import _saved_brevo_status_rows
         row = {
-            "domain_id": uuid4(), "domain_name": "example.com",
+            "domain_id": uuid4(), "tenant_id": "tenant-1", "domain_name": "example.com",
             "registration_status": "registered", "verified": True,
             "authenticated": False, "dns_publication_status": "prepared",
             "updated_at": datetime(2026, 12, 27, tzinfo=timezone.utc),
