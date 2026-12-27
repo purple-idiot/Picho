@@ -142,14 +142,15 @@ class DmarcPolicyTests(unittest.TestCase):
 
     def test_external_dns_multiple_records_are_flagged(self):
         class Answer:
-            strings = [b"v=DMARC1; p=none", b"v=DMARC1; p=reject"]
+            def __init__(self, value):
+                self.strings = [value]
 
         class MissingResolver:
             timeout = None
             lifetime = None
 
             def resolve(self, name, record_type):
-                return [Answer()]
+                return [Answer(b"v=DMARC1; p=none"), Answer(b"v=DMARC1; p=reject")]
 
         with patch("app.dmarc_policy.dns.resolver.Resolver", return_value=MissingResolver()):
             with self.assertRaisesRegex(DmarcPolicyError, "multiple_or_conflicting"):
