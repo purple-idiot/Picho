@@ -196,3 +196,50 @@ class DomainConnectionApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExternalTxtResolverTests(unittest.TestCase):
+    def test_resolver_returns_exact_public_txt_values(self):
+        from app import domain_connections
+        answer = MagicMock()
+        answer.strings = [b"picho-verify:", b"challenge"]
+        resolver = MagicMock()
+        resolver.resolve.return_value = [answer]
+        with patch("app.domain_connections.dns.resolver.Resolver", return_value=resolver):
+            result = domain_connections._resolve_txt_values("_picho-verification.example.test")
+        self.assertEqual(result, ["picho-verify:challenge"])
+        self.assertEqual(resolver.lifetime, 5.0)
+        self.assertEqual(resolver.timeout, 2.0)
+        resolver.resolve.assert_called_once_with("_picho-verification.example.test", "TXT")
+
+    def test_nxdomain_and_noanswer_are_reported_as_missing(self):
+        import dns.resolver
+        from app import domain_connections
+        for error in (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+            with self.subTest(error=error.__name__):
+                resolver = MagicMock()
+                resolver.resolve.side_effect = error()
+                with patch("app.domain_connections.dns.resolver.Resolver", return_value=resolver):
+                    self.assertEqual(
+                        domain_connections._resolve_txt_values("_picho-verification.example.test"), []
+                    )
+
+    def test_transient_resolver_failure_is_unavailable_not_missing(self):
+        import dns.exception
+        from app import domain_connections
+        resolver = MagicMock()
+        resolver.resolve.side_effect = dns.exception.Timeout("temporary resolver timeout")
+        with patch("app.domain_connections.dns.resolver.Resolver", return_value=resolver):
+            result = domain_connections._resolve_txt_values("_picho-verification.example.test")
+        self.assertIsNone(result)
+
+    def test_invalid_txt_response_is_not_treated_as_verification(self):
+        from app import domain_connections
+        answer = MagicMock()
+        answer.strings = [b"wrong-challenge"]
+        resolver = MagicMock()
+        resolver.resolve.return_value = [answer]
+        with patch("app.domain_connections.dns.resolver.Resolver", return_value=resolver):
+            values = domain_connections._resolve_txt_values("_picho-verification.example.test")
+        self.assertEqual(values, ["wrong-challenge"])
+        self.assertEqual(domain_connections.txt_challenge_status("picho-verify:challenge", values), "conflict")
