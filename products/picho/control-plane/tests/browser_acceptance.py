@@ -603,6 +603,25 @@ def main() -> int:
                 txt_row.locator("[data-domain-instructions]").click()
                 customer.locator("#domain-detail-panel").get_by_text("_picho-verification." + txt_connection_domain, exact=False).wait_for()
                 customer.locator("#domain-detail-panel").get_by_text("picho-verify=", exact=False).wait_for()
+                if not txt_row.locator("[data-domain-remove]").count():
+                    raise AssertionError("Pending TXT connection did not expose the Remove action")
+                customer.once("dialog", lambda dialog: dialog.accept())
+                txt_row.locator("[data-domain-remove]").click()
+                customer.locator("#toast").get_by_text("Domain registration removed.", exact=False).wait_for()
+                customer.locator("tr").filter(has_text=txt_connection_domain).wait_for(state="detached")
+                # Re-adding the same hostname must reactivate the preserved row rather than conflict.
+                customer.locator("#dc-hostname").fill(txt_connection_domain)
+                with customer.expect_response(
+                    lambda response: urlsplit(response.url).path == "/api/v1/customer/domain-connections"
+                    and response.request.method == "POST",
+                    timeout=30000,
+                ) as txt_readd_info:
+                    customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
+                txt_readd_response = txt_readd_info.value
+                if txt_readd_response.status != 201:
+                    raise AssertionError("Removed TXT domain could not be re-added: " + txt_readd_response.text())
+                if txt_readd_response.json().get("id") != txt_connection.get("id"):
+                    raise AssertionError("Re-added domain did not reuse its preserved connection record")
 
                 ns_connection_domain = "ns-" + workspace_slug + ".example.test"
                 customer.locator("#dc-hostname").fill(ns_connection_domain)
