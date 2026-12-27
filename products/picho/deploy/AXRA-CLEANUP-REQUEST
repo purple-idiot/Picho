@@ -1,1 +1,1 @@
-Execute exact Axra provider cleanup only. Do not touch apsire.co.in or unrelated resources.
+Execute exact Axra provider cleanup and remove only the inventoried failed Axra NS connection. Do not touch apsire.co.in, shared plans, customer data, backups, volumes, or unrelated resources.
