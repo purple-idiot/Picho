@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import os
 import secrets
+
+import dns.exception
+import dns.resolver
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -134,6 +137,169 @@ def customer_read_domain_connections(
 ) -> list[dict[str, object]]:
     return list_domain_connections(identity["tenant_id"])
 
+
+
+def _resolve_txt_values(record_name: str) -> list[str]:
+    """Read public TXT answers from recursive DNS; never writes provider DNS."""
+    try:
+        resolver = dns.resolver.Resolver()
+        resolver.lifetime = 5.0
+        resolver.timeout = 2.0
+        answers = resolver.resolve(record_name, "TXT")
+        values = []
+        for answer in answers:
+            values.append(
+                b"".join(answer.strings).decode("utf-8", "replace")
+            )
+        return values
+    except (dns.exception.DNSException, OSError, ValueError):
+        return []
+
+
+def txt_challenge_matches(token: str, values: list[str]) -> bool:
+    """Require an exact TXT value match; partial or substring matches do not pass."""
+    return bool(token) and token in values
+
+
+def get_txt_domain_dns_instructions(
+    tenant_id: str, connection_id: UUID
+) -> dict[str, Any] | None:
+    """Return only the ownership TXT challenge for a tenant-owned TXT connection."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,hostname,connection_type,status,verification_token
+                   FROM picho_domain_connections
+                   WHERE tenant_id=%s AND id=%s""",
+                (tenant_id, str(connection_id)),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    if row["connection_type"] != "txt":
+        raise ValueError("txt_instructions_require_txt_connection")
+    if not row["verification_token"]:
+        raise ValueError("txt_verification_token_unavailable")
+    return {
+        "id": str(row["id"]),
+        "domain": row["hostname"],
+        "connection_type": "txt",
+        "status": row["status"],
+        "record_type": "TXT",
+        "record_name": "_picho-verification." + row["hostname"],
+        "record_value": row["verification_token"],
+        "purpose": "Prove domain ownership. Add this TXT record at your current DNS provider.",
+        "dns_management": "external_customer_managed",
+        "picho_dns_writes": False,
+    }
+
+
+def verify_txt_domain_connection(
+    tenant_id: str, connection_id: UUID
+) -> dict[str, Any] | None:
+    """Verify an externally published ownership TXT record without changing DNS."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,hostname,connection_type,status,verification_token
+                   FROM picho_domain_connections
+                   WHERE tenant_id=%s AND id=%s""",
+                (tenant_id, str(connection_id)),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    if row["connection_type"] != "txt":
+        raise ValueError("txt_verification_requires_txt_connection")
+    if row["status"] == "active":
+        return {
+            "id": str(row["id"]), "domain": row["hostname"],
+            "connection_type": "txt", "status": "active", "verified": True,
+        }
+    if row["status"] != "pending_txt_verification":
+        raise ValueError("txt_verification_not_pending")
+    token = row["verification_token"]
+    if not token:
+        raise ValueError("txt_verification_token_unavailable")
+
+    record_name = "_picho-verification." + row["hostname"]
+    found = txt_challenge_matches(token, _resolve_txt_values(record_name))
+    if not found:
+        return {
+            "id": str(row["id"]), "domain": row["hostname"],
+            "connection_type": "txt", "status": "pending_txt_verification",
+            "verified": False,
+        }
+
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """UPDATE picho_domain_connections
+                   SET status='active',updated_at=NOW()
+                   WHERE tenant_id=%s AND id=%s AND connection_type='txt'
+                     AND status='pending_txt_verification'
+                     AND verification_token=%s
+                   RETURNING id,hostname,status""",
+                (tenant_id, str(connection_id), token),
+            )
+            verified = cursor.fetchone()
+            if verified is not None:
+                return {
+                    "id": str(verified["id"]), "domain": verified["hostname"],
+                    "connection_type": "txt", "status": "active", "verified": True,
+                }
+            # A concurrent lifecycle change or token rotation must not be
+            # overwritten by a stale DNS lookup.
+            cursor.execute(
+                """SELECT id,hostname,connection_type,status
+                   FROM picho_domain_connections
+                   WHERE tenant_id=%s AND id=%s""",
+                (tenant_id, str(connection_id)),
+            )
+            current = cursor.fetchone()
+            if current is None:
+                return None
+            return {
+                "id": str(current["id"]), "domain": current["hostname"],
+                "connection_type": current["connection_type"],
+                "status": current["status"],
+                "verified": current["connection_type"] == "txt"
+                    and current["status"] == "active",
+            }
+
+
+@router.get(
+    "/api/v1/customer/domain-connections/{connection_id}/dns-instructions",
+    tags=["customer domains"],
+)
+def customer_txt_dns_instructions(
+    connection_id: UUID,
+    identity: dict = Depends(_customer_identity),
+) -> dict[str, object]:
+    try:
+        result = get_txt_domain_dns_instructions(identity["tenant_id"], connection_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="domain_connection_not_found")
+    return result
+
+
+@router.post(
+    "/api/v1/customer/domain-connections/{connection_id}/verify",
+    tags=["customer domains"],
+)
+def customer_verify_txt_domain_connection(
+    connection_id: UUID,
+    identity: dict = Depends(_customer_identity),
+) -> dict[str, object]:
+    try:
+        result = verify_txt_domain_connection(identity["tenant_id"], connection_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="domain_connection_not_found")
+    return result
 
 def provision_ns_domain_connection(connection_id: UUID) -> dict[str, Any] | None:
     """Provision or safely retry a dedicated Cloudflare zone for an NS domain."""
