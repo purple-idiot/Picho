@@ -25,14 +25,16 @@
       api("/api/v1/customer/workspace"),
       api("/api/v1/customer/sites"),
       api("/api/v1/customer/domains"),
-      api("/api/v1/customer/tickets")
+      api("/api/v1/customer/tickets"),
+      api("/api/v1/customer/domain-connections")
     ]);
     if (!isCurrent()) return;
-    const [workspaceResult, sitesResult, domainsResult, ticketsResult] = results;
+    const [workspaceResult, sitesResult, domainsResult, ticketsResult, connectionsResult] = results;
     const workspace = workspaceResult.status === "fulfilled" ? workspaceResult.value : {};
     const sites = sitesResult.status === "fulfilled" ? sitesResult.value : [];
     const domains = domainsResult.status === "fulfilled" ? domainsResult.value : [];
     const tickets = ticketsResult.status === "fulfilled" ? ticketsResult.value : [];
+    const managedDomains = connectionsResult.status === "fulfilled" ? connectionsResult.value : [];
     const errors = results.filter(x => x.status === "rejected").map(x => x.reason.message);
     const openTickets = tickets.filter(t => !["resolved","closed"].includes(t.status));
     const verifiedDomains = domains.filter(d => d.status === "verified");
@@ -57,6 +59,15 @@
       '</small></div><span class="status ' + (d.status === "verified" ? "" : "pending") + '">' +
       esc(d.status) + '</span></div>').join("") + '</div>' :
       '<div class="empty"><h3>No domains connected</h3><p>Add a custom domain and verify its DNS ownership.</p><button class="btn" data-customer-page="domains">Connect domain</button></div>';
+    const managedDomainRows = managedDomains.length ? '<div class="quick-list">' + managedDomains.map(d =>
+      '<div class="quick-row"><div><b>' + esc(d.hostname) + '</b><small>' +
+      esc(d.connection_type.toUpperCase()) + ' · ' + esc(d.status.replaceAll("_"," ")) +
+      (d.nameservers && d.nameservers.length ? '<br>Assigned nameservers: ' +
+        d.nameservers.map(esc).join(' · ') : '<br>Nameservers pending') +
+      (d.activation_error ? '<br>' + esc(d.activation_error) : '') +
+      '</small></div><span class="status ' + (d.status === "active" ? "" : "pending") + '">' +
+      esc(d.status.replaceAll("_"," ")) + '</span></div>').join("") + '</div>' :
+      '<div class="empty"><p>No NS/TXT domain connections yet.</p></div>';
     host.innerHTML =
       '<div class="notice" style="margin:0 0 16px"><b>' + esc(workspace.name || "Customer workspace") +
       '</b> · ' + esc(workspace.slug || "Workspace overview") +
@@ -69,6 +80,8 @@
       '<div class="two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Your websites</div><div class="panel-sub">Website projects and current status</div></div><button class="btn primary" data-customer-page="sites">＋ New website</button></div>' +
       siteRows + '</div><div class="panel"><div class="panel-head"><div><div class="panel-title">Domains</div><div class="panel-sub">DNS ownership and verification</div></div><button class="btn" data-customer-page="domains">Manage</button></div>' +
       domainRows + '</div></div>' +
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Picho-managed domain DNS</div><div class="panel-sub">Assigned Cloudflare nameservers and activation status</div></div></div>' +
+      managedDomainRows + '</div>' +
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Support requests</div><div class="panel-sub">Recent conversations with Picho Support</div></div><button class="btn" data-customer-page="tickets">View support</button></div>' +
       ticketRows + '</div>' +
       (errors.length ? '<div class="notice"><b>Some workspace information could not be loaded.</b><br>' + errors.map(esc).join(" · ") + '</div>' : '') +
