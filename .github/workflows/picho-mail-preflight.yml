@@ -335,11 +335,16 @@ jobs:
           python3 - "$env_file" <<'PY'
           import json, pathlib, sys, urllib.error, urllib.parse, urllib.request
           values = {}
-          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-              if not line or line.lstrip().startswith("#") or "=" not in line:
+          for raw_line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#"):
                   continue
-              key, value = line.split("=", 1)
-              values[key.strip()] = value.strip().strip('"').strip("'")
+              if line.startswith("export "):
+                  line = line[len("export "):].lstrip()
+              if "=" not in line:
+                  continue
+              name, value = line.split("=", 1)
+              values[name.strip()] = value.strip().strip('"').strip("'")
           key = values.get("PICHO_BREVO_API_KEY", "").strip()
           print("PICHO_BREVO_API_KEY=" + ("present" if key else "missing-or-empty"))
           if not key:
