@@ -390,3 +390,20 @@ def operator_provision_domain_zone(connection_id: UUID, identity: dict = Depends
     if result is None:
         raise HTTPException(status_code=404, detail='domain_connection_not_found')
     return result
+
+@router.get("/api/v1/admin/domain-connections", tags=["admin domains"])
+def operator_list_domain_connections(identity: dict = Depends(_operator_identity)) -> list[dict[str, Any]]:
+    """List domain connection lifecycle and provider state for operator review."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT d.id,d.tenant_id,d.site_id,d.hostname,d.connection_type,d.status,
+                          d.provider_name,d.provider_zone_id,d.nameservers,d.provisioned_at,
+                          d.provisioning_attempts,d.provisioning_error,d.activation_checked_at,
+                          d.activation_attempts,d.activation_error,d.created_at,d.updated_at,
+                          t.name AS tenant_name
+                   FROM picho_domain_connections d
+                   LEFT JOIN picho_tenants t ON t.id=d.tenant_id
+                   ORDER BY d.created_at DESC"""
+            )
+            return list(cursor.fetchall())
