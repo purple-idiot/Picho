@@ -103,7 +103,7 @@ def list_domain_connections(tenant_id: str) -> list[dict[str, Any]]:
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT id,site_id,hostname,connection_type,status,provider_name,
+                """SELECT id,site_id,hostname,connection_type,status,provider_name,provider_zone_id,
                           nameservers,provisioned_at,
                           activation_checked_at,activation_error,
                           verification_token,created_at,updated_at
@@ -344,11 +344,18 @@ def customer_verify_txt_domain_connection(
         raise HTTPException(status_code=404, detail="domain_connection_not_found")
     return result
 
-def provision_ns_domain_connection(connection_id: UUID) -> dict[str, Any] | None:
-    """Provision or safely retry a dedicated Cloudflare zone for an NS domain."""
+def provision_ns_domain_connection(connection_id: UUID, tenant_id: str | None = None) -> dict[str, Any] | None:
+    """Provision or safely retry a dedicated Cloudflare zone for an NS domain.
+
+    When called for a customer, the tenant predicate is enforced in the locking
+    query itself so a customer cannot provision another tenant's connection.
+    """
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT id,hostname,connection_type,status,provider_zone_id FROM picho_domain_connections WHERE id=%s FOR UPDATE", (str(connection_id),))
+            if tenant_id is None:
+                cursor.execute("SELECT id,hostname,connection_type,status,provider_zone_id FROM picho_domain_connections WHERE id=%s FOR UPDATE", (str(connection_id),))
+            else:
+                cursor.execute("SELECT id,hostname,connection_type,status,provider_zone_id FROM picho_domain_connections WHERE id=%s AND tenant_id=%s FOR UPDATE", (str(connection_id), tenant_id))
             row = cursor.fetchone()
             if row is None:
                 return None
@@ -377,6 +384,21 @@ def provision_ns_domain_connection(connection_id: UUID) -> dict[str, Any] | None
             import json
             cursor.execute("""UPDATE picho_domain_connections SET provider_name='cloudflare',provider_zone_id=%s,nameservers=%s::jsonb,status='awaiting_nameserver_delegation',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=%s RETURNING id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts""", (zone['zone_id'], json.dumps(zone['nameservers']), str(connection_id)))
             return cursor.fetchone()
+
+
+@router.post("/api/v1/customer/domain-connections/{connection_id}/provision-zone", tags=["customer domains"])
+def customer_provision_domain_zone(
+    connection_id: UUID, identity: dict = Depends(_customer_identity),
+) -> dict[str, object]:
+    try:
+        result = provision_ns_domain_connection(connection_id, identity["tenant_id"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result is not None and result.get("_http_error"):
+        raise HTTPException(status_code=503, detail=result["_http_error"])
+    if result is None:
+        raise HTTPException(status_code=404, detail="domain_connection_not_found")
+    return result
 
 
 @router.post('/api/v1/admin/domain-connections/{connection_id}/provision-zone', tags=['admin domains'])
