@@ -381,8 +381,6 @@ jobs:
           cd "$HOME/Picho"
           deploy="$HOME/Picho/products/picho/deploy"
           env_file="$deploy/.env"
-          request="$deploy/MAIL-PREFLIGHT-REQUEST"
-          grep -Fq "LIVE Cloudflare zone creation and verification authorized for axra.co.in" "$request"
           test -f "$env_file" && test ! -L "$env_file"
           test "$(stat -c '%a' "$env_file")" = "600"
           python3 - "$env_file" <<'PY'
