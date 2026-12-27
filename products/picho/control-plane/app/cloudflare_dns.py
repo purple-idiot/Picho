@@ -267,3 +267,74 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
         payload["priority"] = record["priority"]
     result = _zone_request("POST", zone_id, "/dns_records", payload)
     return {"created": True, "record": result.get("result") or {}}
+
+
+
+def get_zone_record(zone_id: str, record_id: str) -> dict[str, Any]:
+    """Read one record only from the explicitly assigned customer zone."""
+    result = _zone_request(
+        "GET", zone_id, "/dns_records/" + urllib.parse.quote(record_id, safe="")
+    )
+    record = result.get("result") or {}
+    if str(record.get("id", "")) != record_id:
+        raise CloudflareError("dns_record_not_found")
+    return record
+
+
+def _customer_record_payload(record: dict[str, Any]) -> dict[str, Any]:
+    record_type = str(record.get("type", "")).upper()
+    name = str(record.get("name", "")).strip().rstrip(".").lower()
+    if record_type not in {"A", "AAAA", "CNAME", "MX", "TXT", "SRV"} or not name:
+        raise CloudflareError("invalid_dns_record")
+    ttl = int(record.get("ttl", 1))
+    if ttl != 1 and not 60 <= ttl <= 86400:
+        raise CloudflareError("dns_ttl_invalid")
+    proxied = bool(record.get("proxied", False))
+    if proxied and record_type not in {"A", "AAAA", "CNAME"}:
+        raise CloudflareError("record_type_cannot_be_proxied")
+    if proxied and name.startswith(("mail.", "webmail.")):
+        raise CloudflareError("mail_records_must_be_dns_only")
+    payload: dict[str, Any] = {
+        "type": record_type, "name": name, "ttl": ttl, "proxied": proxied,
+    }
+    if record_type == "SRV":
+        data = record.get("data")
+        required = ("service", "proto", "name", "priority", "weight", "port", "target")
+        if not isinstance(data, dict) or any(key not in data for key in required):
+            raise CloudflareError("srv_data_required")
+        payload["data"] = data
+    else:
+        content = str(record.get("content", "")).strip()
+        if not content:
+            raise CloudflareError("dns_record_content_required")
+        payload["content"] = content
+    if record_type == "MX":
+        if not isinstance(record.get("priority"), int):
+            raise CloudflareError("mx_priority_required")
+        payload["priority"] = record["priority"]
+    elif "priority" in record and record_type != "SRV":
+        raise CloudflareError("priority_only_valid_for_mx")
+    return payload
+
+
+def update_zone_record(zone_id: str, record_id: str, record: dict[str, Any]) -> dict[str, Any]:
+    """Replace one record in the specified zone; caller must verify tenant zone ownership."""
+    payload = _customer_record_payload(record)
+    result = _zone_request(
+        "PUT", zone_id, "/dns_records/" + urllib.parse.quote(record_id, safe=""), payload
+    )
+    updated = result.get("result") or {}
+    if str(updated.get("id", "")) != record_id:
+        raise CloudflareError("dns_record_update_not_confirmed")
+    return updated
+
+
+def delete_zone_record(zone_id: str, record_id: str) -> dict[str, Any]:
+    """Delete one record from the specified zone after tenant ownership was verified."""
+    result = _zone_request(
+        "DELETE", zone_id, "/dns_records/" + urllib.parse.quote(record_id, safe="")
+    )
+    deleted = result.get("result") or {}
+    if str(deleted.get("id", "")) != record_id:
+        raise CloudflareError("dns_record_delete_not_confirmed")
+    return deleted
