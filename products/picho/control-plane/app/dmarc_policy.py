@@ -174,7 +174,7 @@ def ensure_standard_dmarc(
         return {
             "publication_status": "reused_exact" if not outcome.get("created") else "created",
             "record_name": owner,
-            "record_value": record.get("content") or DEFAULT_DMARC_POLICY,
+            "record_value": record.get("content") or _new_policy_value(required_uris),
             "provider_record_id": record.get("id"),
         }
 
@@ -194,7 +194,8 @@ def ensure_standard_dmarc(
     if not isinstance(record_id, str) or not record_id:
         raise DmarcPolicyError("dmarc_record_identity_missing_requires_review")
     updated = cloudflare_dns.update_zone_txt_record(
-        zone_id, record_id, expected_content=existing_value, content=merged_value
+        zone_id, record_id, expected_content=existing_value,
+        expected_name=owner, content=merged_value
     )
     return {
         "publication_status": "updated_reporting",
