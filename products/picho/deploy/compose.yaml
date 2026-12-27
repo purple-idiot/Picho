@@ -587,7 +587,7 @@ services:
       disable: true
 
   domain-dns-diagnostics-worker:
-    image: ghcr.io/purple-idiot/picho-control-plane:\${PICHO_IMAGE_TAG:-latest}
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
     build:
       context: ../control-plane
       dockerfile: Dockerfile
@@ -599,12 +599,13 @@ services:
       PGPORT: "5432"
       PGDATABASE: picho
       PGUSER: picho
-      PGPASSWORD: \${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
     depends_on:
       db:
         condition: service_healthy
     networks:
       - picho_data
+      - picho_front
     read_only: true
     tmpfs:
       - /tmp
