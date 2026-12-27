@@ -149,6 +149,7 @@ class _DomainCursor:
             "tenant_id": "tenant-1",
             "hostname": "example.test",
             "connection_type": self.connection_type,
+            "status": "active",
             "provider_name": "cloudflare",
             "provider_zone_id": "zone-1",
         }
@@ -180,6 +181,27 @@ class DomainDNSProvisioningTests(unittest.TestCase):
             with patch.object(cloudflare_dns, "create_zone_record") as create:
                 with self.assertRaisesRegex(ValueError, "requires_ns_connection"):
                     domain_dns.provision_default_records(UUID("00000000-0000-0000-0000-000000000001"), [record])
+        create.assert_not_called()
+
+    def test_default_records_wait_for_verified_nameserver_delegation(self):
+        from app import domain_dns
+        from uuid import UUID
+
+        db = _DomainConnection("ns")
+        db.cursor_instance.fetchone = lambda: {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "tenant_id": "tenant-1",
+            "hostname": "example.test",
+            "connection_type": "ns",
+            "status": "awaiting_nameserver_delegation",
+            "provider_name": "cloudflare",
+            "provider_zone_id": "zone-1",
+        }
+        record = domain_dns.DNSRecordInput(type="A", name="www.example.test", content="192.0.2.10")
+        with patch.object(domain_dns, "connect", return_value=db), \
+             patch.object(cloudflare_dns, "create_zone_record") as create:
+            with self.assertRaisesRegex(ValueError, "nameserver_delegation_not_verified"):
+                domain_dns.provision_default_records(UUID("00000000-0000-0000-0000-000000000001"), [record])
         create.assert_not_called()
 
     def test_record_outside_customer_zone_is_rejected(self):
