@@ -215,7 +215,7 @@ jobs:
           BEGIN READ ONLY;
           SELECT domain_name,status,dns_status,dkim_status FROM picho_mail_domains WHERE lower(domain_name)='apsire.co.in';
           SELECT d.domain_name,b.local_part,b.status,b.quota_bytes FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id WHERE lower(d.domain_name)='apsire.co.in' AND b.status NOT IN ('deleted','deleting') ORDER BY b.local_part;
-          SELECT status,action,count(*) FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains d ON d.id=(j.payload->>'domain_id')::uuid WHERE lower(d.domain_name)='apsire.co.in' GROUP BY status,action ORDER BY status,action;
+          SELECT j.status,j.action,count(*) FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains d ON d.id=(j.payload->>'domain_id')::uuid WHERE lower(d.domain_name)='apsire.co.in' GROUP BY j.status,j.action ORDER BY j.status,j.action;
           ROLLBACK;
           SQL
           else
