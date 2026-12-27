@@ -1,0 +1,92 @@
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from app.brevo_domains import (
+    BrevoError,
+    _record_fqdn,
+    normalize_brevo_dns_records,
+    _register_or_reuse,
+    register_brevo_sender_domain,
+)
+
+
+class BrevoDomainTests(unittest.TestCase):
+    def test_relative_and_apex_hosts_are_normalized_to_domain_fqdns(self):
+        self.assertEqual(_record_fqdn("@", "example.com"), "example.com")
+        self.assertEqual(_record_fqdn("", "example.com"), "example.com")
+        self.assertEqual(_record_fqdn("mail._domainkey", "example.com"), "mail._domainkey.example.com")
+        self.assertEqual(_record_fqdn("mail._domainkey.example.com.", "example.com"), "mail._domainkey.example.com")
+
+    def test_dns_records_are_validated_and_normalized(self):
+        records = normalize_brevo_dns_records("example.com", {
+            "brevo_code": {"type": "TXT", "host_name": "@", "value": "brevo-code=abc", "status": False},
+            "dkim_record": {"type": "TXT", "host_name": "mail._domainkey", "value": "v=DKIM1; p=key", "status": False},
+            "dmarc_record": {"type": "TXT", "host_name": "_dmarc", "value": "v=DMARC1; p=none", "status": False},
+        })
+        self.assertEqual([r["name"] for r in records], [
+            "example.com", "mail._domainkey.example.com", "_dmarc.example.com"
+        ])
+        self.assertTrue(all(r["type"] == "TXT" for r in records))
+
+    def test_invalid_or_out_of_domain_dns_instructions_are_rejected(self):
+        with self.assertRaises(BrevoError):
+            normalize_brevo_dns_records("example.com", {"bad": {"type": "A", "host_name": "@", "value": "192.0.2.1"}})
+        with self.assertRaises(BrevoError):
+            normalize_brevo_dns_records("example.com", {"bad": {"type": "TXT", "host_name": "attacker.net", "value": "x"}})
+
+    def test_registration_uses_get_before_create_for_idempotency(self):
+        with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
+             patch("app.brevo_domains._brevo_request", return_value={"id": "brevo-1", "domain_name": "example.com"} ) as request:
+            result = _register_or_reuse("example.com")
+        request.assert_called_once_with("POST", "/senders/domains", {"name": "example.com"})
+        self.assertEqual(result["id"], "brevo-1")
+
+    def test_registration_reuses_existing_brevo_domain_without_post(self):
+        existing = {"id": "brevo-1", "domain": "example.com"}
+        with patch("app.brevo_domains._domain_config", return_value=existing), \
+             patch("app.brevo_domains._brevo_request") as request:
+            result = _register_or_reuse("example.com")
+        self.assertEqual(result, existing)
+        request.assert_not_called()
+
+    def test_registration_rejects_api_errors_without_exposing_provider_body(self):
+        with patch("app.brevo_domains._domain_config", side_effect=BrevoError("brevo_api_authentication_failed", 401)):
+            with self.assertRaises(BrevoError) as caught:
+                _register_or_reuse("example.com")
+        self.assertEqual(str(caught.exception), "brevo_api_authentication_failed")
+
+    def test_customer_registration_requires_authentication(self):
+        from fastapi.testclient import TestClient
+        from app.main import app
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/customer/mail/domains/{uuid4()}/brevo/register")
+        self.assertEqual(response.status_code, 401)
+
+    def test_dns_preparation_never_writes_for_txt_external_dns(self):
+        from app.brevo_domains import _prepare_dns
+        context = {"connection_type": "txt", "domain_name": "example.com"}
+        records = [{"type": "TXT", "name": "example.com", "value": "brevo-code=abc"}]
+        with patch("app.brevo_domains.cloudflare_dns.create_zone_record") as create:
+            status, prepared = _prepare_dns(context, records)
+        create.assert_not_called()
+        self.assertEqual(status, "instructions_required")
+        self.assertEqual(prepared[0]["publication_status"], "customer_action_required")
+
+    def test_dns_preparation_adds_only_and_never_updates_existing_records(self):
+        from app.brevo_domains import _prepare_dns
+        context = {"connection_type": "ns", "provider_zone_id": "zone-1"}
+        records = [{"type": "TXT", "name": "example.com", "value": "brevo-code=abc"}]
+        with patch("app.brevo_domains.cloudflare_dns.create_zone_record", return_value={
+            "created": True, "record": {"id": "cf-1"}
+        }) as create:
+            status, prepared = _prepare_dns(context, records)
+        create.assert_called_once()
+        self.assertEqual(status, "prepared")
+        self.assertEqual(prepared[0]["publication_status"], "created")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,373 @@
+"""Brevo sender-domain registration and DNS preparation (PH-DOMAIN-09)."""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.auth import current_identity
+from app.mail_admin import connect, customer
+from app import cloudflare_dns
+
+router = APIRouter(tags=["Brevo sender domains"])
+BREVO_API = "https://api.brevo.com/v3"
+
+
+class BrevoError(RuntimeError):
+    def __init__(self, code: str, status_code: int | None = None):
+        super().__init__(code)
+        self.code = code
+        self.status_code = status_code
+
+
+def _brevo_request(method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Call Brevo with a dedicated API key; never include credentials in errors."""
+    key = os.getenv("PICHO_BREVO_API_KEY", "").strip()
+    if not key:
+        raise BrevoError("brevo_api_key_not_configured")
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(
+        BREVO_API + path,
+        data=body,
+        method=method,
+        headers={
+            "api-key": key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        # Do not echo provider response bodies; they may contain account data.
+        if exc.code == 404:
+            raise BrevoError("brevo_domain_not_found", 404) from exc
+        if exc.code in (401, 403):
+            raise BrevoError("brevo_api_authentication_failed", exc.code) from exc
+        if exc.code == 409:
+            raise BrevoError("brevo_domain_conflict", 409) from exc
+        if exc.code == 429:
+            raise BrevoError("brevo_rate_limited", 429) from exc
+        raise BrevoError("brevo_api_request_failed", exc.code) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise BrevoError("brevo_api_unavailable") from exc
+    try:
+        parsed = json.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BrevoError("brevo_invalid_response") from exc
+    if not isinstance(parsed, dict):
+        raise BrevoError("brevo_invalid_response")
+    return parsed
+
+
+def _domain_config(domain_name: str) -> dict[str, Any]:
+    path = "/senders/domains/" + urllib.parse.quote(domain_name, safe="")
+    return _brevo_request("GET", path)
+
+
+def _register_or_reuse(domain_name: str) -> dict[str, Any]:
+    """GET first for idempotency; create only when Brevo confirms the domain is absent."""
+    try:
+        return _domain_config(domain_name)
+    except BrevoError as exc:
+        if exc.status_code != 404:
+            raise
+    created = _brevo_request("POST", "/senders/domains", {"name": domain_name})
+    # Creation returns the DNS instructions. Read the configuration endpoint on
+    # later status checks; preserve the original create response if config lags.
+    return created
+
+
+def _record_fqdn(host_name: str, domain_name: str) -> str:
+    host = host_name.strip().rstrip(".").lower()
+    domain = domain_name.strip().rstrip(".").lower()
+    if host in ("", "@"):
+        return domain
+    if host == domain or host.endswith("." + domain):
+        return host
+    return host + "." + domain
+
+
+def normalize_brevo_dns_records(domain_name: str, records: Any) -> list[dict[str, str]]:
+    """Validate provider DNS instructions and convert relative owners to FQDNs."""
+    if records is None:
+        return []
+    if not isinstance(records, dict):
+        raise BrevoError("brevo_dns_records_invalid")
+    normalized: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for label, item in records.items():
+        if not isinstance(item, dict):
+            raise BrevoError("brevo_dns_record_invalid")
+        record_type = str(item.get("type", "")).upper()
+        host_name = item.get("host_name", item.get("hostName", ""))
+        value = item.get("value")
+        if record_type != "TXT" or not isinstance(host_name, str) or not isinstance(value, str) or not value.strip():
+            raise BrevoError("brevo_dns_record_invalid")
+        owner = _record_fqdn(host_name, domain_name)
+        if owner != domain_name and not owner.endswith("." + domain_name):
+            raise BrevoError("brevo_dns_owner_outside_domain")
+        entry = {
+            "label": str(label),
+            "type": "TXT",
+            "name": owner,
+            "value": value.strip(),
+            "provider_status": "verified" if item.get("status") is True else "pending",
+        }
+        identity = (entry["type"], entry["name"], entry["value"])
+        if identity not in seen:
+            seen.add(identity)
+            normalized.append(entry)
+    return normalized
+
+
+def _domain_context(domain_id: UUID, tenant_id: str) -> dict[str, Any]:
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT m.id AS mail_domain_id,m.tenant_id,m.domain_name,m.status AS mail_status,
+                          d.id AS connection_id,d.connection_type,d.status AS connection_status,
+                          d.provider_name,d.provider_zone_id
+                   FROM picho_mail_domains m
+                   JOIN picho_domain_connections d
+                     ON d.tenant_id=m.tenant_id AND d.hostname=m.domain_name
+                   WHERE m.id=%s AND m.tenant_id=%s""",
+                (str(domain_id), tenant_id),
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "mail_domain_connection_not_found")
+    if row["mail_status"] not in ("verified", "active"):
+        raise HTTPException(409, "mail_domain_ownership_not_verified")
+    if row["connection_status"] != "active":
+        raise HTTPException(409, "domain_connection_not_active")
+    if row["connection_type"] not in ("ns", "txt"):
+        raise HTTPException(409, "unsupported_domain_connection_type")
+    if row["connection_type"] == "ns" and (
+        row.get("provider_name") != "cloudflare" or not row.get("provider_zone_id")
+    ):
+        raise HTTPException(409, "cloudflare_zone_not_provisioned")
+    return row
+
+
+def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tuple[str, list[dict[str, Any]]]:
+    """Add-only preparation for NS zones; TXT mode receives instructions only."""
+    if context["connection_type"] == "txt":
+        return "instructions_required", [
+            {**record, "publication_status": "customer_action_required"}
+            for record in records
+        ]
+    results: list[dict[str, Any]] = []
+    has_conflict = False
+    for record in records:
+        try:
+            outcome = cloudflare_dns.create_zone_record(
+                context["provider_zone_id"],
+                {
+                    "type": "TXT",
+                    "name": record["name"],
+                    "content": record["value"],
+                    "ttl": 1,
+                    "proxied": False,
+                },
+            )
+            results.append({
+                **record,
+                "publication_status": "reused_exact" if not outcome["created"] else "created",
+                "provider_record_id": (outcome.get("record") or {}).get("id"),
+            })
+        except cloudflare_dns.CloudflareError as exc:
+            has_conflict = True
+            results.append({
+                **record,
+                "publication_status": "conflict_requires_review",
+                "error_code": str(exc),
+            })
+    return ("conflict" if has_conflict else "prepared"), results
+
+
+def _save_registration(
+    context: dict[str, Any],
+    provider_response: dict[str, Any],
+    records: list[dict[str, str]],
+    publication_status: str,
+    published_records: list[dict[str, Any]],
+    actor: str,
+) -> dict[str, Any]:
+    provider_domain_id = str(provider_response.get("id") or "")
+    provider_domain_name = str(provider_response.get("domain_name") or provider_response.get("domain") or context["domain_name"]).lower()
+    if not provider_domain_id:
+        # Brevo configuration GET can omit an ID; retain the ID already stored.
+        provider_domain_id = ""
+    verified = provider_response.get("verified") is True
+    authenticated = provider_response.get("authenticated") is True
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """INSERT INTO picho_brevo_sender_domains
+                   (id,tenant_id,mail_domain_id,domain_connection_id,brevo_domain_id,
+                    provider_domain_name,verified,authenticated,registration_status,
+                    dns_publication_status,dns_records,created_by,updated_by)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'registered',%s,%s::jsonb,%s,%s)
+                   ON CONFLICT(mail_domain_id) DO UPDATE SET
+                     brevo_domain_id=COALESCE(NULLIF(EXCLUDED.brevo_domain_id,''),picho_brevo_sender_domains.brevo_domain_id),
+                     provider_domain_name=EXCLUDED.provider_domain_name,
+                     verified=EXCLUDED.verified,authenticated=EXCLUDED.authenticated,
+                     registration_status='registered',
+                     dns_publication_status=EXCLUDED.dns_publication_status,
+                     dns_records=EXCLUDED.dns_records,updated_by=EXCLUDED.updated_by,
+                     updated_at=NOW()
+                   RETURNING id,brevo_domain_id,provider_domain_name,verified,authenticated,
+                             registration_status,dns_publication_status,dns_records,created_at,updated_at""",
+                (
+                    str(uuid4()), str(context["tenant_id"]), str(context["mail_domain_id"]),
+                    str(context["connection_id"]), provider_domain_id, provider_domain_name,
+                    verified, authenticated, publication_status,
+                    json.dumps({"provider": records, "publication": published_records}),
+                    actor, actor,
+                ),
+            )
+            saved = cur.fetchone()
+            cur.execute(
+                """INSERT INTO picho_brevo_sender_domain_events
+                   (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
+                   VALUES(%s,%s,%s,'registration_prepared',%s,%s::jsonb,%s)""",
+                (
+                    str(uuid4()), str(context["tenant_id"]), str(saved["id"]),
+                    publication_status,
+                    json.dumps({
+                        "connection_type": context["connection_type"],
+                        "record_count": len(records),
+                        "published_count": sum(x.get("publication_status") in ("created", "reused_exact") for x in published_records),
+                    }),
+                    actor,
+                ),
+            )
+    return {
+        "id": str(saved["id"]),
+        "domain": saved["provider_domain_name"],
+        "brevo_domain_id": saved["brevo_domain_id"],
+        "verified": saved["verified"],
+        "authenticated": saved["authenticated"],
+        "registration_status": saved["registration_status"],
+        "dns_publication_status": saved["dns_publication_status"],
+        "records": saved["dns_records"],
+        "message": "DNS records are prepared additively. Brevo authentication is not triggered automatically.",
+    }
+
+
+def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
+    context = _domain_context(domain_id, tenant_id)
+    domain_name = context["domain_name"].strip().rstrip(".").lower()
+    try:
+        provider_response = _register_or_reuse(domain_name)
+        records = normalize_brevo_dns_records(
+            domain_name, provider_response.get("dns_records")
+        )
+        publication_status, published_records = _prepare_dns(context, records)
+        return _save_registration(
+            context, provider_response, records, publication_status, published_records, actor
+        )
+    except BrevoError as exc:
+        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+        if exc.status_code == 404:
+            status = 502
+        raise HTTPException(status, exc.code) from exc
+
+
+def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
+    context = _domain_context(domain_id, tenant_id)
+    domain_name = context["domain_name"].strip().rstrip(".").lower()
+    try:
+        provider_response = _domain_config(domain_name)
+        records = normalize_brevo_dns_records(domain_name, provider_response.get("dns_records"))
+        # Status refresh is read-only at both providers. Do not republish records.
+        with connect() as db:
+            with db.cursor() as cur:
+                cur.execute(
+                    """UPDATE picho_brevo_sender_domains
+                       SET verified=%s,authenticated=%s,
+                           registration_status='registered',updated_by=%s,updated_at=NOW()
+                       WHERE tenant_id=%s AND mail_domain_id=%s
+                       RETURNING id,brevo_domain_id,provider_domain_name,verified,authenticated,
+                                 registration_status,dns_publication_status,dns_records,created_at,updated_at""",
+                    (
+                        provider_response.get("verified") is True,
+                        provider_response.get("authenticated") is True,
+                        actor, tenant_id, str(domain_id),
+                    ),
+                )
+                saved = cur.fetchone()
+                if saved is None:
+                    raise HTTPException(404, "brevo_sender_domain_not_registered")
+                cur.execute(
+                    """INSERT INTO picho_brevo_sender_domain_events
+                       (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
+                       VALUES(%s,%s,%s,'status_refreshed','succeeded',%s::jsonb,%s)""",
+                    (
+                        str(uuid4()), tenant_id, str(saved["id"]),
+                        json.dumps({
+                            "verified": provider_response.get("verified") is True,
+                            "authenticated": provider_response.get("authenticated") is True,
+                            "provider_record_count": len(records),
+                        }),
+                        actor,
+                    ),
+                )
+        return {
+            "id": str(saved["id"]),
+            "domain": saved["provider_domain_name"],
+            "brevo_domain_id": saved["brevo_domain_id"],
+            "verified": saved["verified"],
+            "authenticated": saved["authenticated"],
+            "registration_status": saved["registration_status"],
+            "dns_publication_status": saved["dns_publication_status"],
+            "records": saved["dns_records"],
+        }
+    except BrevoError as exc:
+        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+        raise HTTPException(status, exc.code) from exc
+
+
+@router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/register", status_code=201)
+def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
+    return register_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
+
+
+@router.get("/api/v1/customer/mail/domains/{domain_id}/brevo")
+def customer_brevo_status(domain_id: UUID, who=Depends(customer)):
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT id FROM picho_brevo_sender_domains
+                   WHERE mail_domain_id=%s AND tenant_id=%s""",
+                (str(domain_id), who["tenant_id"]),
+            )
+            exists = cur.fetchone()
+    if not exists:
+        raise HTTPException(404, "brevo_sender_domain_not_registered")
+    return refresh_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
+
+
+@router.get("/api/v1/admin/mail/domains/{domain_id}/brevo")
+def operator_brevo_status(domain_id: UUID, identity: dict = Depends(current_identity)):
+    if identity.get("role") != "operator":
+        raise HTTPException(403, "operator_account_required")
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT tenant_id FROM picho_mail_domains WHERE id=%s""",
+                (str(domain_id),),
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "mail_domain_not_found")
+    return refresh_brevo_sender_domain(domain_id, str(row["tenant_id"]), identity["sub"])

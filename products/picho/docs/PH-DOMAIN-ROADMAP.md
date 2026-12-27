@@ -150,7 +150,7 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 
 **Acceptance:** A mail-enabled domain can be registered with Brevo and its required DNS records prepared.
 
-**PH-DOMAIN-09 implementation checkpoint (2026-12-27): IN PROGRESS.** Begin only the defined Brevo sender-domain onboarding workflow. Keep Brevo API credentials separate from SMTP relay credentials. TXT/external DNS domains receive customer instructions and read-only status only; Cloudflare record writes remain limited to explicitly approved NS-managed domains.
+**PH-DOMAIN-09 implementation checkpoint (2026-12-27): IN PROGRESS.** Brevo API integration uses `PICHO_BREVO_API_KEY`, separate from the SMTP relay credential. Registration is GET-before-POST for idempotency; provider DNS instructions are validated and normalized. NS-managed domains use the assigned Cloudflare zone for add-only TXT preparation (exact reuse allowed; conflicts are surfaced, never overwritten). External/TXT domains receive customer DNS instructions only and are never sent to Cloudflare. Status refresh is read-only. No Brevo authenticate call is made automatically.
 
 ### PH-DOMAIN-08 — DNS diagnostics and health monitoring
 - Detect missing A, CNAME, MX and TXT records.
