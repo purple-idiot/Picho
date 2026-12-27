@@ -51,7 +51,7 @@ jobs:
 
   compose-validation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -59,6 +59,10 @@ jobs:
         run: bash -n products/picho/deploy/mail-production-preflight.sh && bash -n products/picho/deploy/migrate.sh && bash -n products/picho/deploy/ops/preflight.sh && bash -n products/picho/deploy/ops/deploy-release.sh
       - name: Verify backup and restore safety gates without touching customer data
         run: bash products/picho/deploy/ops/test-ops.sh
+      - name: Install Restic for disposable backup rehearsal
+        run: sudo apt-get update && sudo apt-get install -y restic
+      - name: Rehearse full-platform backup and restore using disposable resources
+        run: bash products/picho/deploy/ops/test-full-backup-restore.sh
       - name: Build and validate isolated Postfix image
         run: |
           docker build -t picho-postfix:ci products/picho/deploy/postfix
