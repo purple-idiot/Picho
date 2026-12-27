@@ -77,12 +77,11 @@
   window.renderPage=function(){
     originalRender();
     if(!token())return;
-    if(role()==="customer"&&state.page==="domains")customerDomains();
+    if(role()==="customer"&&state.page==="domain-connections")customerDomains();
     if(role()==="operator"&&state.page==="domain-connections")adminDomains();
-    if(role()==="operator"){
-      const nav=document.getElementById("navigation");
-      if(nav&&!nav.querySelector('[data-page="domain-connections"]'))nav.insertAdjacentHTML("beforeend",'<button class="nav-item '+(state.page==="domain-connections"?"active":"")+'" data-page="domain-connections"><span class="nav-icon">◎</span><span class="nav-text">Domain connections</span></button>');
-    }
+    const nav=document.getElementById("navigation");
+    if(nav&&role()==="operator"&&!nav.querySelector('[data-page="domain-connections"]'))nav.insertAdjacentHTML("beforeend",'<button class="nav-item '+(state.page==="domain-connections"?"active":"")+'" data-page="domain-connections"><span class="nav-icon">◎</span><span class="nav-text">Domain connections</span></button>');
+    if(nav&&role()==="customer"&&!nav.querySelector('[data-page="domain-connections"]'))nav.insertAdjacentHTML("beforeend",'<button class="nav-item '+(state.page==="domain-connections"?"active":"")+'" data-page="domain-connections"><span class="nav-icon">◎</span><span class="nav-text">DNS connections</span></button>');
   };
   document.addEventListener("click",async e=>{
     const b=e.target.closest("button");if(!b)return;
