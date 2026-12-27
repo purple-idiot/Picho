@@ -14,3 +14,5 @@ LIVE Cloudflare zone creation and verification authorized for axra.co.in. Create
 Retry live Cloudflare zone creation and separate verification for axra.co.in after operator updated the existing token permissions. Do not change existing zones or DNS records.
 
 Post-registrar-delegation verification for axra.co.in: verify the existing exact Cloudflare zone and report its status/nameservers; query public authoritative NS and SOA delegation. Read-only only. Do not create/delete zones, change DNS records, registrar settings, services, containers, volumes, databases, backups, or customer data. Do not inspect or print secrets.
+
+Read-only Brevo domain API verification: check PICHO_BREVO_API_KEY presence and GET existing Brevo sender-domain configuration for apsire.co.in and axra.co.in. Do not create/register domains, publish DNS, send email, print credentials/provider response bodies, or change any customer data or infrastructure.
