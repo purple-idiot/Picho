@@ -235,3 +235,17 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_dns_management_is_blocked_until_nameserver_delegation_is_active(self):
+        row = {**self.domain, "status": "awaiting_nameserver_delegation"}
+        cursor = unittest.mock.MagicMock()
+        cursor.fetchone.return_value = row
+        connection = unittest.mock.MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(manager, "connect", return_value=connection), \
+             patch.object(cloudflare_dns, "list_zone_records") as list_records:
+            with self.assertRaisesRegex(ValueError, "nameserver_delegation_not_verified"):
+                manager.list_customer_records(self.connection_id, self.domain["tenant_id"])
+        list_records.assert_not_called()
+
