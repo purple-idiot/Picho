@@ -158,7 +158,7 @@ def customer_create_domain_connection(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="site_not_found") from exc
     except ValueError as exc:
-        status = 409 if str(exc) == "domain_already_registered" else 422
+        status = 409 if str(exc) in {"domain_already_registered", "existing_cloudflare_zone_requires_ns_mode"} else 422
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(status_code=409, detail="domain_already_registered") from exc
