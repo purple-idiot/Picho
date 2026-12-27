@@ -20,8 +20,8 @@
 <p>Approved twelve-milestone delivery plan. This page tracks the Git-backed programme state. The roadmap document is the authoritative source for scope, acceptance criteria and continuation.</p>
 <div class="stats">
 <div class="stat"><b>12</b><small>Approved milestones</small></div>
-<div class="stat"><b>02</b><small>Current milestone</small></div>
-<div class="stat"><b>1</b><small>Accepted complete</small></div>
+<div class="stat"><b>03</b><small>Current milestone</small></div>
+<div class="stat"><b>2</b><small>Accepted complete</small></div>
 <div class="stat"><b>NS / TXT</b><small>Two DNS paths</small></div>
 </div>
 </section>
@@ -36,8 +36,8 @@
 <h2>Milestone progress</h2>
 <div class="milestones">
 <article class="milestone"><div class="number">01</div><div><h3>Domain onboarding architecture</h3><p>NS/TXT registration API, lifecycle states, tenant ownership, uniqueness checks and provider-neutral DNS contract.</p><span class="status done">COMPLETE · ACCEPTED</span></div></article>
-<article class="milestone current"><div class="number">02</div><div><h3>Cloudflare zone provisioning</h3><p>Migration 040, account-scoped idempotent zone creation, operator provisioning endpoint, persisted zone ID/nameservers and safe failure recording. CI pending.</p><span class="status progress">IN PROGRESS</span></div></article>
-<article class="milestone"><div class="number">03</div><div><h3>Default DNS record engine</h3><p>Website and selected mail defaults; supported record types and provisioned-record tracking.</p><span class="status">NOT STARTED</span></div></article>
+<article class="milestone"><div class="number">02</div><div><h3>Cloudflare zone provisioning</h3><p>Migration 040, account-scoped idempotent zone creation, operator provisioning endpoint, persisted zone ID/nameservers and safe failure recording. CI #667 passed.</p><span class="status done">COMPLETE · ACCEPTED</span></div></article>
+<article class="milestone current"><div class="number">03</div><div><h3>Default DNS record engine</h3><p>Website and selected mail defaults; supported record types and provisioned-record tracking.</p><span class="status progress">IN PROGRESS</span></div></article>
 <article class="milestone"><div class="number">04</div><div><h3>Nameserver delegation and activation</h3><p>Delegation checks, Cloudflare activation, propagation and lifecycle status.</p><span class="status">NOT STARTED</span></div></article>
 <article class="milestone"><div class="number">05</div><div><h3>Customer DNS record manager</h3><p>Tenant-scoped list, add, edit, delete, validation and audit history.</p><span class="status">NOT STARTED</span></div></article>
 <article class="milestone"><div class="number">06</div><div><h3>Default DNS restoration and recovery</h3><p>Preview, explicit restore, selective recovery and preservation of unrelated records.</p><span class="status">NOT STARTED</span></div></article>
@@ -51,7 +51,7 @@
 </section>
 <section class="panel">
 <h2>Continuation checkpoint</h2>
-<div class="checkpoint"><b>Current:</b> PH-DOMAIN-02 — IN PROGRESS. PH-DOMAIN-01 accepted COMPLETE on 2026-12-27.<br><b>Completed:</b> Tenant-scoped NS/TXT registration and listing API, lifecycle states, migration 039, same-tenant site validation and provider-neutral DNS contract. CI #651 passed at the initial implementation SHA; follow-up provider-contract commits are awaiting their CI gate.<br><b>In progress:</b> Dedicated Cloudflare zone adapter, persisted zone assignment, operator-only provision/retry endpoint and failure diagnostics. CI #662 pending. No production migration or live Cloudflare zone operation.<br><b>Guardrails:</b> Work only on <code>feature/picho-hosting</code>. Keep <code>main</code> untouched. No production DNS/customer-data changes without required safeguards and authorisation.<br><b>Source of truth:</b> <code>products/picho/docs/PH-DOMAIN-ROADMAP.md</code>.</div>
+<div class="checkpoint"><b>Current:</b> PH-DOMAIN-03 — IN PROGRESS. PH-DOMAIN-01 and PH-DOMAIN-02 accepted COMPLETE on 2026-12-27.<br><b>Completed:</b> NS/TXT registration architecture and provider contract; migration 040; account-scoped idempotent Cloudflare zone lookup/create; persisted zone ID/nameservers/status; operator-only provisioning and safe failure persistence. CI #667 passed all jobs, including immutable image build.<br><b>In progress:</b> PH-DOMAIN-03 — Default DNS record engine. No production migration or live Cloudflare zone operation.<br><b>Guardrails:</b> Work only on <code>feature/picho-hosting</code>. Keep <code>main</code> untouched. No production DNS/customer-data changes without required safeguards and authorisation.<br><b>Source of truth:</b> <code>products/picho/docs/PH-DOMAIN-ROADMAP.md</code>.</div>
 <div class="actions">
 <a class="btn primary" href="https://github.com/purple-idiot/Picho/blob/feature/picho-hosting/products/picho/docs/PH-DOMAIN-ROADMAP.md">Open Git roadmap</a>
 <a class="btn" href="https://github.com/purple-idiot/Picho/tree/feature/picho-hosting">Open working branch</a>
@@ -61,7 +61,7 @@
 <p class="foot">Tracker status is maintained in Git, not browser storage. After each accepted milestone, update the roadmap status and continuation checkpoint, then update this page in the same branch commit. No milestones or scope items may be added without explicit approval.</p>
 </main>
 <script>
-document.getElementById("copy-checkpoint").addEventListener("click",async()=>{const t="Resume PH-DOMAIN from products/picho/docs/PH-DOMAIN-ROADMAP.md. Verify feature/picho-hosting and latest HEAD. Current milestone PH-DOMAIN-01 is IN PROGRESS. Complete its architecture/lifecycle contract and acceptance before PH-DOMAIN-02. No scope additions, no main changes, and no production DNS/customer-data mutations without safeguards and explicit authorization.";const b=document.getElementById("copy-checkpoint");try{await navigator.clipboard.writeText(t);b.textContent="Copied";}catch(e){b.textContent="Copy unavailable";}});
+document.getElementById("copy-checkpoint").addEventListener("click",async()=>{const t="Resume PH-DOMAIN from products/picho/docs/PH-DOMAIN-ROADMAP.md. Verify feature/picho-hosting and latest HEAD. Current milestone PH-DOMAIN-03 is IN PROGRESS. Implement only the approved default DNS record engine scope. No scope additions, no main changes, and no production DNS/customer-data mutations without safeguards and explicit authorization.";const b=document.getElementById("copy-checkpoint");try{await navigator.clipboard.writeText(t);b.textContent="Copied";}catch(e){b.textContent="Copy unavailable";}});
 </script>
 </body>
 </html>
