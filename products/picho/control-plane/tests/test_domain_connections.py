@@ -243,3 +243,47 @@ class ExternalTxtResolverTests(unittest.TestCase):
             values = domain_connections._resolve_txt_values("_picho-verification.example.test")
         self.assertEqual(values, ["wrong-challenge"])
         self.assertEqual(domain_connections.txt_challenge_status("picho-verify:challenge", values), "conflict")
+
+class CustomerNameserverProvisioningApiTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.validation = patch("app.auth.validate_session")
+        self.validation.start()
+        self.client = TestClient(app)
+        self.tenant_id = str(uuid4())
+        token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=self.tenant_id,
+        )
+        self.headers = {"Authorization": "Bearer " + token}
+
+    def tearDown(self):
+        self.client.close()
+        self.validation.stop()
+
+    @patch("app.domain_connections.provision_ns_domain_connection")
+    def test_customer_can_request_its_own_cloudflare_nameservers(self, provision):
+        connection_id = uuid4()
+        provision.return_value = {
+            "id": str(connection_id), "hostname": "example.test",
+            "connection_type": "ns", "status": "awaiting_nameserver_delegation",
+            "provider_name": "cloudflare", "provider_zone_id": "zone-test",
+            "nameservers": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"],
+        }
+        response = self.client.post(
+            f"/api/v1/customer/domain-connections/{connection_id}/provision-zone",
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["nameservers"], [
+            "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"
+        ])
+        provision.assert_called_once_with(connection_id, self.tenant_id)
+
+    def test_customer_nameserver_provisioning_requires_customer_identity(self):
+        connection_id = uuid4()
+        response = self.client.post(
+            f"/api/v1/customer/domain-connections/{connection_id}/provision-zone"
+        )
+        self.assertEqual(response.status_code, 401)
+
