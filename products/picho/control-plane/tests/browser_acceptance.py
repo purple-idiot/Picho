@@ -574,7 +574,7 @@ def main() -> int:
                 txt_row.wait_for(timeout=15000)
                 txt_row.locator("[data-domain-instructions]").click()
                 customer.locator("#domain-detail-panel").get_by_text("_picho-verification." + txt_connection_domain, exact=False).wait_for()
-                customer.locator("#domain-detail-panel").get_by_text("picho-verify:", exact=False).wait_for()
+                customer.locator("#domain-detail-panel").get_by_text("picho-verify=", exact=False).wait_for()
 
                 ns_connection_domain = "ns-" + workspace_slug + ".example.test"
                 customer.locator("#dc-hostname").fill(ns_connection_domain)
