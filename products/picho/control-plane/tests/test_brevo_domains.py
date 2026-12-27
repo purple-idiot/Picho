@@ -190,6 +190,29 @@ class BrevoDomainTests(unittest.TestCase):
         create.assert_not_called()
 
 
+    def test_brevo_registration_rejects_txt_mode_before_provider_call(self):
+        from app.brevo_domains import register_brevo_sender_domain
+        context = {"connection_type": "txt", "domain_name": "example.com", "mail_domain_id": str(uuid4())}
+        with patch("app.brevo_domains._domain_context", return_value=context), \
+             patch("app.brevo_domains._register_or_reuse") as register:
+            with self.assertRaises(HTTPException) as caught:
+                register_brevo_sender_domain(uuid4(), "tenant-1", "operator-1")
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(caught.exception.detail, "brevo_requires_ns_managed_domain")
+        register.assert_not_called()
+
+    def test_brevo_status_refresh_rejects_txt_mode_before_provider_call(self):
+        from app.brevo_domains import refresh_brevo_sender_domain
+        context = {"connection_type": "txt", "domain_name": "example.com", "mail_domain_id": str(uuid4())}
+        with patch("app.brevo_domains._domain_context", return_value=context), \
+             patch("app.brevo_domains._domain_config") as config:
+            with self.assertRaises(HTTPException) as caught:
+                refresh_brevo_sender_domain(uuid4(), "tenant-1", "operator-1")
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(caught.exception.detail, "brevo_requires_ns_managed_domain")
+        config.assert_not_called()
+
+
 
 if __name__ == "__main__":
     unittest.main()
