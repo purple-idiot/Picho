@@ -136,9 +136,8 @@ def list_domain_connections(tenant_id: str) -> list[dict[str, Any]]:
         with connection.cursor() as cursor:
             cursor.execute(
                 """SELECT id,site_id,hostname,connection_type,status,provider_name,provider_zone_id,
-                          nameservers,provisioned_at,provisioning_attempts,provisioning_error,
-                          activation_checked_at,activation_error,
-                          verification_token,created_at,updated_at
+                          nameservers,provisioned_at,provisioning_attempts,
+                          activation_checked_at,verification_token,created_at,updated_at
                    FROM picho_domain_connections
                    WHERE tenant_id=%s AND status <> 'disabled' ORDER BY created_at DESC""",
                 (tenant_id,),
@@ -438,18 +437,15 @@ def provision_ns_domain_connection(connection_id: UUID, tenant_id: str | None = 
             try:
                 zone = cloudflare_dns.create_zone(row['hostname'])
             except cloudflare_dns.CloudflareError as exc:
+                # Keep provider diagnostics operator-only. Customer-facing
+                # status remains a Picho lifecycle state, never a vendor error.
                 cursor.execute("UPDATE picho_domain_connections SET status='failed',provisioning_error=%s,updated_at=NOW() WHERE id=%s", (str(exc)[:240], str(connection_id)))
-                # Return normally so the connection context commits the failed
-                # state. The HTTP layer converts this result into a 503 only
-                # after the transaction has exited successfully.
                 return {
                     "id": str(connection_id),
                     "hostname": row["hostname"],
                     "connection_type": "ns",
                     "status": "failed",
-                    "provisioning_error": str(exc)[:240],
-                    "provisioning_attempts": None,
-                    "_http_error": "cloudflare_zone_provisioning_failed",
+                    "_http_error": "domain_setup_temporarily_unavailable",
                 }
             import json
             cursor.execute("""UPDATE picho_domain_connections SET provider_name='cloudflare',provider_zone_id=%s,nameservers=%s::jsonb,status='awaiting_nameserver_delegation',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=%s RETURNING id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts""", (zone['zone_id'], json.dumps(zone['nameservers']), str(connection_id)))
