@@ -4,3 +4,5 @@ Read-only readiness check for apsire.co.in: query public MX/TXT/A/AAAA and mail/
 Corrected apsire.co.in DNS inventory and SQL diagnostic; rerun readiness.
 
 Post-publication verification: resolve public MX, SPF, DKIM and DMARC for apsire.co.in; inspect mail host A records; inspect read-only mail runtime health and DB readiness. No changes to DNS, firewall, services, containers, volumes, databases or customer data. Do not print secrets or tenant identifiers.
+
+PH-DOMAIN-12 live activation verification: for existing test domain apsire.co.in, query the existing NS domain connection and invoke Picho's read-only Cloudflare/public-NS/authoritative-SOA activation check. Do not change registrar delegation or DNS records.
