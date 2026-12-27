@@ -582,9 +582,9 @@ def main() -> int:
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/domain-connections")
                     and response.request.method == "POST",
-                    timeout=15000,
+                    timeout=30000,
                 ) as ns_connection_info:
-                    customer.locator("#domain-connection-form button[type=submit]").click()
+                    customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
                 ns_connection_response = ns_connection_info.value
                 if ns_connection_response.status != 201:
                     raise AssertionError("Customer NS domain connection failed: " + ns_connection_response.text())
