@@ -17,8 +17,15 @@ from pydantic import BaseModel, Field
 
 from app.auth import current_identity
 from app.domains import normalize_domain
+from app import cloudflare_dns
 
 router = APIRouter()
+
+
+def _operator_identity(identity: dict = Depends(current_identity)) -> dict:
+    if identity.get('role') != 'operator':
+        raise HTTPException(status_code=403, detail='operator_account_required')
+    return identity
 
 
 def _connect():
@@ -124,3 +131,40 @@ def customer_read_domain_connections(
     identity: dict = Depends(_customer_identity),
 ) -> list[dict[str, object]]:
     return list_domain_connections(identity["tenant_id"])
+
+
+def provision_ns_domain_connection(connection_id: UUID) -> dict[str, Any] | None:
+    """Provision or safely retry a dedicated Cloudflare zone for an NS domain."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id,hostname,connection_type,status,provider_zone_id FROM picho_domain_connections WHERE id=%s FOR UPDATE", (str(connection_id),))
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            if row['connection_type'] != 'ns':
+                raise ValueError('nameserver_provisioning_requires_ns_connection')
+            if row['provider_zone_id']:
+                cursor.execute("SELECT id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts FROM picho_domain_connections WHERE id=%s", (str(connection_id),))
+                return cursor.fetchone()
+            cursor.execute("UPDATE picho_domain_connections SET provisioning_attempts=provisioning_attempts+1,provisioning_error=NULL,updated_at=NOW() WHERE id=%s", (str(connection_id),))
+            try:
+                zone = cloudflare_dns.create_zone(row['hostname'])
+            except cloudflare_dns.CloudflareError as exc:
+                cursor.execute("UPDATE picho_domain_connections SET status='failed',provisioning_error=%s,updated_at=NOW() WHERE id=%s", (str(exc)[:240], str(connection_id)))
+                raise
+            import json
+            cursor.execute("""UPDATE picho_domain_connections SET provider_name='cloudflare',provider_zone_id=%s,nameservers=%s::jsonb,status='awaiting_nameserver_delegation',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=%s RETURNING id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts""", (zone['zone_id'], json.dumps(zone['nameservers']), str(connection_id)))
+            return cursor.fetchone()
+
+
+@router.post('/api/v1/admin/domain-connections/{connection_id}/provision-zone', tags=['admin domains'])
+def operator_provision_domain_zone(connection_id: UUID, identity: dict = Depends(_operator_identity)) -> dict[str, object]:
+    try:
+        result = provision_ns_domain_connection(connection_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except cloudflare_dns.CloudflareError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail='domain_connection_not_found')
+    return result
