@@ -1,0 +1,81 @@
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from app.auth import issue_access_token
+from app.main import app
+from app import domain_dns_recovery as recovery
+
+
+class CustomerDNSRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.snapshot_id = uuid4()
+        self.row = {
+            "id": self.snapshot_id,
+            "provider_record_id": "original-record",
+            "active_provider_record_id": "active-record",
+            "record_type": "A",
+            "record_name": "www.example.test",
+            "record_content": "192.0.2.10",
+            "record_data": None,
+            "ttl": 1,
+            "proxied": False,
+            "priority": None,
+        }
+
+    def test_classifies_unchanged_modified_missing_and_conflict(self):
+        expected = recovery._snapshot_record(self.row)
+        unchanged = {"id": "active-record", **expected}
+        modified = {**unchanged, "content": "192.0.2.20"}
+        conflict = {"id": "customer-record", **expected}
+        self.assertEqual(recovery._classify(self.row, [unchanged])[0], "unchanged")
+        self.assertEqual(recovery._classify(self.row, [modified])[0], "modified")
+        self.assertEqual(recovery._classify(self.row, [])[0], "missing")
+        self.assertEqual(recovery._classify(self.row, [conflict])[0], "conflict")
+
+    def test_restore_refuses_conflict_before_any_provider_write(self):
+        domain = {
+            "id": str(uuid4()), "tenant_id": str(uuid4()), "hostname": "example.test",
+            "connection_type": "ns", "provider_name": "cloudflare", "provider_zone_id": "zone-1",
+        }
+        conflict = {"id": "customer-record", **recovery._snapshot_record(self.row)}
+        with patch.object(recovery, "_domain_context", return_value=domain), \
+             patch.object(recovery, "_snapshot_rows", return_value=[self.row]), \
+             patch.object(recovery.cloudflare_dns, "list_zone_records", return_value=[conflict]), \
+             patch.object(recovery.cloudflare_dns, "update_zone_record") as update, \
+             patch.object(recovery.cloudflare_dns, "create_zone_record") as create:
+            with self.assertRaisesRegex(ValueError, "conflict_requires_manual_review"):
+                recovery.restore_customer_dns_defaults(
+                    uuid4(), domain["tenant_id"], "customer@example.test", [self.snapshot_id]
+                )
+        update.assert_not_called()
+        create.assert_not_called()
+
+    def test_restore_requires_explicit_confirmation(self):
+        validation = patch("app.auth.validate_session")
+        validation.start()
+        client = TestClient(app)
+        tenant_id = str(uuid4())
+        token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=tenant_id,
+        )
+        headers = {"Authorization": "Bearer " + token}
+        try:
+            with patch("app.domain_dns_recovery.restore_customer_dns_defaults") as restore:
+                response = client.post(
+                    f"/api/v1/customer/domain-connections/{uuid4()}/dns-defaults/restore",
+                    headers=headers,
+                    json={"confirm": False, "snapshot_ids": [str(self.snapshot_id)]},
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"], "dns_default_restore_confirmation_required")
+                restore.assert_not_called()
+        finally:
+            client.close()
+            validation.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()
