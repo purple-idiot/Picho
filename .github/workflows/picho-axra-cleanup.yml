@@ -150,5 +150,39 @@ jobs:
               print("AXRA_CLOUDFLARE_AFTER=404")
           else:
               print("AXRA_CLOUDFLARE_AFTER=absent")
+
+          # Delete only the inventoried Axra NS connection after provider checks.
+          # The inventory confirmed this exact row has no FK dependants.
+          db = psycopg.connect(host=os.getenv("PGHOST","db"), port=int(os.getenv("PGPORT","5432")),
+              dbname=os.getenv("PGDATABASE","picho"), user=os.getenv("PGUSER","picho"),
+              password=os.getenv("PGPASSWORD",""), row_factory=dict_row)
+          with db, db.cursor() as cur:
+              cur.execute("""
+                SELECT count(*) AS n
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.constraint_column_usage ccu
+                  ON ccu.constraint_name=tc.constraint_name
+                 AND ccu.constraint_schema=tc.constraint_schema
+                WHERE tc.constraint_type='FOREIGN KEY'
+                  AND ccu.table_schema='public'
+                  AND ccu.table_name='picho_domain_connections'
+              """)
+              fk_count=cur.fetchone()["n"]
+              if fk_count != 0:
+                  raise SystemExit("axra_connection_fk_inventory_changed")
+              cur.execute("""
+                DELETE FROM picho_domain_connections
+                WHERE id=%s AND lower(hostname)=%s AND tenant_id=%s
+                RETURNING id,hostname
+              """,("4998ee27-6bc6-45bb-aa85-cf38881dce8b","axra.co.in","4ce12a14-fa08-404f-b6f6-58b171aac852"))
+              deleted=cur.fetchone()
+              if deleted is None:
+                  raise SystemExit("axra_connection_exact_delete_not_applied")
+              print("AXRA_CONNECTION_DELETE=exact-row-deleted")
+              cur.execute("SELECT count(*) AS n FROM picho_domain_connections WHERE lower(hostname)='axra.co.in'")
+              if cur.fetchone()["n"] != 0:
+                  raise SystemExit("axra_connection_delete_not_verified")
+              print("AXRA_CONNECTION_AFTER=0")
+          db.close()
           PY
           REMOTE
