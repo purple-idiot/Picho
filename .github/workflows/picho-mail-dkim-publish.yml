@@ -1,0 +1,92 @@
+name: Picho — publish generated DKIM for apsire.co.in
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/MAIL-DKIM-PUBLISH-REQUEST"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-apsire-mail-dkim
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Publish only the Picho-generated DKIM public key
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          row="$("${compose[@]}" exec -T db psql -U picho -d picho -v ON_ERROR_STOP=1 -At -F '|' -c "BEGIN READ ONLY; SELECT domain_name, dkim_selector, dkim_public_key, dkim_status FROM picho_mail_domains WHERE lower(domain_name)='apsire.co.in'; COMMIT;")"
+          row="$(printf '%s\n' "$row" | grep '^apsire\.co\.in|' || true)"
+          test -n "$row" || { echo "FAIL: no Picho mail-domain row for apsire.co.in; no DNS changes made"; exit 2; }
+          IFS='|' read -r domain selector public_key dkim_status <<< "$row"
+          test -n "$selector" && test -n "$public_key" || { echo "FAIL: Picho DKIM key has not been generated; use the tenant-authenticated DKIM endpoint first"; exit 3; }
+          case "$selector" in *[!A-Za-z0-9-]*|'') echo "FAIL: invalid DKIM selector; no DNS changes made"; exit 4;; esac
+          python3 - "$env_file" "$domain" "$selector" "$public_key" "$dkim_status" <<'PY'
+          import json, pathlib, sys, urllib.parse, urllib.request
+          env_file,domain,selector,public_key,dkim_status=sys.argv[1:]
+          values={}
+          for line in pathlib.Path(env_file).read_text().splitlines():
+              if "=" in line and not line.lstrip().startswith("#"):
+                  k,v=line.split("=",1); values[k.strip()]=v.strip().strip('"').strip("'")
+          token=values.get("PICHO_CLOUDFLARE_API_TOKEN","")
+          zone_id=values.get("PICHO_CLOUDFLARE_ZONE_ID","")
+          if not token or not zone_id: raise SystemExit("FAIL: Cloudflare credentials missing")
+          name=selector+"._domainkey."+domain
+          value="v=DKIM1; k=rsa; p="+public_key
+          base="https://api.cloudflare.com/client/v4/zones/"+urllib.parse.quote(zone_id,safe="")+"/dns_records"
+          def request(method,url,payload=None):
+              req=urllib.request.Request(url,data=json.dumps(payload).encode() if payload is not None else None,method=method,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"})
+              with urllib.request.urlopen(req,timeout=15) as r: result=json.loads(r.read().decode())
+              if not result.get("success"): raise RuntimeError("Cloudflare API rejected request")
+              return result
+          zone=request("GET","https://api.cloudflare.com/client/v4/zones/"+urllib.parse.quote(zone_id,safe="")).get("result") or {}
+          if zone.get("name")!="apsire.co.in" or zone.get("status")!="active": raise SystemExit("FAIL: wrong/inactive Cloudflare zone; no DNS changes made")
+          records=request("GET",base+"?per_page=100").get("result") or []
+          same=[x for x in records if x.get("name","").lower()==name.lower() and x.get("type")=="TXT"]
+          exact=[x for x in same if str(x.get("content","")).strip().strip('"')==value]
+          if exact:
+              print("EXISTS DKIM TXT "+name)
+          elif same:
+              raise SystemExit("CONFLICT: an existing DKIM TXT record differs; no existing record changed")
+          else:
+              request("POST",base,{"type":"TXT","name":name,"content":value,"ttl":1,"proxied":False})
+              print("CREATED DKIM TXT "+name)
+          print("DKIM_STATUS_IN_DB="+dkim_status)
+          print("DKIM_PUBLIC_RECORD_PUBLISHED; private key was not read or printed")
+          PY
+          REMOTE
