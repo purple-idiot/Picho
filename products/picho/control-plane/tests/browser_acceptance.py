@@ -629,6 +629,8 @@ def main() -> int:
                     raise AssertionError("Operator inventory did not identify TXT-managed external DNS")
                 if "NS" not in ns_operator_row.inner_text() or "Provision / retry zone" not in ns_operator_row.inner_text():
                     raise AssertionError("Operator inventory did not expose NS provisioning controls")
+                txt_operator_row.locator("[data-admin-diagnostics]").click()
+                operator.locator("#admin-domain-detail").get_by_text("DNS change audit", exact=True).wait_for(timeout=15000)
 
                 # Create a tenant mail domain from the verified hosting-domain selector.
                 # Mail DNS activation is intentionally not performed in this browser test.
