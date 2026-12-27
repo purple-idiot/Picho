@@ -59,6 +59,23 @@ jobs:
           docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN READ ONLY;
           SELECT 'AXRA_CONNECTION_ROWS=' || count(*) FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
+          SELECT 'AXRA_CONNECTION_DETAIL=' || coalesce(json_agg(json_build_object(
+            'id',id,'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,
+            'connection_type',connection_type,'status',status,'provider_name',provider_name,
+            'provider_zone_id',provider_zone_id,'nameservers',nameservers,
+            'provisioned_at',provisioned_at,'provisioning_attempts',provisioning_attempts,
+            'created_at',created_at,'updated_at',updated_at
+          ))::text,'[]') FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
+          SELECT 'AXRA_CONNECTION_FK_MAP=' || coalesce(json_agg(json_build_object(
+            'table',tc.table_name,'column',kcu.column_name
+          ))::text,'[]')
+          FROM information_schema.table_constraints tc
+          JOIN information_schema.key_column_usage kcu
+            ON tc.constraint_name=kcu.constraint_name AND tc.constraint_schema=kcu.constraint_schema
+          JOIN information_schema.constraint_column_usage ccu
+            ON ccu.constraint_name=tc.constraint_name AND ccu.constraint_schema=tc.constraint_schema
+          WHERE tc.constraint_type='FOREIGN KEY'
+            AND ccu.table_schema='public' AND ccu.table_name='picho_domain_connections';
           SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(hostname)='axra.co.in';
           SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
           SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
