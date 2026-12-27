@@ -56,7 +56,7 @@ jobs:
           db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
           test -n "$db_id"
           echo "AXRA_STATE_CHECK=connected"
-          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN READ ONLY;
           SELECT 'AXRA_CONNECTION_ROWS=' || count(*) FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
           SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(domain)='axra.co.in';
