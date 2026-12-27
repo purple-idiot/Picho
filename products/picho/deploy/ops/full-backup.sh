@@ -4,7 +4,7 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/compose.yaml")
+COMPOSE=(docker compose --project-directory "${PICHO_FULL_BACKUP_PROJECT_DIR:-$DEPLOY_DIR}" -f "${PICHO_FULL_BACKUP_COMPOSE_FILE:-$DEPLOY_DIR/compose.yaml}")
 STAGING_DIR="${PICHO_FULL_BACKUP_STAGING_DIR:-/var/lib/picho-full-backup}"
 RESTIC_TAG="picho-full-platform"
 STOPPED=0
@@ -31,7 +31,9 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 2
 fi
 
-exec 9>/run/lock/picho-full-platform.lock
+LOCK_FILE="${PICHO_FULL_BACKUP_LOCK_FILE:-/run/lock/picho-full-platform.lock}"
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
   echo "Another Picho full backup or restore operation is already running." >&2
   exit 1
