@@ -37,8 +37,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-05 | Customer DNS record manager | COMPLETE |
 | PH-DOMAIN-06 | Default DNS restoration and recovery | COMPLETE |
 | PH-DOMAIN-07 | External DNS / TXT verification | COMPLETE — ACCEPTED |
-| PH-DOMAIN-08 | DNS diagnostics and health monitoring | IN PROGRESS |
-| PH-DOMAIN-09 | Brevo sender-domain onboarding | NOT STARTED |
+| PH-DOMAIN-08 | DNS diagnostics and health monitoring | COMPLETE — ACCEPTED |
+| PH-DOMAIN-09 | Brevo sender-domain onboarding | IN PROGRESS |
 | PH-DOMAIN-10 | Standard DMARC policy | NOT STARTED |
 | PH-DOMAIN-11 | Customer console and operator console | NOT STARTED |
 | PH-DOMAIN-12 | Security, integration testing and independent acceptance | NOT STARTED |
@@ -137,7 +137,20 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 
 **Acceptance:** Customers and operators can identify exactly what is misconfigured.
 
-**PH-DOMAIN-08 implementation checkpoint (2026-12-27): IN PROGRESS.** Begin the defined read-only DNS diagnostics and health-monitoring scope. Keep NS-managed record operations within the existing Cloudflare management boundary; external/TXT domains remain read-only and customer-managed. Do not introduce DNS writes, new providers or additional diagnostics outside this milestone.
+**PH-DOMAIN-08 acceptance record (2026-12-27): PASS — ACCEPTED.** Customer and operator APIs run read-only diagnostics for NS-managed and external/TXT domains. Checks cover A, AAAA, CNAME, MX and TXT records; SPF, DKIM and DMARC; duplicate SPF/DMARC; public nameserver delegation and authoritative SOA; website ingress routing; and public propagation against Cloudflare zone records. Results distinguish healthy, degraded, conflict and unavailable states with actionable detail and timestamps. Each run is saved in an append-only tenant-scoped history table. A bounded worker checks up to 25 eligible NS/TXT domains per poll, no more often than every five minutes, and never writes DNS records. CI run [#733](https://github.com/purple-idiot/Picho/actions/runs/52079373574) passed all five jobs at commit `cf46ecee76d99ecd9c0e28e79e1dad7881c98871`, including control-plane tests, migration validation, Compose validation and immutable image publishing. No production DNS, customer records or deployment settings were changed.
+
+### PH-DOMAIN-09 — Brevo sender-domain onboarding
+- Integrate Brevo API using a separate API credential.
+- Register sender domains idempotently.
+- Retrieve domain-specific verification and DKIM instructions.
+- Provision the returned DNS records in Cloudflare-managed zones.
+- Present DNS instructions for external DNS customers.
+- Track verification and authentication status.
+- Do not automatically authenticate a domain without explicit approval.
+
+**Acceptance:** A mail-enabled domain can be registered with Brevo and its required DNS records prepared.
+
+**PH-DOMAIN-09 implementation checkpoint (2026-12-27): IN PROGRESS.** Begin only the defined Brevo sender-domain onboarding workflow. Keep Brevo API credentials separate from SMTP relay credentials. TXT/external DNS domains receive customer instructions and read-only status only; Cloudflare record writes remain limited to explicitly approved NS-managed domains.
 
 ### PH-DOMAIN-08 — DNS diagnostics and health monitoring
 - Detect missing A, CNAME, MX and TXT records.
@@ -221,7 +234,7 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-08 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-07 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-09 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-08 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
 - PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
 - PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
@@ -229,7 +242,8 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - PH-DOMAIN-06 acceptance: CI run #720 passed all five jobs at `ff8763876c87ce2ec69fa972ceeb758eeba69cf5`: https://github.com/purple-idiot/Picho/actions/runs/52076428188
 - PH-DOMAIN-06 implementation: immutable default snapshots for newly created records, customer preview/classification, explicit selected restore and separate recovery audit. Legacy records without a trustworthy initial snapshot are not restored.
 - PH-DOMAIN-07 acceptance: website routing guidance, mail DNS endpoint guidance, read-only exact TXT verification and missing/conflict/unavailable status reporting; CI #726 passed all five jobs at `48852aee0e7831c822df331a6a5104e4c47184eb`: https://github.com/purple-idiot/Picho/actions/runs/52078024141
-- Next action: implement PH-DOMAIN-08 read-only DNS diagnostics and health monitoring exactly as defined above. Do not modify customer DNS, deploy or expand scope.
+- PH-DOMAIN-08 acceptance: read-only customer/operator DNS diagnostics, append-only timestamped history, and bounded periodic worker for NS/TXT domains; CI #733 passed all five jobs at `cf46ecee76d99ecd9c0e28e79e1dad7881c98871`: https://github.com/purple-idiot/Picho/actions/runs/52079373574
+- Next action: implement PH-DOMAIN-09 Brevo sender-domain onboarding exactly as defined above. Keep API credentials separate from SMTP relay credentials; do not automatically authenticate domains or make production DNS changes.
 - PH-DOMAIN-05 added tenant-scoped record management and audit APIs, Cloudflare record mutation methods, migration 043 and focused validation tests. No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-05.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
