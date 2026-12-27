@@ -81,6 +81,37 @@ class CustomerDomainDNSManagerTests(unittest.TestCase):
         self.assertTrue(result["deleted"])
         delete.assert_called_once_with("zone-customer-1", "record-2")
 
+
+    def test_hostname_and_target_values_are_validated(self):
+        invalid_records = [
+            manager.DNSRecordInput(type="A", name="bad..example.test", content="192.0.2.10"),
+            manager.DNSRecordInput(type="CNAME", name="www.example.test", content="bad..target.test"),
+            manager.DNSRecordInput(type="MX", name="example.test", content="192.0.2.1", priority=10),
+            manager.DNSRecordInput(
+                type="SRV", name="_sip._tcp.example.test",
+                data={"service": "_sip", "proto": "_tcp", "name": "example.test",
+                      "priority": 10, "weight": 5, "port": 5060, "target": "sip..example.test"},
+            ),
+        ]
+        for request in invalid_records:
+            with self.subTest(record=request.type, name=request.name):
+                with self.assertRaises(ValueError):
+                    manager._validated_record(request, self.domain["hostname"])
+
+    def test_srv_and_underscore_txt_names_are_accepted(self):
+        srv = manager.DNSRecordInput(
+            type="SRV", name="_sip._tcp.example.test",
+            data={"service": "_sip", "proto": "_tcp", "name": "example.test",
+                  "priority": 10, "weight": 5, "port": 5060, "target": "sip.example.test"},
+        )
+        txt = manager.DNSRecordInput(
+            type="TXT", name="_dmarc.example.test", content="v=DMARC1; p=none",
+        )
+        self.assertEqual(manager._validated_record(srv, self.domain["hostname"])["data"]["target"],
+                         "sip.example.test")
+        self.assertEqual(manager._validated_record(txt, self.domain["hostname"])["name"],
+                         "_dmarc.example.test")
+
     def test_tenant_lookup_is_part_of_domain_query(self):
         cursor = unittest.mock.MagicMock()
         cursor.fetchone.return_value = None
