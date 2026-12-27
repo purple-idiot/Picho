@@ -81,6 +81,46 @@ class PerDomainCloudflareRecordTests(unittest.TestCase):
             })
 
 
+    @patch("app.cloudflare_dns.urllib.request.urlopen")
+    def test_update_zone_txt_record_requires_matching_snapshot_and_preserves_metadata(self, urlopen):
+        existing = {
+            "id": "dmarc-1", "type": "TXT", "name": "_dmarc.example.test",
+            "content": "v=DMARC1; p=reject", "ttl": 300, "proxied": False,
+            "comment": "customer comment", "tags": ["customer-tag"],
+        }
+        urlopen.side_effect = [
+            response({"success": True, "result": [existing], "result_info": {"total_pages": 1}}),
+            response({"success": True, "result": {
+                **existing, "content": "v=DMARC1; p=reject; rua=mailto:rua@dmarc.brevo.com"
+            }}),
+        ]
+        result = cloudflare_dns.update_zone_txt_record(
+            "customer-zone-7", "dmarc-1",
+            expected_content="v=DMARC1; p=reject",
+            content="v=DMARC1; p=reject; rua=mailto:rua@dmarc.brevo.com",
+        )
+        self.assertIn("rua=mailto:rua@dmarc.brevo.com", result["content"])
+        payload = json.loads(urlopen.call_args_list[1].args[0].data)
+        self.assertEqual(payload["comment"], "customer comment")
+        self.assertEqual(payload["tags"], ["customer-tag"])
+
+    @patch("app.cloudflare_dns.urllib.request.urlopen")
+    def test_update_zone_txt_record_refuses_stale_content(self, urlopen):
+        existing = {
+            "id": "dmarc-1", "type": "TXT", "name": "_dmarc.example.test",
+            "content": "v=DMARC1; p=reject",
+        }
+        urlopen.return_value = response({"success": True, "result": [existing], "result_info": {"total_pages": 1}})
+        with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "changed_requires_manual_review"):
+            cloudflare_dns.update_zone_txt_record(
+                "customer-zone-7", "dmarc-1",
+                expected_content="v=DMARC1; p=none",
+                content="v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com",
+            )
+        urlopen.assert_called_once()
+
+
+
 if __name__ == "__main__":
     unittest.main()
 
