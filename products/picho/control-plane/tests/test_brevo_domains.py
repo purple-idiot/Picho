@@ -116,5 +116,23 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(prepared[-1]["publication_status"], "created")
 
 
+    def test_provider_dmarc_requirement_is_passed_to_safe_policy_merge(self):
+        from app.brevo_domains import _prepare_dns
+        provider_value = "v=DMARC1; p=none; rua=mailto:brevo-reports@example.net"
+        context = {"connection_type": "ns", "domain_name": "example.com", "provider_zone_id": "zone-1"}
+        records = [{
+            "type": "TXT", "name": "_dmarc.example.com", "value": provider_value,
+        }]
+        with patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc", return_value={
+            "publication_status": "created", "record_name": "_dmarc.example.com",
+            "record_value": "v=DMARC1; p=none; rua=mailto:brevo-reports@example.net,mailto:rua@dmarc.brevo.com",
+        }) as ensure:
+            status, prepared = _prepare_dns(context, records)
+        ensure.assert_called_once_with("zone-1", "example.com", provider_value)
+        self.assertEqual(status, "prepared")
+        self.assertIn("mailto:brevo-reports@example.net", prepared[0]["value"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
