@@ -134,5 +134,62 @@ class BrevoDomainTests(unittest.TestCase):
 
 
 
+    def test_dmarc_preparation_is_serialized_per_mail_domain(self):
+        from app.brevo_domains import _prepare_dns_serialized
+
+        class Cursor:
+            def __init__(self):
+                self.query = None
+                self.params = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, query, params):
+                self.query, self.params = query, params
+
+        class Database:
+            def __init__(self):
+                self.cursor_value = Cursor()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def cursor(self):
+                return self.cursor_value
+
+        db = Database()
+        context = {"mail_domain_id": "mail-domain-1"}
+        with patch("app.brevo_domains.connect", return_value=db), \
+             patch("app.brevo_domains._prepare_dns", return_value=("prepared", [])) as prepare:
+            result = _prepare_dns_serialized(context, [])
+        self.assertEqual(result, ("prepared", []))
+        self.assertIn("pg_advisory_xact_lock", db.cursor_value.query)
+        self.assertEqual(db.cursor_value.params, ("picho-dmarc:mail-domain-1",))
+        prepare.assert_called_once_with(context, [])
+
+    def test_multiple_brevo_dmarc_instructions_are_flagged_before_cloudflare_write(self):
+        from app.brevo_domains import _prepare_dns
+        context = {"connection_type": "ns", "domain_name": "example.com", "provider_zone_id": "zone-1"}
+        records = [
+            {"type": "TXT", "name": "_dmarc.example.com", "value": "v=DMARC1; p=none"},
+            {"type": "TXT", "name": "_dmarc.example.com", "value": "v=DMARC1; p=reject"},
+        ]
+        with patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc") as ensure, \
+             patch("app.brevo_domains.cloudflare_dns.create_zone_record") as create:
+            status, prepared = _prepare_dns(context, records)
+        self.assertEqual(status, "conflict")
+        self.assertEqual(prepared[0]["publication_status"], "conflict_requires_review")
+        ensure.assert_not_called()
+        create.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()
