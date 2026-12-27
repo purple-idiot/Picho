@@ -5,8 +5,8 @@
 **Branch:** `feature/picho-hosting`  
 **Baseline commit:** `156e2e15a0cbf4049f0dc6e3107242506175d560`  
 **Programme status:** IN PROGRESS  
-**Current milestone:** PH-DOMAIN-05 — Customer DNS record manager  
-**Next action:** Implement tenant-scoped DNS record listing, add/edit/delete, validation and audit history.
+**Current milestone:** PH-DOMAIN-06 — Default DNS restoration and recovery  
+**Next action:** Implement preview and selective, explicitly confirmed restoration of Picho-provisioned DNS defaults.
 
 ## Scope lock
 
@@ -34,8 +34,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 | PH-DOMAIN-02 | Cloudflare zone provisioning | COMPLETE |
 | PH-DOMAIN-03 | Default DNS record engine | COMPLETE |
 | PH-DOMAIN-04 | Nameserver delegation and activation | COMPLETE |
-| PH-DOMAIN-05 | Customer DNS record manager | IN PROGRESS |
-| PH-DOMAIN-06 | Default DNS restoration and recovery | NOT STARTED |
+| PH-DOMAIN-05 | Customer DNS record manager | COMPLETE |
+| PH-DOMAIN-06 | Default DNS restoration and recovery | IN PROGRESS |
 | PH-DOMAIN-07 | External DNS / TXT verification | NOT STARTED |
 | PH-DOMAIN-08 | DNS diagnostics and health monitoring | NOT STARTED |
 | PH-DOMAIN-09 | Brevo sender-domain onboarding | NOT STARTED |
@@ -101,6 +101,8 @@ Statuses: NOT STARTED, IN PROGRESS, BLOCKED, ACCEPTANCE, COMPLETE.
 - Record every change in an audit trail.
 
 **Acceptance:** Customers can manage their DNS independently through Picho.
+
+**PH-DOMAIN-05 acceptance record (2026-12-27): PASS.** Tenant-scoped customer APIs list, create, update and delete DNS records only within the assigned Cloudflare zone for NS-managed domains; TXT-managed domains are rejected before provider access. Hostnames and record values are validated, deletion requires explicit confirmation, and create/update/delete operations produce tenant/domain-scoped audit events. CI run [#708](https://github.com/purple-idiot/Picho/actions/runs/52075910120) passed all five jobs at commit `800c9f63083b5eb41150860c136b4a1d691af9bc`: control-plane tests, SDK import, PostgreSQL migration validation, Compose validation and immutable image publishing. No production DNS, customer data or deployment was changed.
 
 ### PH-DOMAIN-06 — Default DNS restoration and recovery
 - Maintain a snapshot of Picho's initial defaults.
@@ -204,12 +206,13 @@ This section is the authoritative handoff point when a chat/session ends or cont
 - Branch: `feature/picho-hosting`
 - `main`: must remain untouched.
 - Programme: PH-DOMAIN
-- Current milestone: PH-DOMAIN-05 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-04 accepted COMPLETE on 2026-12-27.
+- Current milestone: PH-DOMAIN-06 — IN PROGRESS; PH-DOMAIN-01 through PH-DOMAIN-05 accepted COMPLETE on 2026-12-27.
 - PH-DOMAIN-01 through PH-DOMAIN-03 acceptance records and implementation details are documented above.
 - PH-DOMAIN-04 includes read-only Cloudflare activation, public NS delegation and authoritative SOA checks; persisted pending/active/failed status and history; customer overview visibility; and a bounded automatic retry worker for eligible pending NS connections.
 - PH-DOMAIN-04 acceptance CI run #693 passed all five jobs at commit `df75a8295c46195eb7b37f38ee1cbf3867ebbbb3`: https://github.com/purple-idiot/Picho/actions/runs/52074418921
-- Next action: begin PH-DOMAIN-05 — Customer DNS record manager only. Keep all production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
-- No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-04.
+- PH-DOMAIN-05 acceptance CI run #708 passed all five jobs at commit `800c9f63083b5eb41150860c136b4a1d691af9bc`: https://github.com/purple-idiot/Picho/actions/runs/52075910120
+- Next action: begin PH-DOMAIN-06 — Default DNS restoration and recovery only. Keep all production DNS changes out of scope; no customer DNS changes or deployment without explicit approval and safeguards.
+- PH-DOMAIN-05 added tenant-scoped record management and audit APIs, Cloudflare record mutation methods, migration 043 and focused validation tests. No production Cloudflare zones, DNS records, Brevo domains, customer data, database rows, production secrets or deployment settings were changed by PH-DOMAIN-05.
 - Before resuming, fetch the latest branch HEAD and this tracker. Do not rely on a remembered commit SHA if the branch has advanced.
 - Update this file's status and checkpoint after each accepted milestone. The webpage is a read-only view of this Git-tracked source of truth.
 
