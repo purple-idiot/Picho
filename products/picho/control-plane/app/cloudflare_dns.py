@@ -114,3 +114,60 @@ def create_record(record: dict[str, Any]) -> dict[str, Any]:
         payload,
     )
     return {"created": True, "record": result.get("result") or {}}
+
+
+def create_zone(hostname: str) -> dict[str, Any]:
+    """Create or resolve a dedicated Cloudflare zone for one customer domain.
+
+    Requires an account-scoped token with Zone:Read and Zone:Edit permissions.
+    Existing matching zones are returned rather than recreated.
+    """
+    token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+    account_id = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
+    if not token or not account_id:
+        raise CloudflareError("cloudflare_account_not_configured")
+    name = hostname.strip().rstrip(".").lower()
+    if not name or len(name) > 253:
+        raise CloudflareError("invalid_zone_name")
+
+    def account_request(method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(
+            API_BASE + path, data=body, method=method,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json", "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise CloudflareError("cloudflare_api_error:" + str(exc.code)) from exc
+        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            raise CloudflareError("cloudflare_api_unavailable") from exc
+        if not result.get("success"):
+            raise CloudflareError("cloudflare_api_rejected_request")
+        return result
+
+    query = urllib.parse.urlencode({"name": name, "account.id": account_id, "per_page": 50})
+    found = account_request("GET", "/zones?" + query).get("result") or []
+    if found:
+        zone = next((item for item in found if str(item.get("name", "")).lower() == name), None)
+        if zone is None:
+            raise CloudflareError("cloudflare_zone_lookup_ambiguous")
+    else:
+        created = account_request("POST", "/zones", {
+            "name": name, "account": {"id": account_id}, "type": "full",
+        })
+        zone = created.get("result") or {}
+    zone_id = zone.get("id")
+    nameservers = zone.get("name_servers") or []
+    if not zone_id or not isinstance(nameservers, list) or not nameservers:
+        # Cloudflare can return an initially incomplete zone object. Read it once.
+        refreshed = account_request("GET", "/zones/" + urllib.parse.quote(str(zone_id), safe=""))
+        zone = refreshed.get("result") or zone
+        zone_id = zone.get("id")
+        nameservers = zone.get("name_servers") or []
+    if not zone_id or not nameservers:
+        raise CloudflareError("cloudflare_nameservers_not_available")
+    return {"zone_id": zone_id, "name": zone.get("name"), "status": zone.get("status"),
+            "nameservers": [str(item).lower() for item in nameservers]}
