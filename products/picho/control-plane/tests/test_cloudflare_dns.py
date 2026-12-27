@@ -41,6 +41,46 @@ class CloudflareDnsTests(unittest.TestCase):
             with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "not_configured"):
                 cloudflare_dns.zone_status()
 
+    @patch.dict("os.environ", {
+        "PICHO_CLOUDFLARE_API_TOKEN": "shared-account-token",
+        "PICHO_CLOUDFLARE_ZONE_ID": "picho-anchor-zone",
+    }, clear=True)
+    @patch("app.cloudflare_dns.urllib.request.urlopen")
+    def test_create_zone_derives_shared_account_from_existing_picho_zone(self, urlopen):
+        from unittest.mock import Mock
+        import json
+
+        payloads = [
+            {"result": {"id": "picho-anchor-zone", "account": {"id": "shared-account-id"}}},
+            {"result": []},
+            {"result": {"id": "customer-zone-id", "name": "customer.example",
+                        "status": "pending", "name_servers": [
+                            "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]}},
+        ]
+        responses = []
+        for payload in payloads:
+            response = Mock()
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            response.read.return_value = json.dumps(payload).encode("utf-8")
+            responses.append(response)
+        urlopen.side_effect = responses
+
+        result = cloudflare_dns.create_zone("customer.example")
+
+        self.assertEqual(result["zone_id"], "customer-zone-id")
+        self.assertEqual(result["nameservers"], [
+            "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"
+        ])
+        self.assertEqual(urlopen.call_count, 3)
+        anchor_request = urlopen.call_args_list[0].args[0]
+        lookup_request = urlopen.call_args_list[1].args[0]
+        create_request = urlopen.call_args_list[2].args[0]
+        self.assertIn("/zones/picho-anchor-zone", anchor_request.full_url)
+        self.assertIn("account.id=shared-account-id", lookup_request.full_url)
+        create_payload = json.loads(create_request.data.decode("utf-8"))
+        self.assertEqual(create_payload["account"]["id"], "shared-account-id")
+
 
 if __name__ == "__main__":
     unittest.main()
