@@ -87,6 +87,9 @@ def create_record(record: dict[str, Any]) -> dict[str, Any]:
         raise CloudflareError("mx_priority_required")
     if record_type != "MX" and "priority" in record:
         raise CloudflareError("priority_only_valid_for_mx")
+    ttl = int(record.get("ttl", 1))
+    if ttl != 1 and ttl < 60:
+        raise CloudflareError("dns_ttl_invalid")
     proxied = bool(record.get("proxied", False))
     if proxied and record_type not in {"A", "AAAA", "CNAME"}:
         raise CloudflareError("record_type_cannot_be_proxied")
@@ -250,7 +253,7 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
             return {"created": False, "record": item}
         raise CloudflareError("dns_record_conflict_requires_manual_review")
     payload: dict[str, Any] = {
-        "type": record_type, "name": name, "ttl": int(record.get("ttl", 1)),
+        "type": record_type, "name": name, "ttl": ttl,
         "proxied": proxied,
     }
     if is_srv:
