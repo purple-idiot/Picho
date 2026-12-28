@@ -1,0 +1,1 @@
+Publish AXRA website DNS now: create only missing DNS-only A records for axra.co.in and www.axra.co.in pointing to the VM's OCI metadata public IPv4. Preserve any existing A/AAAA/CNAME records; fail rather than overwrite conflicts. Then wait for domain activation and test HTTPS homepage content for apex and www. No database/customer-data mutation and no other domain changes.
