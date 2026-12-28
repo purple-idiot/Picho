@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -199,21 +200,47 @@ def _zone_request(method: str, zone_id: str, suffix: str = "", payload: dict[str
 
 
 def _request_with_token(token: str, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Call Cloudflare with bounded retries for transient transport failures.
+
+    Cloudflare zone activation is asynchronous, so a short network interruption
+    must not permanently mark a correctly provisioned customer domain as failed.
+    Authentication/permission and other HTTP responses are returned immediately.
+    """
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(
         API_BASE + path, data=body, method=method,
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=12) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise CloudflareError("cloudflare_api_error:" + str(exc.code)) from exc
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise CloudflareError("cloudflare_api_unavailable") from exc
-    if not result.get("success"):
-        raise CloudflareError("cloudflare_api_rejected_request")
-    return result
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            if not isinstance(result, dict):
+                raise CloudflareError("cloudflare_api_invalid_response")
+            if not result.get("success"):
+                errors = result.get("errors") or []
+                codes = [str(item.get("code")) for item in errors if isinstance(item, dict) and item.get("code") is not None]
+                suffix = ":" + ",".join(codes[:5]) if codes else ""
+                raise CloudflareError("cloudflare_api_rejected_request" + suffix)
+            return result
+        except urllib.error.HTTPError as exc:
+            # A 429 or 5xx may be transient, but do not hide a persistent
+            # permission/configuration failure behind retries.
+            if exc.code != 429 and not 500 <= exc.code <= 599:
+                raise CloudflareError("cloudflare_api_error:" + str(exc.code)) from exc
+            last_error = exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last_error = exc
+        except CloudflareError:
+            raise
+        if attempt < 2:
+            time.sleep(1 if attempt == 0 else 2)
+    if isinstance(last_error, urllib.error.HTTPError):
+        raise CloudflareError("cloudflare_api_error:" + str(last_error.code)) from last_error
+    reason = getattr(last_error, "reason", None)
+    reason_name = type(reason).__name__ if reason is not None else type(last_error).__name__
+    raise CloudflareError("cloudflare_api_unavailable:" + reason_name) from last_error
 
 
 def list_zone_records(zone_id: str, name: str | None = None) -> list[dict[str, Any]]:
