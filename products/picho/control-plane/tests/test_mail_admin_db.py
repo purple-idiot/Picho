@@ -83,6 +83,39 @@ class MailboxDatabaseTests(unittest.TestCase):
                 )
                 self.assertEqual(c.fetchone()["status"], "verified")
 
+    def test_active_hosting_connection_is_reconciled_into_mail_inventory_idempotently(self):
+        hostname = "auto-mail-" + self.tenant.hex[:8] + ".test"
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    """INSERT INTO picho_domain_connections
+                       (id,tenant_id,hostname,connection_type,status)
+                       VALUES(%s,%s,%s,'ns','active')""",
+                    (uuid4(), self.tenant, hostname),
+                )
+
+        first = self.client.get("/api/v1/customer/mail/domains", headers=self.headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        matching = [row for row in first.json() if row["domain_name"] == hostname]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]["status"], "verified")
+        self.assertEqual(matching[0]["dns_status"], "unchecked")
+
+        second = self.client.get("/api/v1/customer/mail/domains", headers=self.headers)
+        self.assertEqual(second.status_code, 200, second.text)
+        matching_again = [row for row in second.json() if row["domain_name"] == hostname]
+        self.assertEqual(len(matching_again), 1)
+        self.assertEqual(matching_again[0]["id"], matching[0]["id"])
+
+        blocked = self.client.post(
+            f"/api/v1/customer/mail/domains/{matching[0]['id']}/mailboxes",
+            headers=self.headers,
+            json={"local_part": "info", "password": "correct-horse-battery-staple",
+                  "quota_bytes": 10485760},
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(blocked.json()["detail"], "mail_domain_dns_not_ready")
+
     def test_domain_mailbox_alias_lifecycle_and_tenant_isolation(self):
         domain = self.client.post("/api/v1/customer/mail/domains",headers=self.headers,
             json={"domain_name":"example-"+self.tenant.hex[:8]+".test"})
