@@ -81,6 +81,22 @@ jobs:
           SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
           SELECT 'AXRA_CUSTOMER_ROWS=' || count(*) FROM picho_customers WHERE lower(email)='axra-mail-test@picho.invalid';
           SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
+          SELECT 'AXRA_TENANT_AND_SITES=' || coalesce(json_agg(json_build_object(
+            'tenant_id',t.id,'tenant_name',t.name,'tenant_slug',t.slug,
+            'site_id',s.id,'site_name',s.name,'site_slug',s.slug,'site_status',s.status,
+            'selected_release_id',s.selected_release_id,'published_release_id',s.published_release_id,
+            'release_id',r.id,'original_filename',r.original_filename,'storage_key',r.storage_key,
+            'sha256',r.sha256,'size_bytes',r.size_bytes,'release_status',r.status,
+            'publish_status',r.publish_status,'published_at',r.published_at
+          ))::text,'[]')
+          FROM picho_domain_connections dc
+          JOIN picho_tenants t ON t.id=dc.tenant_id
+          LEFT JOIN picho_sites s ON s.tenant_id=t.id
+          LEFT JOIN picho_site_releases r ON r.site_id=s.id
+          WHERE lower(dc.hostname)='axra.co.in';
+          SELECT 'AXRA_VERIFIED_DOMAIN_MAPPING=' || coalesce(json_agg(json_build_object(
+            'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,'status',status,'verified_at',verified_at
+          ))::text,'[]') FROM picho_domains WHERE lower(hostname)='axra.co.in';
           ROLLBACK;
           SQL
           docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
@@ -175,6 +191,22 @@ jobs:
           except Exception as error:
               print("AXRA_PARENT_RDAP_ERROR=" + type(error).__name__)
               print("AXRA_PARENT_DELEGATION_VERIFIED=no")
+          PY
+          python3 - <<'PY'
+          import json, urllib.request
+          for host in ("axra.co.in", "www.axra.co.in"):
+              request = urllib.request.Request("https://" + host + "/", headers={"User-Agent": "Picho-Axra-ReadOnly-Verification/1.0"})
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      body = response.read(4096)
+                      print("AXRA_HTTPS_" + host.upper().replace('.', '_') + "=" + json.dumps({
+                          "status": response.status,
+                          "final_url": response.geturl(),
+                          "content_type": response.headers.get("Content-Type"),
+                          "body_prefix": body.decode("utf-8", "replace")[:500],
+                      }, sort_keys=True))
+              except Exception as error:
+                  print("AXRA_HTTPS_" + host.upper().replace('.', '_') + "_ERROR=" + type(error).__name__ + ":" + str(error)[:180])
           PY
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
