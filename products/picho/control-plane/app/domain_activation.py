@@ -137,7 +137,15 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
             str(zone.get("status") or ""), assigned, observed, authoritative
         )
     except cloudflare_dns.CloudflareError as exc:
-        status, error = "failed", str(exc)[:240]
+        # A temporary API transport, rate-limit, or server error is not
+        # evidence that the zone or delegation is invalid. Keep the connection
+        # retryable and preserve its assigned zone, nameservers and site intent.
+        status = (
+            "awaiting_nameserver_delegation"
+            if cloudflare_dns.is_retryable_api_error(exc)
+            else "failed"
+        )
+        error = str(exc)[:240]
         observed = []
         authoritative = False
     except Exception:
