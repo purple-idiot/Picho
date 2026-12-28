@@ -1,0 +1,77 @@
+name: Picho — Axra domain lifecycle provision
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-DOMAIN-PROVISION-REQUEST"
+      - ".github/workflows/picho-axra-domain-provision.yml"
+
+concurrency:
+  group: picho-axra-domain-lifecycle
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Provision Axra through Picho domain lifecycle
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          from uuid import UUID
+          from app.domain_connections import provision_ns_domain_connection
+          connection_id = UUID("4998ee27-6bc6-45bb-aa85-cf38881dce8b")
+          result = provision_ns_domain_connection(connection_id)
+          if result is None or result.get("_http_error"):
+              raise SystemExit("axra_domain_provision_failed")
+          if result.get("hostname") != "axra.co.in" or result.get("connection_type") != "ns":
+              raise SystemExit("axra_domain_identity_mismatch")
+          if result.get("status") != "awaiting_nameserver_delegation":
+              raise SystemExit("axra_domain_not_waiting_for_delegation")
+          if result.get("provider_name") != "cloudflare" or not result.get("provider_zone_id"):
+              raise SystemExit("axra_cloudflare_zone_not_attached")
+          nameservers = result.get("nameservers") or []
+          if len(nameservers) < 2:
+              raise SystemExit("axra_nameservers_missing")
+          print("AXRA_DOMAIN_PROVISION=success")
+          print("AXRA_DOMAIN_STATUS=" + result["status"])
+          print("AXRA_PROVIDER=cloudflare")
+          print("AXRA_ZONE_ID=" + result["provider_zone_id"])
+          print("AXRA_NAMESERVERS_COUNT=" + str(len(nameservers)))
+          PY
+          REMOTE
