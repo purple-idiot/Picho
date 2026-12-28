@@ -74,13 +74,13 @@ def create_domain_connection(
                 )
                 if cursor.fetchone() is None:
                     raise LookupError("site_not_found")
-            # Legacy website/mail ownership remains a hard conflict.
+            # picho_domains is an internal verified-hostname projection created
+            # only after this connection activates. It is not a registration
+            # source and must never block the domain-connections lifecycle.
+            # Mail-domain ownership remains separate and is still a hard conflict.
             cursor.execute(
-                """SELECT 1 FROM picho_domains WHERE hostname=%s
-                   UNION ALL
-                   SELECT 1 FROM picho_mail_domains WHERE domain_name=%s
-                   LIMIT 1""",
-                (domain, domain),
+                """SELECT 1 FROM picho_mail_domains WHERE domain_name=%s LIMIT 1""",
+                (domain,),
             )
             if cursor.fetchone() is not None:
                 raise ValueError("domain_already_registered")
