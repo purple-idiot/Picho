@@ -77,7 +77,7 @@ class DomainConnectionApiTests(unittest.TestCase):
         self.assertFalse(response.json()["picho_dns_writes"])
         instructions.assert_called_once_with(self.tenant_id, connection_id)
 
-    @patch("app.domain_connections.verify_txt_domain_connection")
+    @patch("app.domain_connections.verify_domain_connection")
     def test_customer_can_request_external_txt_verification(self, verify):
         connection_id = uuid4()
         verify.return_value = {
@@ -396,3 +396,73 @@ class DomainConnectionReactivationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "existing_cloudflare_zone_requires_ns_mode"):
                 create_domain_connection(tenant_id, "example.test", "txt")
 
+
+
+class TypeAwareDomainVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.validation = patch("app.auth.validate_session")
+        self.validation.start()
+        self.client = TestClient(app)
+        self.tenant_id = str(uuid4())
+        token = issue_access_token(
+            "customer@example.test", "customer",
+            "test-only-secret-with-at-least-32-bytes", tenant_id=self.tenant_id,
+        )
+        self.headers = {"Authorization": "Bearer " + token}
+
+    def tearDown(self):
+        self.client.close()
+        self.validation.stop()
+
+    def _connection_type(self, connection_type):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {"connection_type": connection_type}
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        return connection
+
+    @patch("app.domain_connections.verify_txt_domain_connection")
+    @patch("app.domain_connections._connect")
+    def test_dispatches_txt_connection_to_txt_challenge(self, connect, verify_txt):
+        from app.domain_connections import verify_domain_connection
+        connection_id = uuid4()
+        connect.return_value = self._connection_type("txt")
+        expected = {"id": str(connection_id), "connection_type": "txt", "verified": True}
+        verify_txt.return_value = expected
+        self.assertEqual(verify_domain_connection(self.tenant_id, connection_id), expected)
+        verify_txt.assert_called_once_with(self.tenant_id, connection_id)
+
+    @patch("app.domain_activation.check_domain_activation")
+    @patch("app.domain_connections._connect")
+    def test_dispatches_ns_connection_to_nameserver_activation(self, connect, check_ns):
+        from app.domain_connections import verify_domain_connection
+        connection_id = uuid4()
+        connect.return_value = self._connection_type("ns")
+        expected = {"id": str(connection_id), "status": "active", "authoritative_soa": True}
+        check_ns.return_value = expected
+        self.assertEqual(verify_domain_connection(self.tenant_id, connection_id), expected)
+        check_ns.assert_called_once_with(connection_id, self.tenant_id)
+
+    @patch("app.domain_connections.verify_domain_connection")
+    def test_shared_verify_endpoint_dispatches_ns_connection(self, verify):
+        connection_id = uuid4()
+        verify.return_value = {
+            "id": str(connection_id), "hostname": "example.test",
+            "status": "active", "authoritative_soa": True,
+        }
+        response = self.client.post(
+            f"/api/v1/customer/domain-connections/{connection_id}/verify",
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "active")
+        verify.assert_called_once_with(self.tenant_id, connection_id)
+
+    @patch("app.domain_connections._connect")
+    def test_shared_verify_endpoint_returns_not_found_for_unknown_connection(self, connect):
+        from app.domain_connections import verify_domain_connection
+        connection = self._connection_type("txt")
+        connection.cursor.return_value.fetchone.return_value = None
+        connect.return_value = connection
+        self.assertIsNone(verify_domain_connection(self.tenant_id, uuid4()))
