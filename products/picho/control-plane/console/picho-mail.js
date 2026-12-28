@@ -33,7 +33,7 @@
       if(!isCurrent())return;
       const mailboxEligibleDomains=domains.filter(d=>["verified","active"].includes(d.status));
       const domainOptions=mailboxEligibleDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+' · Mail DNS: '+esc(d.dns_status||"unchecked")+'</option>').join("");
-      const verifiedHostingDomains=hostingDomains.filter(d=>d.status==="verified");
+      const verifiedHostingDomains=[...new Map([...hostingDomains.filter(d=>d.status==="verified").map(d=>[String(d.hostname).toLowerCase(),{hostname:d.hostname}]),...domainConnections.filter(d=>d.status==="active").map(d=>[String(d.hostname).toLowerCase(),{hostname:d.hostname}])]).values()];
       const connectionByHostname=new Map(domainConnections.map(d=>[String(d.hostname).toLowerCase(),d.connection_type]));
       const brevoByDomain=new Map(brevoStatuses.map(d=>[String(d.domain_name).toLowerCase(),d]));
       const hostingDomainOptions=verifiedHostingDomains.map(d=>'<option value="'+esc(d.hostname)+'">'+esc(d.hostname)+'</option>').join("");
