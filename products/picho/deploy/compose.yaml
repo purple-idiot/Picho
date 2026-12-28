@@ -144,8 +144,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      mail-adapter:
-        condition: service_healthy
     networks:
       - picho_data
       - picho_mail
@@ -156,6 +154,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # This worker starts independently of adapter readiness so domain_setup
+    # can orchestrate Brevo while adapter-specific jobs remain retryable.
     # This is a queue worker, not a Dovecot daemon or HTTP server.
     # Disable the inherited API-image health check; runtime is verified
     # through worker logs and queue/database diagnostics.
@@ -299,7 +299,7 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      PICHO_MAIL_PROVISIONER_TOKEN: ${PICHO_MAIL_PROVISIONER_TOKEN:?Set PICHO_MAIL_PROVISIONER_TOKEN in deploy/.env}
+      PICHO_MAIL_PROVISIONER_TOKEN: ${PICHO_MAIL_PROVISIONER_TOKEN:-}
       PICHO_MAIL_MAP_ROOT: /var/lib/picho-mail/maps
       PICHO_MAIL_ADAPTER_STATE: /var/lib/picho-mail/state/adapter.sqlite3
       PICHO_MAIL_DKIM_ROOT: /var/lib/picho-mail/dkim
