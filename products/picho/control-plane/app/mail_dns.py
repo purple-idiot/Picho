@@ -254,11 +254,20 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                 raise HTTPException(409, "customer_spf_policy_not_configured")
 
             try:
-                zone = cloudflare_dns.zone_status()
+                cur.execute(
+                    """SELECT provider_name,provider_zone_id,hostname,connection_type,status
+                       FROM picho_domain_connections
+                       WHERE tenant_id=%s AND hostname=%s""",
+                    (who["tenant_id"], domain["domain_name"]),
+                )
+                connection = cur.fetchone()
+                if not connection or connection["connection_type"] != "ns" or connection["provider_name"] != "cloudflare" or not connection["provider_zone_id"]:
+                    raise HTTPException(409, "customer_cloudflare_zone_not_assigned")
+                zone_id = str(connection["provider_zone_id"])
+                zone = cloudflare_dns._zone_request("GET", zone_id).get("result") or {}
                 name = domain["domain_name"].rstrip(".").lower()
-                zone_name = str(zone.get("name", "")).rstrip(".").lower()
-                if zone.get("status") != "active" or not zone_name or (name != zone_name and not name.endswith("." + zone_name)):
-                    raise HTTPException(409, "customer_domain_not_in_configured_cloudflare_zone")
+                if str(zone.get("id") or "") != zone_id or str(zone.get("name") or "").rstrip(".").lower() != name or zone.get("status") != "active":
+                    raise HTTPException(409, "customer_cloudflare_zone_identity_mismatch")
                 mail_host = _mail_hostname()
                 if not mail_host:
                     raise HTTPException(503, "mail_hostname_not_configured")
@@ -269,7 +278,7 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                     {"type": "TXT", "name": domain["dkim_selector"] + "._domainkey." + name,
                      "content": "v=DKIM1; k=rsa; p=" + domain["dkim_public_key"], "proxied": False},
                 ]
-                published = [cloudflare_dns.create_record(item) for item in initial]
+                published = [cloudflare_dns.create_zone_record(zone_id, item) for item in initial]
             except cloudflare_dns.CloudflareError as exc:
                 detail = str(exc)
                 status = 409 if "conflict" in detail else 503
@@ -363,8 +372,13 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT domain_name, status, dkim_selector, dkim_public_key
-                   FROM picho_mail_domains WHERE id=%s AND tenant_id=%s""",
+                """SELECT m.domain_name, m.status, m.dkim_selector, m.dkim_public_key,
+                          c.provider_zone_id, c.provider_name, c.hostname AS connection_hostname,
+                          c.connection_type, c.status AS connection_status
+                   FROM picho_mail_domains m
+                   LEFT JOIN picho_domain_connections c
+                     ON c.tenant_id=m.tenant_id AND c.hostname=m.domain_name
+                   WHERE m.id=%s AND m.tenant_id=%s""",
                 (domain_id, who["tenant_id"]),
             )
             domain = cur.fetchone()
@@ -394,6 +408,30 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
                     )
                     ownership_source = "existing_picho_domain_verification"
                     domain["status"] = "verified"
+    # Read the exact assigned Cloudflare zone as well as public DNS. The API
+    # view proves publication; public DNS remains the readiness gate.
+    provider_records = []
+    provider_error = None
+    zone_id = str(domain.get("provider_zone_id") or "").strip()
+    if domain.get("connection_type") == "ns" and domain.get("provider_name") == "cloudflare" and zone_id:
+        try:
+            zone = cloudflare_dns._zone_request("GET", zone_id).get("result") or {}
+            if str(zone.get("name") or "").rstrip(".").lower() != name:
+                raise cloudflare_dns.CloudflareError("cloudflare_zone_hostname_mismatch")
+            provider_records = cloudflare_dns.list_zone_records(zone_id)
+        except cloudflare_dns.CloudflareError as exc:
+            provider_error = str(exc)
+    else:
+        provider_error = "cloudflare_zone_not_assigned_to_domain"
+
+    def provider_values(record_type: str, owner: str) -> list[str]:
+        return [
+            str(item.get("content") or "").strip()
+            for item in provider_records
+            if str(item.get("type") or "").upper() == record_type
+            and str(item.get("name") or "").rstrip(".").lower() == owner
+        ]
+
     mx_values = []
     try:
         mx_values = sorted({
@@ -410,8 +448,17 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
     expected_public_key = (domain["dkim_public_key"] or "").replace(" ", "")
     dkim = [value for value in dkim_records if dkim_txt_matches(value, expected_public_key)]
     expected_mx = _mail_hostname()
+    cloudflare_view = {
+        "available": provider_error is None,
+        "error": provider_error,
+        "mx": provider_values("MX", name),
+        "spf": [v for v in provider_values("TXT", name) if v.lower().startswith("v=spf1")],
+        "dkim": [v for v in provider_values("TXT", selector + "._domainkey." + name) if dkim_txt_matches(v, expected_public_key)],
+        "dmarc": [v for v in provider_values("TXT", "_dmarc." + name) if v.lower().startswith("v=dmarc1")],
+    }
 
     checks = {
+        "cloudflare": cloudflare_view,
         "ownership": {
             "ok": domain["status"] in ("verified", "active"),
             "detail": "Domain ownership TXT challenge",
