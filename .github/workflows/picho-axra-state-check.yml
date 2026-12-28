@@ -63,6 +63,7 @@ jobs:
             'id',id,'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,
             'connection_type',connection_type,'status',status,'provider_name',provider_name,
             'provider_zone_id',provider_zone_id,'nameservers',nameservers,
+            'activation_error',activation_error,'activation_checked_at',activation_checked_at,'activation_attempts',activation_attempts,
             'provisioned_at',provisioned_at,'provisioning_attempts',provisioning_attempts,
             'created_at',created_at,'updated_at',updated_at
           ))::text,'[]') FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
@@ -210,11 +211,11 @@ jobs:
               query = urllib.parse.urlencode({"name": domain, "account.id": account, "per_page": 50})
               zones = [z for z in get("/zones?" + query) if z.get("name", "").lower() == domain]
               for zone in zones:
-                  q = urllib.parse.urlencode({"type": "A", "per_page": 100})
+                  q = urllib.parse.urlencode({"per_page": 100})
                   records = get("/zones/" + urllib.parse.quote(zone["id"], safe="") + "/dns_records?" + q)
                   print("AXRA_CLOUDFLARE_A_RECORDS=" + json.dumps([
                       {"name": r.get("name"), "content": r.get("content"), "proxied": r.get("proxied"), "ttl": r.get("ttl")}
-                      for r in records if r.get("name", "").lower() in expected
+                      for r in records if r.get("name", "").lower() in expected and str(r.get("type", "")).upper() in {"A", "AAAA", "CNAME"}
                   ], sort_keys=True))
               if not zones:
                   print("AXRA_CLOUDFLARE_A_RECORDS=[]")
@@ -234,6 +235,22 @@ jobs:
                       }, sort_keys=True))
                   except Exception as error:
                       print("AXRA_PUBLIC_A_" + resolver.upper() + "_" + host.upper().replace(".", "_") + "_ERROR=" + type(error).__name__)
+          PY
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          import json, os, socket
+          from urllib.parse import urlsplit
+          value = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
+          parsed = urlsplit(value)
+          host = parsed.hostname or ""
+          print("PICHO_PUBLIC_BASE_URL_SCHEME=" + (parsed.scheme or "missing"))
+          print("PICHO_PUBLIC_BASE_URL_HOST=" + (host or "missing"))
+          print("PICHO_AUTO_WEBSITE_DNS_ENABLED=" + os.getenv("PICHO_AUTO_WEBSITE_DNS_ENABLED", "false").strip().lower())
+          if host:
+              try:
+                  addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
+                  print("PICHO_PUBLIC_BASE_URL_ADDRESSES=" + json.dumps(addresses))
+              except Exception as error:
+                  print("PICHO_PUBLIC_BASE_URL_DNS_ERROR=" + type(error).__name__)
           PY
           python3 - <<'PY'
           import json, urllib.request
