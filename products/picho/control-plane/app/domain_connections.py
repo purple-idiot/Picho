@@ -304,6 +304,36 @@ def get_txt_domain_dns_instructions(
     }
 
 
+def verify_domain_connection(
+    tenant_id: str, connection_id: UUID
+) -> dict[str, Any] | None:
+    """Dispatch verification using the persisted connection type.
+
+    NS connections use the Cloudflare nameserver/authoritative-DNS activation
+    checker. TXT connections use the external ownership challenge. The caller
+    never chooses the verification mode.
+    """
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT connection_type FROM picho_domain_connections
+                   WHERE tenant_id=%s AND id=%s""",
+                (tenant_id, str(connection_id)),
+            )
+            row = cursor.fetchone()
+    if row is None:
+        return None
+    connection_type = row["connection_type"]
+    if connection_type == "txt":
+        return verify_txt_domain_connection(tenant_id, connection_id)
+    if connection_type == "ns":
+        # Local import avoids a module cycle: domain_activation owns the NS
+        # checker while this module owns the shared customer API.
+        from app.domain_activation import check_domain_activation
+        return check_domain_activation(connection_id, tenant_id)
+    raise ValueError("unsupported_domain_connection_type")
+
+
 def verify_txt_domain_connection(
     tenant_id: str, connection_id: UUID
 ) -> dict[str, Any] | None:
@@ -406,7 +436,7 @@ def customer_verify_txt_domain_connection(
     identity: dict = Depends(_customer_identity),
 ) -> dict[str, object]:
     try:
-        result = verify_txt_domain_connection(identity["tenant_id"], connection_id)
+        result = verify_domain_connection(identity["tenant_id"], connection_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
