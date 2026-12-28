@@ -131,9 +131,7 @@
       e.preventDefault();const feedback=document.getElementById("dc-feedback");feedback.textContent="Registering domain connection…";
       try{const result=await api("/api/v1/customer/domain-connections",{method:"POST",body:JSON.stringify({hostname:document.getElementById("dc-hostname").value,connection_type:document.querySelector('input[name="dc-type"]:checked').value,site_id:document.getElementById("dc-site").value||null})});
         if(result.connection_type==="txt"){notify("Domain registered. Publish the ownership TXT challenge, then verify it.");await customerDomains();return;}
-        feedback.textContent="Domain registered. Creating its dedicated Cloudflare zone and retrieving your nameservers…";
-        try{await api("/api/v1/customer/domain-connections/"+encodeURIComponent(result.id)+"/provision-zone",{method:"POST"});notify("Nameservers are ready. Replace your registrar nameservers with the two values shown, then verify delegation.");}
-        catch(provisionError){notify("Picho is still preparing your domain setup. Please retry shortly.",true);}
+        notify("Domain registered. Select Get Picho nameservers to provision its DNS zone.");
         await customerDomains();
       }catch(err){feedback.textContent=err.message;}
     }
