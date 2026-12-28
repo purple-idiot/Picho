@@ -203,6 +203,26 @@ def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tupl
             }]
         return "instructions_required", results
 
+    # Confirm the assigned zone is the exact customer domain before any
+    # Brevo TXT publication. Never rely on the process-wide anchor zone.
+    try:
+        zone = cloudflare_dns._zone_request(
+            "GET", str(context["provider_zone_id"])
+        ).get("result") or {}
+        if (
+            str(zone.get("id") or "") != str(context["provider_zone_id"])
+            or str(zone.get("name") or "").rstrip(".").lower() != domain_name
+            or zone.get("status") != "active"
+        ):
+            raise cloudflare_dns.CloudflareError("cloudflare_zone_identity_mismatch")
+    except cloudflare_dns.CloudflareError as exc:
+        return "conflict", [{
+            "type": "TXT",
+            "name": domain_name,
+            "publication_status": "conflict_requires_review",
+            "error_code": str(exc),
+        }]
+
     results: list[dict[str, Any]] = []
     has_conflict = False
     for record in other_records:
