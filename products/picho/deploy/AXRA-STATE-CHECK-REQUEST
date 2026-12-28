@@ -12,3 +12,5 @@ After failed cleanup: report exact Axra domain-connection row including tenant_i
 Immediate post-deployment verification: inspect Axra database/domain/provider state, verify public NS delegation, and verify HTTPS response/content routing for axra.co.in and www.axra.co.in. Read-only only; no DNS or customer data changes.
 A-record verification requested after deployment 7e65a2f.
 Inspect activation error and configured website origin before routing.
+
+Post-deployment read-only verification after release a2c3c8c: inspect exact AXRA domain connection activation state, verified domain mapping/site_id, public NS and A/AAAA/CNAME answers, and HTTPS content routing for apex and www. Do not mutate database, DNS, customer records, or provider resources.
