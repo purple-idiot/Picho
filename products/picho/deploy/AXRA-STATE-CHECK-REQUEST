@@ -5,3 +5,5 @@ Post-provision verification: report exact Axra connection status, provider zone 
 Verify public Axra NS delegation via Google Public DNS and Cloudflare DNS-over-HTTPS; compare exact assigned nameservers. Read-only.
 
 Post-deployment verification of the shared TXT/NS domain-connection dispatcher. Read-only check first; do not create or alter customer/domain/DNS resources.
+
+Axra mail-to-mail preflight: inspect exact Axra tenant_id 4ce12a14-fa08-404f-b6f6-58b171aac852, associated customer membership, site/domain rows, mail-domain rows, mailbox rows and provisioning jobs. Read-only only. Do not create resources, publish DNS, or touch apsire.co.in.
