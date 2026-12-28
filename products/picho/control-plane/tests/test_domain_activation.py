@@ -140,6 +140,50 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         self.assertIn("ON CONFLICT(hostname) DO NOTHING", hosting_insert.args[0])
         self.assertEqual(hosting_insert.args[1][2], str(site_id))
 
+    def test_active_ns_domain_auto_associates_only_single_eligible_site(self):
+        from unittest.mock import MagicMock, patch
+        from uuid import uuid4
+        from app.domain_activation import check_domain_activation
+
+        connection_id, tenant_id, site_id = uuid4(), str(uuid4()), str(uuid4())
+        read_cursor = MagicMock()
+        read_cursor.fetchone.return_value = {
+            "id": connection_id, "tenant_id": tenant_id, "site_id": None,
+            "hostname": "axra.example", "connection_type": "ns",
+            "status": "awaiting_nameserver_delegation", "provider_name": "cloudflare",
+            "provider_zone_id": "zone-1", "nameservers": ["ns1.example", "ns2.example"],
+        }
+        write_cursor = MagicMock()
+        write_cursor.fetchone.side_effect = [
+            {"id": connection_id, "tenant_id": tenant_id, "hostname": "axra.example",
+             "connection_type": "ns"},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
+            {"status": "active", "published_release_id": "release-1"},
+        ]
+        write_cursor.fetchall.return_value = [{"id": site_id}]
+        read_db = MagicMock()
+        read_db.__enter__.return_value = read_db
+        read_db.cursor.return_value.__enter__.return_value = read_cursor
+        write_db = MagicMock()
+        write_db.__enter__.return_value = write_db
+        write_db.cursor.return_value.__enter__.return_value = write_cursor
+
+        with patch("app.domain_activation.connect", side_effect=[read_db, write_db]), \
+             patch("app.domain_activation.cloudflare_dns._zone_request",
+                   return_value={"result": {"status": "active"}}), \
+             patch("app.domain_activation.public_nameservers",
+                   return_value=["ns1.example", "ns2.example"]), \
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True):
+            result = check_domain_activation(connection_id, tenant_id)
+
+        self.assertEqual(result["hosting_status"], "ready")
+        statements = [call.args[0] for call in write_cursor.execute.call_args_list]
+        self.assertTrue(any("UPDATE picho_domain_connections SET site_id=%s" in sql
+                            for sql in statements))
+        mapping_call = next(call for call in write_cursor.execute.call_args_list
+                            if "INSERT INTO picho_domains" in call.args[0])
+        self.assertEqual(mapping_call.args[1][2], str(site_id))
+
     def test_active_ns_domain_without_site_is_reported_as_unassigned(self):
         from unittest.mock import MagicMock, patch
         from uuid import uuid4
