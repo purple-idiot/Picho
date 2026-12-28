@@ -28,6 +28,33 @@ class DomainConnectionApiTests(unittest.TestCase):
         self.client.close()
         self.validation.stop()
 
+    @patch("app.domain_connections._connect")
+    def test_internal_website_mapping_does_not_block_domain_connection_registration(self, connect):
+        connection_id = uuid4()
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            None,  # no independently registered mail domain
+            None,  # no existing domain connection
+            {
+                "id": str(connection_id),
+                "tenant_id": self.tenant_id,
+                "hostname": "example.com",
+                "connection_type": "ns",
+                "status": "pending_zone_provisioning",
+            },
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connect.return_value = connection
+
+        result = create_domain_connection(self.tenant_id, "example.com", "ns")
+
+        self.assertEqual(result["id"], str(connection_id))
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertTrue(any("picho_mail_domains" in sql for sql in statements))
+        self.assertFalse(any("picho_domains" in sql for sql in statements))
+
     @patch("app.domain_connections.provision_ns_domain_connection")
     @patch("app.domain_connections.create_domain_connection")
     def test_customer_ns_registration_persists_intent_without_provider_side_effects(self, create, provision):
