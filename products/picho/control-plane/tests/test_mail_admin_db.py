@@ -57,6 +57,32 @@ class MailboxDatabaseTests(unittest.TestCase):
                 c.execute("DELETE FROM picho_tenants WHERE id=%s",(self.tenant,))
                 c.execute("DELETE FROM picho_customers WHERE id=%s",(self.customer,))
 
+    def test_active_verified_domain_connection_can_be_registered_for_mail(self):
+        hostname = "connected-" + self.tenant.hex[:8] + ".test"
+        connection_id = uuid4()
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    """INSERT INTO picho_domain_connections
+                       (id,tenant_id,hostname,connection_type,status)
+                       VALUES(%s,%s,%s,'ns','active')""",
+                    (connection_id, self.tenant, hostname),
+                )
+        response = self.client.post(
+            "/api/v1/customer/mail/domains",
+            headers=self.headers,
+            json={"domain_name": hostname},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["status"], "verified")
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    "SELECT status FROM picho_mail_domains WHERE id=%s AND tenant_id=%s",
+                    (response.json()["id"], self.tenant),
+                )
+                self.assertEqual(c.fetchone()["status"], "verified")
+
     def test_domain_mailbox_alias_lifecycle_and_tenant_isolation(self):
         domain = self.client.post("/api/v1/customer/mail/domains",headers=self.headers,
             json={"domain_name":"example-"+self.tenant.hex[:8]+".test"})
