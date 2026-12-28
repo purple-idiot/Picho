@@ -462,7 +462,11 @@ class TypeAwareDomainVerificationTests(unittest.TestCase):
     @patch("app.domain_connections._connect")
     def test_shared_verify_endpoint_returns_not_found_for_unknown_connection(self, connect):
         from app.domain_connections import verify_domain_connection
-        connection = self._connection_type("txt")
-        connection.cursor.return_value.fetchone.return_value = None
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchone.return_value = None
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value = cursor
         connect.return_value = connection
         self.assertIsNone(verify_domain_connection(self.tenant_id, uuid4()))
