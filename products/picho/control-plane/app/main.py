@@ -123,14 +123,6 @@ class CloudflareDnsRecordRequest(BaseModel):
     priority: int | None = Field(default=None, ge=0, le=65535)
 
 
-class DomainRequest(BaseModel):
-    site_id: UUID | None = None
-    hostname: str = Field(min_length=3, max_length=253)
-
-class DomainUpdateRequest(BaseModel):
-    site_id: UUID
-
-
 class SiteRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
@@ -482,80 +474,6 @@ def customer_workspace(identity: dict = Depends(customer_identity)) -> dict[str,
         raise HTTPException(status_code=404, detail="workspace_not_found")
     return workspace
 
-@app.post("/api/v1/customer/domains", status_code=201, tags=["customer domains"])
-def customer_add_domain(request: DomainRequest, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    try:
-        return create_domain(identity["tenant_id"], request.site_id, request.hostname)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail="site_not_found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except psycopg.errors.UniqueViolation as exc:
-        raise HTTPException(status_code=409, detail="domain_already_registered") from exc
-
-
-@app.get("/api/v1/customer/domains", tags=["customer domains"])
-def customer_list_domains(identity: dict = Depends(customer_identity)) -> list[dict[str, object]]:
-    return list_domains(identity["tenant_id"])
-
-
-@app.post("/api/v1/customer/domains/{domain_id}/verify", tags=["customer domains"])
-def customer_verify_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    result = verify_domain(identity["tenant_id"], domain_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="domain_not_found")
-    return result
-
-
-@app.post("/api/v1/customer/domains/{domain_id}/regenerate-token", tags=["customer domains"])
-def customer_regenerate_domain_token(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    result = regenerate_domain_token(identity["tenant_id"], domain_id, identity["sub"])
-    if result is None:
-        raise HTTPException(status_code=404, detail="pending_domain_not_found")
-    return result
-
-
-@app.delete("/api/v1/customer/domains/{domain_id}", tags=["customer domains"])
-def customer_delete_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    if not delete_pending_domain(identity["tenant_id"], domain_id, identity["sub"]):
-        raise HTTPException(status_code=409, detail="domain_not_found_or_already_verified")
-    return {"deleted": True, "domain_id": str(domain_id)}
-
-@app.patch("/api/v1/customer/domains/{domain_id}", tags=["customer domains"])
-def customer_reassign_domain(domain_id: UUID, request: DomainUpdateRequest,
-                             identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    try:
-        result = reassign_customer_domain(identity["tenant_id"], domain_id, request.site_id, identity["sub"])
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail="site_not_found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if result is None:
-        raise HTTPException(status_code=404, detail="domain_not_found")
-    return result
-
-
-@app.post("/api/v1/customer/domains/{domain_id}/disable", tags=["customer domains"])
-def customer_disable_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    result = disable_customer_domain(identity["tenant_id"], domain_id, identity["sub"])
-    if result is None:
-        raise HTTPException(status_code=409, detail="verified_domain_not_found_or_already_disabled")
-    return result
-
-
-@app.delete("/api/v1/customer/domains/{domain_id}/disabled", tags=["customer domains"])
-def customer_delete_disabled_domain(domain_id: UUID, identity: dict = Depends(customer_identity)) -> dict[str, object]:
-    if not delete_disabled_domain(identity["tenant_id"], domain_id, identity["sub"]):
-        raise HTTPException(status_code=409, detail="domain_must_be_disabled_before_deletion")
-    return {"deleted": True, "domain_id": str(domain_id)}
-
-
-@app.delete("/api/v1/admin/domains/{domain_id}", tags=["admin"])
-def operator_delete_domain(domain_id: UUID, force: bool = Query(default=False), identity: dict = Depends(operator_identity)) -> dict[str, object]:
-    if not admin_delete_domain(domain_id, actor=identity["sub"], force=force):
-        raise HTTPException(status_code=404, detail="domain_not_found_or_force_required")
-    return {"deleted": True, "domain_id": str(domain_id)}
-
 @app.post("/api/v1/customer/sites/{site_id}/releases", status_code=201, tags=["customer releases"])
 async def customer_upload_release(
     site_id: UUID,
@@ -629,10 +547,6 @@ def customer_rollback_release(
     if result is None:
         raise HTTPException(status_code=404, detail="release_not_found")
     return result
-
-@app.get("/api/v1/admin/domains", tags=["admin"])
-def admin_domains(identity: dict = Depends(operator_identity)) -> list[dict[str, object]]:
-    return list_all_domains()
 
 @app.get("/api/v1/admin/summary", tags=["admin"])
 def admin_summary(identity: dict = Depends(operator_identity)) -> dict[str, int]:
