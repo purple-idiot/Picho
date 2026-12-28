@@ -22,6 +22,8 @@ class DomainActivationWorkerTests(unittest.TestCase):
         self.assertIn("connection_type='ns'", sql)
         self.assertIn("provider_name='cloudflare'", sql)
         self.assertIn("status='awaiting_nameserver_delegation'", sql)
+        self.assertIn("activation_error='cloudflare_zone_not_configured'", sql)
+        self.assertIn("status='failed'", sql)
         self.assertIn("status='active'", sql)
         self.assertIn("NOT EXISTS", sql)
         self.assertIn("picho_domains", sql)
