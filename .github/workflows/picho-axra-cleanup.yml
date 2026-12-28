@@ -34,8 +34,10 @@ jobs:
           set -euo pipefail
           test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
+          test -s ~/.ssh/known_hosts
+          ssh-keygen -l -f ~/.ssh/known_hosts >/dev/null
 
       - name: Delete exact Axra Cloudflare zone and Picho connection
         env:
