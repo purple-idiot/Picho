@@ -230,9 +230,9 @@ def run():
     worker_id=os.getenv("PICHO_MAIL_WORKER_ID") or (socket.gethostname()+"-"+uuid4().hex[:8])
     idle=float(os.getenv("PICHO_MAIL_WORKER_IDLE_SECONDS","3"))
     while True:
-        if not (os.getenv("PICHO_MAIL_PROVISIONER_URL") and os.getenv("PICHO_MAIL_PROVISIONER_TOKEN")):
-            time.sleep(max(5,min(idle,60)))
-            continue
+        # Domain setup jobs also orchestrate Brevo and must run even while the
+        # private mail adapter is not configured. Adapter-specific jobs will
+        # remain retryable in the same durable queue until its credentials exist.
         if not process_one(worker_id):
             time.sleep(max(1,min(idle,30)))
 
