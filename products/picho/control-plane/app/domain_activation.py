@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import hashlib
+from urllib.parse import urlsplit
 import json
 from typing import Any
 from uuid import UUID, uuid4
@@ -171,29 +172,60 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                 # the static-hosting registry when the customer selected a site.
                 # This is a database-only association: it does not write DNS.
                 site_id = domain.get("site_id")
+                # If the customer omitted the optional website selector, safely
+                # attach the domain only when exactly one published active site
+                # exists for the tenant. Never guess when multiple sites qualify.
+                if not site_id:
+                    cur.execute(
+                        """SELECT id FROM picho_sites
+                           WHERE tenant_id=%s AND status='active'
+                             AND published_release_id IS NOT NULL
+                           ORDER BY created_at""",
+                        (str(activated["tenant_id"]),),
+                    )
+                    candidates = cur.fetchall()
+                    if len(candidates) == 1:
+                        site_id = candidates[0]["id"]
+                        cur.execute(
+                            """UPDATE picho_domain_connections SET site_id=%s,updated_at=NOW()
+                               WHERE id=%s AND tenant_id=%s AND site_id IS NULL""",
+                            (str(site_id), str(activated["id"]), str(activated["tenant_id"])),
+                        )
                 if site_id:
                     cur.execute(
                         """INSERT INTO picho_domains
                            (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
                            SELECT %s,%s,%s,%s,%s,'verified',NOW()
                            FROM picho_sites s
-                           WHERE s.id=%s AND s.tenant_id=%s
+                           WHERE s.id=%s AND s.tenant_id=%s AND s.status='active'
+                             AND s.published_release_id IS NOT NULL
                            ON CONFLICT(hostname) DO NOTHING""",
                         (uuid4(), str(activated["tenant_id"]), str(site_id),
                          activated["hostname"], "picho-ns-verified:" + str(activated["id"]),
                          str(site_id), str(activated["tenant_id"])),
                     )
+                    # Do not silently reassign an existing hostname mapping.
+                    cur.execute(
+                        """SELECT tenant_id,site_id,status FROM picho_domains
+                           WHERE hostname=%s""",
+                        (activated["hostname"],),
+                    )
+                    mapping = cur.fetchone()
                     cur.execute(
                         """SELECT status,published_release_id FROM picho_sites
                            WHERE id=%s AND tenant_id=%s""",
                         (str(site_id), str(activated["tenant_id"])),
                     )
                     hosting_site = cur.fetchone()
-                    if hosting_site is None:
+                    if mapping is None or str(mapping["tenant_id"]) != str(activated["tenant_id"]) or str(mapping["site_id"]) != str(site_id):
+                        hosting_status = "domain_mapping_conflict"
+                    elif mapping["status"] != "verified":
+                        hosting_status = "domain_mapping_not_verified"
+                    elif hosting_site is None:
                         hosting_status = "site_unavailable"
                     elif hosting_site["status"] == "suspended":
                         hosting_status = "site_suspended"
-                    elif not hosting_site["published_release_id"]:
+                    elif hosting_site["status"] != "active" or not hosting_site["published_release_id"]:
                         hosting_status = "awaiting_publication"
                     else:
                         hosting_status = "ready"
@@ -211,9 +243,39 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                     (uuid4(), str(activated["tenant_id"]), str(activated["id"]),
                      "picho-domain-setup:" + str(activated["id"]), encoded),
                 )
+    # DNS creation is deliberately opt-in at deployment level. When enabled,
+    # only an absent apex web-routing record is added; customer records are never
+    # replaced, edited, or deleted. Conflicts remain visible for operator review.
+    routing_status = "not_attempted"
+    if (status == "active" and hosting_status == "ready"
+            and os.getenv("PICHO_AUTO_WEBSITE_DNS_ENABLED", "").strip().lower() == "true"):
+        base_url = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
+        try:
+            parsed = urlsplit(base_url)
+            target = (parsed.hostname or "").rstrip(".").lower()
+            if parsed.scheme != "https" or not target or parsed.username or parsed.password or parsed.query or parsed.fragment or target == domain["hostname"]:
+                routing_status = "target_unavailable"
+            else:
+                records = cloudflare_dns.list_zone_records(str(domain["provider_zone_id"]), domain["hostname"])
+                web_records = [r for r in records if str(r.get("type", "")).upper() in {"A", "AAAA", "CNAME"}]
+                exact = [r for r in web_records if str(r.get("type", "")).upper() == "CNAME"
+                         and str(r.get("content", "")).rstrip(".").lower() == target]
+                if exact:
+                    routing_status = "already_configured"
+                elif web_records:
+                    routing_status = "conflict_requires_review"
+                else:
+                    cloudflare_dns.create_zone_record(str(domain["provider_zone_id"]), {
+                        "type": "CNAME", "name": domain["hostname"], "content": target,
+                        "ttl": 1, "proxied": True,
+                    })
+                    routing_status = "created"
+        except cloudflare_dns.CloudflareError:
+            routing_status = "provider_error"
     return {
         "id": str(connection_id),
         "hostname": domain["hostname"],
+        "website_routing_status": routing_status,
         "status": status,
         "provider_status": (zone.get("status") if "zone" in locals() else None),
         "assigned_nameservers": assigned,
