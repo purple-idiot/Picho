@@ -30,7 +30,7 @@ class DomainConnectionApiTests(unittest.TestCase):
 
     @patch("app.domain_connections.provision_ns_domain_connection")
     @patch("app.domain_connections.create_domain_connection")
-    def test_customer_ns_registration_automatically_provisions_cloudflare_zone(self, create, provision):
+    def test_customer_ns_registration_persists_intent_without_provider_side_effects(self, create, provision):
         connection_id = uuid4()
         create.return_value = {"id": str(connection_id), "hostname": "example.com",
                                "connection_type": "ns", "status": "pending_zone_provisioning",
@@ -42,9 +42,9 @@ class DomainConnectionApiTests(unittest.TestCase):
         response = self.client.post("/api/v1/customer/domain-connections",
             headers=self.headers, json={"hostname": "Example.com", "connection_type": "ns"})
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["status"], "awaiting_nameserver_delegation")
+        self.assertEqual(response.json()["status"], "pending_zone_provisioning")
         create.assert_called_once_with(self.tenant_id, "Example.com", "ns", None)
-        provision.assert_called_once_with(connection_id, self.tenant_id)
+        provision.assert_not_called()
 
     @patch("app.domain_connections.create_domain_connection")
     def test_customer_can_register_txt_connection(self, create):
