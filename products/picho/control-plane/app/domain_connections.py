@@ -151,9 +151,20 @@ def customer_create_domain_connection(
     identity: dict = Depends(_customer_identity),
 ) -> dict[str, object]:
     try:
-        return create_domain_connection(
+        domain = create_domain_connection(
             identity["tenant_id"], request.hostname, request.connection_type, request.site_id
         )
+        # NS onboarding immediately provisions/reuses the customer's zone in
+        # Picho's already-configured Cloudflare account. Nameserver delegation
+        # remains a separate activation gate; customers never create accounts.
+        if request.connection_type == "ns":
+            provisioned = provision_ns_domain_connection(UUID(str(domain["id"])), identity["tenant_id"])
+            if provisioned is None:
+                raise HTTPException(status_code=404, detail="domain_connection_not_found")
+            if provisioned.get("_http_error"):
+                raise HTTPException(status_code=503, detail=provisioned["_http_error"])
+            return provisioned
+        return domain
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="site_not_found") from exc
     except ValueError as exc:
