@@ -8,6 +8,7 @@ adapter with that explicit zone ID.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import urllib.error
 import urllib.parse
@@ -15,6 +16,7 @@ import urllib.request
 from typing import Any
 
 API_BASE = "https://api.cloudflare.com/client/v4"
+logger = logging.getLogger(__name__)
 ALLOWED_TYPES = {"A", "AAAA", "CNAME", "TXT", "MX"}
 
 
@@ -205,15 +207,44 @@ def _request_with_token(token: str, method: str, path: str, payload: dict[str, A
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=12) as response:
+        # Match the 20-second budget used by zone provisioning. Activation
+        # must not mark a healthy, already-provisioned zone failed merely
+        # because its API read takes longer than the old 12-second limit.
+        with urllib.request.urlopen(request, timeout=20) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise CloudflareError("cloudflare_api_error:" + str(exc.code)) from exc
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", None)
+        logger.warning(
+            "Cloudflare API transport failure method=%s path=%s reason_type=%s reason=%s",
+            method, path, type(reason).__name__, str(reason)[:160],
+        )
+        raise CloudflareError("cloudflare_api_unavailable") from exc
+    except TimeoutError as exc:
+        logger.warning("Cloudflare API timeout method=%s path=%s", method, path)
+        raise CloudflareError("cloudflare_api_unavailable") from exc
+    except ValueError as exc:
+        logger.warning("Cloudflare API returned invalid JSON method=%s path=%s", method, path)
         raise CloudflareError("cloudflare_api_unavailable") from exc
     if not result.get("success"):
         raise CloudflareError("cloudflare_api_rejected_request")
     return result
+
+
+def is_retryable_api_error(error: BaseException | str) -> bool:
+    """Return true for provider transport, rate-limit, and server-side errors."""
+    message = str(error)
+    if message == "cloudflare_api_unavailable":
+        return True
+    parts = message.split(":")
+    if len(parts) >= 2 and parts[0] == "cloudflare_api_error":
+        try:
+            status = int(parts[1])
+        except ValueError:
+            return False
+        return status == 429 or 500 <= status <= 599
+    return False
 
 
 def list_zone_records(zone_id: str, name: str | None = None) -> list[dict[str, Any]]:
