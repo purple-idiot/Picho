@@ -81,6 +81,35 @@ class CloudflareDnsTests(unittest.TestCase):
         create_payload = json.loads(create_request.data.decode("utf-8"))
         self.assertEqual(create_payload["account"]["id"], "shared-account-id")
 
+    @patch.dict("os.environ", {"PICHO_CLOUDFLARE_API_TOKEN": "test-token"})
+    @patch("app.cloudflare_dns.time.sleep")
+    @patch("app.cloudflare_dns.urllib.request.urlopen")
+    def test_zone_request_retries_transient_transport_failure(self, urlopen, sleep):
+        import json
+        from unittest.mock import Mock
+        good = Mock()
+        good.__enter__ = Mock(return_value=good)
+        good.__exit__ = Mock(return_value=False)
+        good.read.return_value = json.dumps({"success": True, "result": {"status": "active"}}).encode()
+        urlopen.side_effect = [__import__("urllib.error", fromlist=["URLError"]).URLError("temporary DNS failure"), good]
+
+        result = cloudflare_dns._zone_request("GET", "customer-zone-id")
+
+        self.assertEqual(result["result"]["status"], "active")
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertEqual(urlopen.call_args_list[0].kwargs["timeout"], 30)
+
+    @patch.dict("os.environ", {"PICHO_CLOUDFLARE_API_TOKEN": "test-token"})
+    @patch("app.cloudflare_dns.urllib.request.urlopen")
+    def test_zone_request_does_not_retry_permission_failure(self, urlopen):
+        import urllib.error
+        error = urllib.error.HTTPError("https://api.cloudflare.com", 403, "forbidden", {}, None)
+        urlopen.side_effect = error
+        with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "cloudflare_api_error:403"):
+            cloudflare_dns._zone_request("GET", "customer-zone-id")
+        urlopen.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
