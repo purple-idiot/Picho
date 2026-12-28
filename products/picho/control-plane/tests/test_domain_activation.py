@@ -117,11 +117,11 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         write_db.__enter__.return_value = write_db
         write_db.cursor.return_value.__enter__.return_value = write_cursor
 
-        with patch("app.domain_activation.connect", side_effect=[read_db, write_db]), \\
+        with patch("app.domain_activation.connect", side_effect=[read_db, write_db]), \
              patch("app.domain_activation.cloudflare_dns._zone_request",
-                   return_value={"result": {"status": "active"}}), \\
+                   return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
-                   return_value=["ns1.example", "ns2.example"]), \\
+                   return_value=["ns1.example", "ns2.example"]), \
              patch("app.domain_activation.authoritative_soa_seen", return_value=True):
             result = check_domain_activation(connection_id, tenant_id)
 
@@ -157,11 +157,11 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         write_db.__enter__.return_value = write_db
         write_db.cursor.return_value.__enter__.return_value = write_cursor
 
-        with patch("app.domain_activation.connect", side_effect=[read_db, write_db]), \\
+        with patch("app.domain_activation.connect", side_effect=[read_db, write_db]), \
              patch("app.domain_activation.cloudflare_dns._zone_request",
-                   return_value={"result": {"status": "active"}}), \\
+                   return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
-                   return_value=["ns1.example", "ns2.example"]), \\
+                   return_value=["ns1.example", "ns2.example"]), \
              patch("app.domain_activation.authoritative_soa_seen", return_value=True):
             result = check_domain_activation(connection_id, tenant_id)
 
