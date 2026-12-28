@@ -449,6 +449,7 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
     dkim = [value for value in dkim_records if dkim_txt_matches(value, expected_public_key)]
     expected_mx = _mail_hostname()
     cloudflare_view = {
+        "ok": provider_error is None,
         "available": provider_error is None,
         "error": provider_error,
         "mx": provider_values("MX", name),
