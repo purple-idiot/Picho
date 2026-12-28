@@ -137,6 +137,7 @@ class MailApiBoundaryTests(unittest.TestCase):
         self.assertEqual(response.json()["status"], "verified")
         self.assertEqual(connection.cursor_value.calls, 3)
         self.assertIn("picho_domains", connection.cursor_value.queries[0])
+        self.assertIn("picho_domain_connections", connection.cursor_value.queries[0])
         self.assertIn("picho_mail_domains", connection.cursor_value.queries[1])
 
 if __name__ == "__main__":
