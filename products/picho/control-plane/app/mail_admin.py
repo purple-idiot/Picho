@@ -79,8 +79,11 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                 c.execute(
                     """SELECT 1 FROM picho_domains
                        WHERE tenant_id=%s AND hostname=%s AND status='verified'
+                       UNION ALL
+                       SELECT 1 FROM picho_domain_connections
+                       WHERE tenant_id=%s AND hostname=%s AND status='active'
                        LIMIT 1""",
-                    (who["tenant_id"], name),
+                    (who["tenant_id"], name, who["tenant_id"], name),
                 )
                 ownership_verified = c.fetchone() is not None
                 initial_status = "verified" if ownership_verified else "pending"
@@ -92,7 +95,7 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                 )
                 row=c.fetchone()
                 audit(c,who,"domain_created",row["id"],
-                      {"ownership_source":"picho_domain" if ownership_verified else "mail_dns_challenge"})
+                      {"ownership_source":"verified_hosting_domain" if ownership_verified else "mail_dns_challenge"})
                 return record(row)
     except psycopg.errors.UniqueViolation as e: raise HTTPException(409,"mail_domain_already_registered") from e
 
