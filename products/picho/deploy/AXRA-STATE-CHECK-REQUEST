@@ -10,3 +10,4 @@ Axra mail-to-mail preflight: inspect exact Axra tenant_id 4ce12a14-fa08-404f-b6f
 After failed cleanup: report exact Axra domain-connection row including tenant_id, site_id, provider_zone_id and status; report Cloudflare API zone lookup result for exact zone ID, including error status and response error codes/messages only (never tokens). Read-only only.
 
 Immediate post-deployment verification: inspect Axra database/domain/provider state, verify public NS delegation, and verify HTTPS response/content routing for axra.co.in and www.axra.co.in. Read-only only; no DNS or customer data changes.
+A-record verification requested after deployment 7e65a2f.
