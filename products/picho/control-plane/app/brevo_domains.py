@@ -203,6 +203,13 @@ def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tupl
             }]
         return "instructions_required", results
 
+    if len(provider_dmarc) > 1:
+        return "conflict", [{
+            "type": "TXT", "name": dmarc_owner,
+            "publication_status": "conflict_requires_review",
+            "error_code": "dmarc_multiple_provider_records_requires_review",
+        }]
+
     # Confirm the assigned zone is the exact customer domain before any
     # Brevo TXT publication. Never rely on the process-wide anchor zone.
     try:
@@ -217,8 +224,7 @@ def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tupl
             raise cloudflare_dns.CloudflareError("cloudflare_zone_identity_mismatch")
     except cloudflare_dns.CloudflareError as exc:
         return "conflict", [{
-            "type": "TXT",
-            "name": domain_name,
+            "type": "TXT", "name": domain_name,
             "publication_status": "conflict_requires_review",
             "error_code": str(exc),
         }]
