@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   cleanup:
+    name: Delete only the exact Axra zone and connection
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -36,7 +37,7 @@ jobs:
           printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Disable exact Axra connection and retain its history
+      - name: Delete exact Axra Cloudflare zone and Picho connection
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -52,27 +53,61 @@ jobs:
           env_file="$deploy/.env"
           test -f "$env_file" && test ! -L "$env_file"
           test "$(stat -c '%a' "$env_file")" = "600"
+
           db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
           test -n "$db_id"
+
+          # Refuse to proceed unless the exact single connection still matches
+          # the previously inventoried Axra tenant and Cloudflare zone.
+          docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT CASE WHEN count(*)=1
+            AND bool_and(tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852'::uuid)
+            AND bool_and(provider_zone_id='4e076df6b0a446525f770b4efb148006')
+            AND bool_and(lower(hostname)='axra.co.in')
+            THEN 'AXRA_DB_TARGET=exact'
+            ELSE 'AXRA_DB_TARGET=refused'
+          END
+          FROM picho_domain_connections
+          WHERE id='4998ee27-6bc6-45bb-aa85-cf38881dce8b';
+          SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(hostname)='axra.co.in';
+          SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
+          SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
+          ROLLBACK;
+          SQL
+
+          # delete_zone verifies exact zone ID, hostname, configured account,
+          # and refuses the operator anchor zone. No other Cloudflare resource
+          # or DNS zone is addressed by this operation.
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          from app.cloudflare_dns import delete_zone
+          result = delete_zone(
+              "4e076df6b0a446525f770b4efb148006",
+              "axra.co.in",
+          )
+          if result.get("deleted") is not True or result.get("name") != "axra.co.in":
+              raise SystemExit("AXRA_CLOUDFLARE_DELETE=not_confirmed")
+          print("AXRA_CLOUDFLARE_DELETE=success")
+          PY
+
+          # Delete only the exact Axra connection row. No tenant/customer,
+          # plan, audit, shared data, volume, or unrelated domain is touched.
           docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN;
-          WITH changed AS (
-            UPDATE picho_domain_connections
-               SET status='disabled', updated_at=NOW()
+          WITH removed AS (
+            DELETE FROM picho_domain_connections
              WHERE id='4998ee27-6bc6-45bb-aa85-cf38881dce8b'
-               AND lower(hostname)='axra.co.in'
                AND tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852'
-               AND status <> 'active'
-            RETURNING id, hostname, status
+               AND lower(hostname)='axra.co.in'
+               AND provider_zone_id='4e076df6b0a446525f770b4efb148006'
+            RETURNING id
           )
-          SELECT 'AXRA_CONNECTION_DISABLED=' || count(*) FROM changed;
-          SELECT 'AXRA_CONNECTION_RETAINED=' || count(*)
+          SELECT 'AXRA_CONNECTION_ROWS_DELETED=' || count(*) FROM removed;
+          SELECT 'AXRA_CONNECTION_ROWS_REMAINING=' || count(*)
             FROM picho_domain_connections
            WHERE id='4998ee27-6bc6-45bb-aa85-cf38881dce8b'
-             AND lower(hostname)='axra.co.in'
-             AND tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852'
-             AND status='disabled';
+              OR lower(hostname)='axra.co.in';
           COMMIT;
           SQL
-          echo "AXRA_CLEANUP=database-history-preserved"
+          echo "AXRA_CLEANUP=complete"
           REMOTE
