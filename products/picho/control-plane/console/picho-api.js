@@ -131,7 +131,7 @@
     document.getElementById("page-content").innerHTML=
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Choose how to create your website</div><div class="panel-sub">Start with the Purple Idiot framework or bring a website you already built.</div></div></div>'+
       '<div class="grid" style="padding:0 22px 22px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">'+
-      '<div class="panel" style="margin:0"><div class="panel-head"><div><div class="panel-title">Build with Picho</div><div class="panel-sub">Describe your website and build it with Picho.</div></div><span class="status pending">Coming soon</span></div><div style="padding:0 18px 18px"><button class="btn" type="button" disabled aria-disabled="true">Build with Picho</button></div></div>'+
+      '<div class="panel" style="margin:0"><div class="panel-head"><div><div class="panel-title">Build with Picho</div></div><span class="status pending">Coming soon</span></div><div style="padding:0 18px 18px"><button class="btn" type="button" disabled aria-disabled="true">Build with Picho</button></div></div>'+
       '<div class="panel" style="margin:0"><div class="panel-head"><div><div class="panel-title">Upload an existing website</div><div class="panel-sub">Upload your static website as a ZIP archive and publish it through Picho Releases.</div></div></div><div style="padding:0 18px 18px"><button class="btn primary" type="button" data-page="releases">Upload website</button></div></div>'+
       '</div></div>'+
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Create a website project</div><div class="panel-sub">Set up the website workspace that will hold your releases.</div></div></div>'+
