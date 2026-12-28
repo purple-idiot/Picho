@@ -14,3 +14,5 @@ A-record verification requested after deployment 7e65a2f.
 Inspect activation error and configured website origin before routing.
 
 Post-deployment read-only verification after release a2c3c8c: inspect exact AXRA domain connection activation state, verified domain mapping/site_id, public NS and A/AAAA/CNAME answers, and HTTPS content routing for apex and www. Do not mutate database, DNS, customer records, or provider resources.
+
+Read-only post-deploy HTTP 502 diagnosis: inspect Nginx-to-API reachability, loopback /health/live response, and recent redacted Nginx/API logs. No mutations.
