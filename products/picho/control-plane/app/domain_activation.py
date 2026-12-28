@@ -128,29 +128,6 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
     # Bind an unassigned domain connection to the tenant's only eligible
     # published website before the external DNS check. This records intent
     # only; picho_domains is still created exclusively after NS activation.
-    # If zero or multiple sites qualify, leave the association untouched.
-    if not domain.get("site_id"):
-        with connect() as db:
-            with db.cursor() as cur:
-                cur.execute(
-                    """SELECT id FROM picho_sites
-                       WHERE tenant_id=%s AND status='active'
-                         AND published_release_id IS NOT NULL
-                       ORDER BY created_at""",
-                    (str(domain.get("tenant_id") or tenant_id or ""),),
-                )
-                candidates = cur.fetchall()
-                if len(candidates) == 1:
-                    candidate_id = candidates[0]["id"]
-                    cur.execute(
-                        """UPDATE picho_domain_connections SET site_id=%s,updated_at=NOW()
-                           WHERE id=%s AND site_id IS NULL
-                           RETURNING site_id""",
-                        (str(candidate_id), str(connection_id)),
-                    )
-                    attached = cur.fetchone()
-                    if attached:
-                        domain["site_id"] = attached["site_id"]
     try:
         zone_response = cloudflare_dns._zone_request("GET", domain["provider_zone_id"])
         zone = zone_response.get("result") or {}
