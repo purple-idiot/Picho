@@ -45,7 +45,7 @@ jobs:
           set -euo pipefail
           test -n "$VM_HOST" && test -n "$VM_USER"
           port="${VM_PORT:-22}"
-          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" "bash -s -- '$VM_HOST'" <<'REMOTE'
           set -Eeuo pipefail
           cd "$HOME/Picho"
           test "$(git branch --show-current)" = "feature/picho-hosting"
@@ -54,9 +54,9 @@ jobs:
           test -f "$env_file" && test ! -L "$env_file"
           test "$(stat -c '%a' "$env_file")" = "600"
 
-          # Use the VM's authoritative OCI VNIC public IPv4; never infer or guess an origin.
-          metadata="$(curl -fsS --max-time 5 -H 'Authorization: Bearer Oracle' http://169.254.169.254/opc/v2/vnics/)"
-          origin_ip="$(printf '%s' "$metadata" | python3 -c 'import json,ipaddress,sys; v=json.load(sys.stdin); xs=[str(ipaddress.IPv4Address(x["publicIp"])) for x in v if x.get("publicIp")]; assert len(xs)==1, "expected exactly one public IPv4 on VM"; print(xs[0])')"
+          # Use the exact configured VM SSH endpoint only when it is a literal public IPv4.
+          origin_ip="${1:?missing configured VM endpoint}"
+          python3 -c 'import ipaddress,sys; ip=ipaddress.IPv4Address(sys.argv[1]); assert not ip.is_private and not ip.is_loopback and not ip.is_link_local' "$origin_ip"
           echo "AXRA_ORIGIN_IPV4=$origin_ip"
 
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
