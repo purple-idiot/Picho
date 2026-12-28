@@ -24,31 +24,26 @@
     const results = await Promise.allSettled([
       api("/api/v1/customer/workspace"),
       api("/api/v1/customer/sites"),
-      api("/api/v1/customer/domains"),
       api("/api/v1/customer/tickets"),
       api("/api/v1/customer/domain-connections")
     ]);
     if (!isCurrent()) return;
-    const [workspaceResult, sitesResult, domainsResult, ticketsResult, connectionsResult] = results;
+    const [workspaceResult, sitesResult, ticketsResult, connectionsResult] = results;
     const workspace = workspaceResult.status === "fulfilled" ? workspaceResult.value : {};
     const sites = sitesResult.status === "fulfilled" ? sitesResult.value : [];
-    const domains = domainsResult.status === "fulfilled" ? domainsResult.value : [];
     const tickets = ticketsResult.status === "fulfilled" ? ticketsResult.value : [];
     const managedDomains = connectionsResult.status === "fulfilled" ? connectionsResult.value : [];
     const errors = results.filter(x => x.status === "rejected").map(x => x.reason.message);
     const openTickets = tickets.filter(t => !["resolved","closed"].includes(t.status));
-    // Both legacy website-domain verification and the current NS/TXT
-    // connection lifecycle represent the same customer-owned domain inventory.
-    // In the connection model, "active" means ownership/delegation verified.
-    const domainInventory = [...new Map([
-      ...domains.map(d => [String(d.hostname).toLowerCase(), {...d, ownership_status: d.status}]),
-      ...managedDomains.filter(d => d.status === "active").map(d => [
-        String(d.hostname).toLowerCase(),
-        {hostname: d.hostname, site_name: d.site_id ? (sites.find(s => String(s.id) === String(d.site_id))?.name || "Website") : "Not attached",
-         status: "verified", ownership_status: "verified", connection_type: d.connection_type}
-      ])
-    ]).values()];
-    const verifiedDomains = domainInventory.filter(d => d.ownership_status === "verified" || d.status === "verified");
+    // Domain connections are the single customer-facing source of truth.
+    // picho_domains is an internal verified-hostname projection, not a second
+    // registration or verification API.
+    const domainInventory = managedDomains.map(d => ({
+      ...d,
+      site_name: d.site_id ? (sites.find(s => String(s.id) === String(d.site_id))?.name || "Website") : "Not attached",
+      ownership_status: d.status === "active" ? "verified" : d.status
+    }));
+    const verifiedDomains = domainInventory.filter(d => d.status === "active");
     const publicationResults = await Promise.allSettled(sites.map(s => api("/api/v1/customer/sites/" + encodeURIComponent(s.id) + "/publications")));
     if (!isCurrent()) return;
     const liveSites = publicationResults.filter(x => x.status === "fulfilled" && x.value.some(p => p.is_live)).length;
@@ -70,7 +65,7 @@
       (d.connection_type ? ' · ' + esc(d.connection_type.toUpperCase()) : '') +
       '</small></div><span class="status ' + (d.status === "verified" ? "" : "pending") + '">' +
       esc(d.status === "active" ? "verified" : d.status) + '</span></div>').join("") + '</div>' :
-      '<div class="empty"><h3>No domains connected</h3><p>Add a custom domain and verify its DNS ownership.</p><button class="btn" data-customer-page="domains">Connect domain</button></div>';
+      '<div class="empty"><h3>No domains connected</h3><p>Add a custom domain and verify its DNS ownership.</p><button class="btn" data-customer-page="domain-connections">Connect domain</button></div>';
     const managedDomainRows = managedDomains.length ? '<div class="quick-list">' + managedDomains.map(d =>
       '<div class="quick-row"><div><b>' + esc(d.hostname) + '</b><small>' +
       esc(d.connection_type.toUpperCase()) + ' · ' + esc(d.status.replaceAll("_"," ")) +
@@ -90,7 +85,7 @@
       card("PUBLISHED SITES",liveSites,"Live static websites","↗") +
       card("OPEN SUPPORT",openTickets.length,"Requests awaiting closure","✉") + '</div>' +
       '<div class="two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Your websites</div><div class="panel-sub">Website projects and current status</div></div><button class="btn primary" data-customer-page="sites">＋ New website</button></div>' +
-      siteRows + '</div><div class="panel"><div class="panel-head"><div><div class="panel-title">Domains</div><div class="panel-sub">DNS ownership and verification</div></div><button class="btn" data-customer-page="domains">Manage</button></div>' +
+      siteRows + '</div><div class="panel"><div class="panel-head"><div><div class="panel-title">Domains</div><div class="panel-sub">DNS ownership and verification</div></div><button class="btn" data-customer-page="domain-connections">Manage</button></div>' +
       domainRows + '</div></div>' +
       '<div class="panel"><div class="panel-head"><div><div class="panel-title">Picho-managed domain DNS</div><div class="panel-sub">Assigned Cloudflare nameservers and activation status</div></div></div>' +
       managedDomainRows + '</div>' +
