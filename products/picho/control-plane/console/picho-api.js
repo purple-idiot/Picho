@@ -129,7 +129,12 @@
     document.getElementById("navigation").innerHTML=navMarkup();
     document.getElementById("heading-actions").innerHTML="";
     document.getElementById("page-content").innerHTML=
-      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Create a website</div><div class="panel-sub">Create a static website project, then upload and publish ZIP releases.</div></div></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Choose how to create your website</div><div class="panel-sub">Start with the Purple Idiot framework or bring a website you already built.</div></div></div>'+
+      '<div class="grid" style="padding:0 22px 22px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">'+
+      '<div class="panel" style="margin:0"><div class="panel-head"><div><div class="panel-title">Create with Purple Idiot AI</div><div class="panel-sub">Describe your website and build it with the Purple Idiot framework.</div></div><span class="status pending">Coming soon</span></div><div style="padding:0 18px 18px"><button class="btn" type="button" disabled aria-disabled="true">Create with Purple Idiot AI</button></div></div>'+
+      '<div class="panel" style="margin:0"><div class="panel-head"><div><div class="panel-title">Upload an existing website</div><div class="panel-sub">Upload your static website as a ZIP archive and publish it through Picho Releases.</div></div></div><div style="padding:0 18px 18px"><button class="btn primary" type="button" data-page="releases">Upload website</button></div></div>'+
+      '</div></div>'+
+      '<div class="panel"><div class="panel-head"><div><div class="panel-title">Create a website project</div><div class="panel-sub">Set up the website workspace that will hold your releases.</div></div></div>'+
       '<form id="picho-site-form" class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:22px">'+
       '<div class="field"><label for="site-name">Website name</label><input id="site-name" minlength="2" required></div>'+
       '<div class="field"><label for="site-slug">Project slug</label><input id="site-slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>'+
