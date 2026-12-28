@@ -83,5 +83,37 @@ jobs:
           SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
           ROLLBACK;
           SQL
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          import os, json, urllib.parse, urllib.request, urllib.error
+          domain = "axra.co.in"
+          token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+          account = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
+          anchor = os.getenv("PICHO_CLOUDFLARE_ZONE_ID", "").strip()
+          if not token:
+              print("AXRA_CLOUDFLARE_INVENTORY=not_configured")
+          else:
+              headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+              def get(path):
+                  req = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      payload = json.loads(response.read())
+                  if not payload.get("success"):
+                      raise RuntimeError("cloudflare_api_rejected")
+                  return payload.get("result") or []
+              if not account and anchor:
+                  anchor_result = get("/zones/" + urllib.parse.quote(anchor, safe=""))
+                  account = str((anchor_result.get("account") or {}).get("id") or "")
+              if not account:
+                  print("AXRA_CLOUDFLARE_INVENTORY=account_unresolved")
+              else:
+                  query = urllib.parse.urlencode({"name": domain, "account.id": account, "per_page": 50})
+                  matches = [z for z in get("/zones?" + query) if str(z.get("name", "")).lower() == domain]
+                  print("AXRA_CLOUDFLARE_ZONE_COUNT=" + str(len(matches)))
+                  print("AXRA_CLOUDFLARE_ZONE_DETAIL=" + json.dumps([
+                      {"id": z.get("id"), "name": z.get("name"), "status": z.get("status"),
+                       "account_match": str((z.get("account") or {}).get("id") or "") == account}
+                      for z in matches
+                  ], sort_keys=True))
+          PY
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
