@@ -572,6 +572,9 @@ services:
       PGDATABASE: picho
       PGUSER: picho
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_CLOUDFLARE_API_TOKEN: ${PICHO_CLOUDFLARE_API_TOKEN:-}
+      PICHO_CLOUDFLARE_ACCOUNT_ID: ${PICHO_CLOUDFLARE_ACCOUNT_ID:-}
+      PICHO_CLOUDFLARE_ZONE_ID: ${PICHO_CLOUDFLARE_ZONE_ID:-}
     depends_on:
       db:
         condition: service_healthy
