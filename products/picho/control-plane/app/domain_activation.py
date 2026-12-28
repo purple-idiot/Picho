@@ -140,15 +140,24 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
 
     with connect() as db:
         with db.cursor() as cur:
-            cur.execute(
-                """UPDATE picho_domain_connections
-                   SET status=%s,activation_checked_at=NOW(),
-                       activation_attempts=activation_attempts+1,
-                       activation_error=%s,updated_at=NOW()
-                   WHERE id=%s AND provider_zone_id=%s
-                     AND (%s IS NULL OR tenant_id=%s)""",
-                (status, error, str(connection_id), domain["provider_zone_id"], tenant_id, tenant_id),
-            )
+            if tenant_id is None:
+                cur.execute(
+                    """UPDATE picho_domain_connections
+                       SET status=%s,activation_checked_at=NOW(),
+                           activation_attempts=activation_attempts+1,
+                           activation_error=%s,updated_at=NOW()
+                       WHERE id=%s AND provider_zone_id=%s""",
+                    (status, error, str(connection_id), domain["provider_zone_id"]),
+                )
+            else:
+                cur.execute(
+                    """UPDATE picho_domain_connections
+                       SET status=%s,activation_checked_at=NOW(),
+                           activation_attempts=activation_attempts+1,
+                           activation_error=%s,updated_at=NOW()
+                       WHERE id=%s AND provider_zone_id=%s AND tenant_id=%s""",
+                    (status, error, str(connection_id), domain["provider_zone_id"], tenant_id),
+                )
     return {
         "id": str(connection_id),
         "hostname": domain["hostname"],
