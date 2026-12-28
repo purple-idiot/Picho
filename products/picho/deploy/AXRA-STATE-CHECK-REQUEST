@@ -1,3 +1,5 @@
 Read-only Axra verification after cleanup attempt. Attach stdin explicitly and print all remote execution markers. Do not mutate provider or database state. Preserve all rows and audit records.
 
 Post-provision verification: report exact Axra connection status, provider zone ID, and nameservers; read-only only.
+
+Verify public Axra NS delegation via Google Public DNS and Cloudflare DNS-over-HTTPS; compare exact assigned nameservers. Read-only.
