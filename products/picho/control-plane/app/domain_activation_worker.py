@@ -42,6 +42,10 @@ def due_activation_checks(limit: int = BATCH_SIZE) -> list[UUID]:
                      AND (
                        status='awaiting_nameserver_delegation'
                        OR (
+                         status='failed'
+                         AND activation_error='cloudflare_zone_not_configured'
+                       )
+                       OR (
                          status='active'
                          AND NOT EXISTS (
                            SELECT 1 FROM picho_domains d
