@@ -43,7 +43,12 @@ def due_activation_checks(limit: int = BATCH_SIZE) -> list[UUID]:
                        status='awaiting_nameserver_delegation'
                        OR (
                          status='failed'
-                         AND activation_error='cloudflare_zone_not_configured'
+                         AND (
+                           activation_error='cloudflare_zone_not_configured'
+                           OR activation_error='cloudflare_api_unavailable'
+                           OR activation_error LIKE 'cloudflare_api_error:429:%'
+                           OR activation_error LIKE 'cloudflare_api_error:5__:%'
+                         )
                        )
                        OR (
                          status='active'
