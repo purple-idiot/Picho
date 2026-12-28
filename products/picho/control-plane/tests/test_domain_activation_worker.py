@@ -6,7 +6,7 @@ from app import domain_activation_worker
 
 
 class DomainActivationWorkerTests(unittest.TestCase):
-    def test_due_checks_are_limited_to_pending_ns_cloudflare_connections(self):
+    def test_due_checks_include_active_ns_connections_missing_site_mapping(self):
         expected = UUID("00000000-0000-0000-0000-000000000001")
         cursor = MagicMock()
         cursor.fetchall.return_value = [{"id": expected}]
@@ -22,6 +22,9 @@ class DomainActivationWorkerTests(unittest.TestCase):
         self.assertIn("connection_type='ns'", sql)
         self.assertIn("provider_name='cloudflare'", sql)
         self.assertIn("status='awaiting_nameserver_delegation'", sql)
+        self.assertIn("status='active'", sql)
+        self.assertIn("NOT EXISTS", sql)
+        self.assertIn("picho_domains", sql)
         self.assertEqual(cursor.execute.call_args.args[1], (300, 10))
 
     def test_rejects_invalid_batch_size(self):
