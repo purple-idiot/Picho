@@ -296,15 +296,19 @@ jobs:
           with conn:
               with conn.cursor() as cur:
                   cur.execute("""
-                      SELECT d.hostname,d.tenant_id,d.site_id,s.published_release_id,
+                      SELECT COALESCE(d.hostname,'axra.co.in') AS hostname,
+                             s.tenant_id,s.id AS site_id,s.published_release_id,
                              s.selected_release_id,r.id AS release_id,r.original_filename,
                              r.storage_key,r.sha256,r.status,r.publish_status,r.publish_error_code
-                      FROM picho_domains d
-                      JOIN picho_sites s ON s.id=d.site_id AND s.tenant_id=d.tenant_id
+                      FROM picho_tenants t
+                      JOIN picho_sites s ON s.tenant_id=t.id
+                      LEFT JOIN picho_domains d
+                        ON d.site_id=s.id AND d.tenant_id=s.tenant_id
+                       AND lower(d.hostname)='axra.co.in'
                       LEFT JOIN picho_site_releases r
                         ON r.id=COALESCE(s.published_release_id,s.selected_release_id)
                        AND r.site_id=s.id AND r.tenant_id=s.tenant_id
-                      WHERE lower(d.hostname)='axra.co.in'
+                      WHERE lower(t.slug)='axra' AND lower(s.slug)='axr'
                       ORDER BY r.created_at DESC NULLS LAST
                       LIMIT 5
                   """)
