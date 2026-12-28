@@ -110,6 +110,16 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 cursor.execute("SELECT id FROM picho_customers WHERE email=%s", (email,))
                 self.customer_id = str(cursor.fetchone()[0])
         self.tenant_id = provisioning.json()["customer"]["tenant_id"]
+        with psycopg.connect(
+            host=os.getenv("PGHOST", "127.0.0.1"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "picho"),
+            user=os.getenv("PGUSER", "picho"),
+            password=os.getenv("PGPASSWORD", ""),
+        ) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT hosting_plan_slug FROM picho_tenants WHERE id=%s", (self.tenant_id,))
+                self.assertEqual(cursor.fetchone()[0], "picho-test-shared")
         login = self.client.post("/api/v1/customers/token", json={
             "email": email, "password": "a-strong-e2e-password",
         })
