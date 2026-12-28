@@ -154,6 +154,8 @@ def overall_dns_status(checks: list[dict[str, Any]]) -> str:
         return "unavailable"
     if "missing" in states:
         return "degraded"
+    if "not_configured" in states:
+        return "incomplete"
     return "healthy"
 
 
