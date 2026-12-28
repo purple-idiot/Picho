@@ -281,5 +281,68 @@ jobs:
           echo "AXRA_API_RECENT_ERRORS:"
           "${compose[@]}" logs --no-color --tail=100 api 2>&1 | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' | tail -n 100
           echo "AXRA_HTTP_DIAGNOSTICS_END"
+          echo "AXRA_RELEASE_FILES_BEGIN"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T publisher python - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          import psycopg
+          from psycopg.rows import dict_row
+
+          conn = psycopg.connect(
+              host=os.getenv("PGHOST", "db"), port=int(os.getenv("PGPORT", "5432")),
+              dbname=os.getenv("PGDATABASE", "picho"), user=os.getenv("PGUSER", "picho"),
+              password=os.getenv("PGPASSWORD", ""), connect_timeout=5, row_factory=dict_row,
+          )
+          with conn:
+              with conn.cursor() as cur:
+                  cur.execute("""
+                      SELECT d.hostname,d.tenant_id,d.site_id,s.published_release_id,
+                             s.selected_release_id,r.id AS release_id,r.original_filename,
+                             r.storage_key,r.sha256,r.status,r.publish_status,r.publish_error_code
+                      FROM picho_domains d
+                      JOIN picho_sites s ON s.id=d.site_id AND s.tenant_id=d.tenant_id
+                      LEFT JOIN picho_site_releases r
+                        ON r.id=COALESCE(s.published_release_id,s.selected_release_id)
+                       AND r.site_id=s.id AND r.tenant_id=s.tenant_id
+                      WHERE lower(d.hostname)='axra.co.in'
+                      ORDER BY r.created_at DESC NULLS LAST
+                      LIMIT 5
+                  """)
+                  rows = cur.fetchall()
+          artifact_root = Path(os.getenv("PICHO_ARTIFACT_ROOT", "/var/lib/picho/artifacts"))
+          site_root = Path(os.getenv("PICHO_SITE_ROOT", "/var/lib/picho/sites"))
+          if not rows:
+              print("AXRA_RELEASE_MAPPING=missing")
+          for row in rows:
+              print("AXRA_RELEASE_RECORD=" + repr({
+                  key: str(value) if value is not None else None
+                  for key, value in row.items()
+              }))
+              if not row.get("storage_key") or not row.get("tenant_id") or not row.get("site_id") or not row.get("release_id"):
+                  print("AXRA_RELEASE_PATHS=missing-identifiers")
+                  continue
+              archive = artifact_root / row["storage_key"]
+              extracted = site_root / str(row["tenant_id"]) / str(row["site_id"]) / str(row["release_id"])
+              print("AXRA_ARCHIVE_EXISTS=" + str(archive.is_file()).lower())
+              if archive.is_file():
+                  print("AXRA_ARCHIVE_BYTES=" + str(archive.stat().st_size))
+                  try:
+                      with zipfile.ZipFile(archive) as zf:
+                          names = zf.namelist()
+                          indexes = [name for name in names if Path(name).name.lower() == "index.html"]
+                          print("AXRA_ARCHIVE_INDEX_ENTRIES=" + repr(indexes[:30]))
+                          print("AXRA_ARCHIVE_ROOT_INDEX=" + str(any(name.lower() == "index.html" for name in names)).lower())
+                  except Exception as error:
+                      print("AXRA_ARCHIVE_READ_ERROR=" + type(error).__name__)
+              print("AXRA_EXTRACTED_DIR_EXISTS=" + str(extracted.is_dir()).lower())
+              index = extracted / "index.html"
+              print("AXRA_EXTRACTED_ROOT_INDEX_EXISTS=" + str(index.is_file()).lower())
+              if extracted.is_dir():
+                  indexes = [str(path.relative_to(extracted)) for path in extracted.rglob("*")
+                             if path.is_file() and path.name.lower() == "index.html"]
+                  print("AXRA_EXTRACTED_INDEX_FILES=" + repr(indexes[:50]))
+          conn.close()
+          PY
+          echo "AXRA_RELEASE_FILES_END"
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
