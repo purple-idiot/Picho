@@ -30,6 +30,13 @@ class DomainActivationTests(unittest.TestCase):
             ("active", None),
         )
 
+    def test_transient_cloudflare_api_failure_remains_retryable(self):
+        from app.cloudflare_dns import is_retryable_api_error
+
+        self.assertTrue(is_retryable_api_error("cloudflare_api_unavailable"))
+        self.assertTrue(is_retryable_api_error("cloudflare_api_error:503"))
+        self.assertFalse(is_retryable_api_error("cloudflare_api_error:403"))
+
     def test_failed_when_cloudflare_zone_is_deleted_or_moved(self):
         for provider_status in ("deleted", "moved"):
             self.assertEqual(
