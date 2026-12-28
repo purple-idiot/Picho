@@ -113,7 +113,7 @@ class DomainDnsDiagnosticsTests(unittest.TestCase):
         self.assertEqual(overall_dns_status([{"status": "present"}, {"status": "missing"}]), "degraded")
         self.assertEqual(overall_dns_status([{"status": "unavailable"}, {"status": "missing"}]), "unavailable")
         self.assertEqual(overall_dns_status([{"status": "conflict"}, {"status": "unavailable"}]), "conflict")
-        self.assertEqual(overall_dns_status([{"status": "present"}, {"status": "not_configured"}]), "healthy")
+        self.assertEqual(overall_dns_status([{"status": "present"}, {"status": "not_configured"}]), "incomplete")
 
     def test_customer_diagnostics_require_customer_identity(self):
         connection_id = uuid4()
