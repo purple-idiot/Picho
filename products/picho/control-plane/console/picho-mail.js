@@ -31,7 +31,8 @@
         api("/api/v1/customer/domains"),api("/api/v1/customer/domain-connections"),
         api("/api/v1/customer/mail/brevo-status")]);
       if(!isCurrent())return;
-      const domainOptions=domains.filter(d=>["verified","active"].includes(d.status)&&d.dns_status==="verified").map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+'</option>').join("");
+      const mailboxEligibleDomains=domains.filter(d=>["verified","active"].includes(d.status));
+      const domainOptions=mailboxEligibleDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+' · Mail DNS: '+esc(d.dns_status||"unchecked")+'</option>').join("");
       const verifiedHostingDomains=hostingDomains.filter(d=>d.status==="verified");
       const connectionByHostname=new Map(domainConnections.map(d=>[String(d.hostname).toLowerCase(),d.connection_type]));
       const brevoByDomain=new Map(brevoStatuses.map(d=>[String(d.domain_name).toLowerCase(),d]));
