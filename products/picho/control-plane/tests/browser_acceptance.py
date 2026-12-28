@@ -566,8 +566,10 @@ def main() -> int:
                 customer.locator('button[data-page="domain-connections"]').click()
                 customer.locator("#domain-connection-form").wait_for(timeout=15000)
                 txt_connection_domain = "txt-" + workspace_slug + ".example.test"
-                customer.locator("#dc-hostname").fill(txt_connection_domain)
                 customer.locator('input[name="dc-type"][value="txt"]').check()
+                customer.locator("#dc-hostname").fill(txt_connection_domain)
+                if customer.locator("#dc-hostname").input_value() != txt_connection_domain:
+                    raise AssertionError("TXT domain hostname was not retained in the registration form")
                 try:
                     with customer.expect_response(
                         lambda response: urlsplit(response.url).path == "/api/v1/customer/domain-connections"
