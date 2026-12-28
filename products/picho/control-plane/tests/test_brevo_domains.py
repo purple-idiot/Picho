@@ -133,7 +133,9 @@ class BrevoDomainTests(unittest.TestCase):
         from app.brevo_domains import _prepare_dns
         context = {"connection_type": "ns", "domain_name": "example.com", "provider_zone_id": "zone-1"}
         records = [{"type": "TXT", "name": "example.com", "value": "brevo-code=abc"}]
-        with patch("app.brevo_domains.cloudflare_dns.create_zone_record", return_value={
+        with patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+            "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+        }), patch("app.brevo_domains.cloudflare_dns.create_zone_record", return_value={
             "created": True, "record": {"id": "cf-1"}
         }) as create, patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc", return_value={
             "publication_status": "created",
@@ -156,7 +158,9 @@ class BrevoDomainTests(unittest.TestCase):
         records = [{
             "type": "TXT", "name": "_dmarc.example.com", "value": provider_value,
         }]
-        with patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc", return_value={
+        with patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+            "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+        }), patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc", return_value={
             "publication_status": "created", "record_name": "_dmarc.example.com",
             "record_value": "v=DMARC1; p=none; rua=mailto:brevo-reports@example.net,mailto:rua@dmarc.brevo.com",
         }) as ensure:
