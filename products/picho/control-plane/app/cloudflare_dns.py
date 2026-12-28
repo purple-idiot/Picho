@@ -238,9 +238,8 @@ def _request_with_token(token: str, method: str, path: str, payload: dict[str, A
             time.sleep(1 if attempt == 0 else 2)
     if isinstance(last_error, urllib.error.HTTPError):
         raise CloudflareError("cloudflare_api_error:" + str(last_error.code)) from last_error
-    reason = getattr(last_error, "reason", None)
-    reason_name = type(reason).__name__ if reason is not None else type(last_error).__name__
-    raise CloudflareError("cloudflare_api_unavailable:" + reason_name) from last_error
+    # Keep the stable error code: the activation worker explicitly retries it.
+    raise CloudflareError("cloudflare_api_unavailable") from last_error
 
 
 def list_zone_records(zone_id: str, name: str | None = None) -> list[dict[str, Any]]:
