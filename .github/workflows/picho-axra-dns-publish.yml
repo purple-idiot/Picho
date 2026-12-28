@@ -1,0 +1,134 @@
+name: Picho — Publish AXRA website DNS
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-DNS-PUBLISH-REQUEST"
+      - ".github/workflows/picho-axra-dns-publish.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-axra-dns-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Create only missing AXRA A records and test website
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+
+          # Use the VM's authoritative OCI VNIC public IPv4; never infer or guess an origin.
+          metadata="$(curl -fsS --max-time 5 -H 'Authorization: Bearer Oracle' http://169.254.169.254/opc/v2/vnics/)"
+          origin_ip="$(printf '%s' "$metadata" | python3 -c 'import json,ipaddress,sys; v=json.load(sys.stdin); xs=[str(ipaddress.IPv4Address(x["publicIp"])) for x in v if x.get("publicIp")]; assert len(xs)==1, "expected exactly one public IPv4 on VM"; print(xs[0])')"
+          echo "AXRA_ORIGIN_IPV4=$origin_ip"
+
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          "${compose[@]}" exec -T -e AXRA_ORIGIN_IPV4="$origin_ip" api python - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          zone_id = "4e076df6b0a446525f770b4efb148006"
+          expected_zone = "axra.co.in"
+          target_ip = os.environ["AXRA_ORIGIN_IPV4"]
+          token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+          account = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
+          if not token:
+              raise SystemExit("AXRA_DNS_ERROR=cloudflare_token_not_configured")
+          base = "https://api.cloudflare.com/client/v4"
+          headers = {"Authorization": "Bearer " + token, "Accept": "application/json", "Content-Type": "application/json"}
+          def request(method, path, payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  body = json.loads(response.read())
+              if not body.get("success"):
+                  raise RuntimeError("cloudflare_api_rejected")
+              return body.get("result")
+          zone = request("GET", "/zones/" + zone_id)
+          if zone.get("name", "").lower() != expected_zone or zone.get("status") != "active":
+              raise SystemExit("AXRA_DNS_ERROR=zone_identity_or_status_mismatch")
+          if account and str((zone.get("account") or {}).get("id") or "") != account:
+              raise SystemExit("AXRA_DNS_ERROR=zone_account_mismatch")
+          records = request("GET", "/zones/" + zone_id + "/dns_records?per_page=100")
+          for host in (expected_zone, "www." + expected_zone):
+              existing = [r for r in records if r.get("name", "").lower() == host and str(r.get("type", "")).upper() in {"A", "AAAA", "CNAME"}]
+              if existing:
+                  if len(existing) == 1 and existing[0].get("type") == "A" and existing[0].get("content") == target_ip:
+                      print("AXRA_DNS_ALREADY_CORRECT=" + host)
+                      continue
+                  raise SystemExit("AXRA_DNS_CONFLICT=" + host + "; existing A/AAAA/CNAME preserved; no overwrite")
+              created = request("POST", "/zones/" + zone_id + "/dns_records", {
+                  "type": "A", "name": host, "content": target_ip, "ttl": 1, "proxied": False
+              })
+              print("AXRA_DNS_CREATED=" + host + " type=A proxied=false")
+          final_records = request("GET", "/zones/" + zone_id + "/dns_records?per_page=100")
+          for host in (expected_zone, "www." + expected_zone):
+              matches = [r for r in final_records if r.get("name", "").lower() == host and r.get("type") == "A"]
+              if len(matches) != 1 or matches[0].get("content") != target_ip or matches[0].get("proxied") is not False:
+                  raise SystemExit("AXRA_DNS_VERIFY_FAILED=" + host)
+              print("AXRA_DNS_VERIFIED=" + host + " -> " + target_ip)
+          PY
+
+          # Allow the activation worker to retry its previously transient Cloudflare API failure.
+          for attempt in $(seq 1 18); do
+            state="$("${compose[@]}" exec -T db sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT coalesce(status, '''' ) || ''|'' || coalesce(site_id::text, '''' ) FROM picho_domain_connections WHERE lower(hostname) = ''axra.co.in'' LIMIT 1"')"
+            echo "AXRA_ACTIVATION_STATE=$state"
+            case "$state" in active\|*) break ;; esac
+            sleep 10
+          done
+
+          # Public DNS propagation and HTTPS content check.
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "https://axra.co.in/" -o /tmp/axra-homepage.html; then
+              break
+            fi
+            sleep 10
+          done
+          test -s /tmp/axra-homepage.html
+          echo "AXRA_HTTPS_APEX_STATUS=200"
+          echo "AXRA_HTTPS_APEX_CONTENT_BYTES=$(wc -c </tmp/axra-homepage.html)"
+          head -c 400 /tmp/axra-homepage.html | tr '\n' ' ' | sed -E 's/[[:cntrl:]]/ /g'
+          echo
+          if curl -fsS --max-time 10 "https://www.axra.co.in/" -o /tmp/axra-www.html; then
+            echo "AXRA_HTTPS_WWW_STATUS=200"
+            echo "AXRA_HTTPS_WWW_CONTENT_BYTES=$(wc -c </tmp/axra-www.html)"
+          else
+            echo "AXRA_HTTPS_WWW_TEST=failed"
+            exit 1
+          fi
+          REMOTE
