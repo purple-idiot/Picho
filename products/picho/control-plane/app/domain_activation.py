@@ -110,7 +110,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                 )
             else:
                 cur.execute(
-                    """SELECT id,hostname,connection_type,status,provider_name,
+                    """SELECT id,site_id,hostname,connection_type,status,provider_name,
                               provider_zone_id,nameservers
                        FROM picho_domain_connections WHERE id=%s AND tenant_id=%s""",
                     (str(connection_id), tenant_id),
