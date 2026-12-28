@@ -36,6 +36,33 @@ class CloudflareDnsTests(unittest.TestCase):
             cloudflare_dns.create_record({"type": "A", "name": "mail.apsire.co.in",
                 "content": "192.0.2.10", "proxied": True})
 
+    def test_zone_scoped_request_uses_provisioning_timeout(self):
+        from unittest.mock import Mock
+        import json
+
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = json.dumps({"success": True, "result": {}}).encode()
+        with patch.dict("os.environ", {"PICHO_CLOUDFLARE_API_TOKEN": "test-token"}, clear=True), \
+             patch("app.cloudflare_dns.urllib.request.urlopen", return_value=response) as urlopen:
+            cloudflare_dns._zone_request("GET", "customer-zone-id")
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 20)
+
+    def test_transport_and_server_errors_are_retryable(self):
+        for error in (
+            "cloudflare_api_unavailable",
+            "cloudflare_api_error:429",
+            "cloudflare_api_error:500",
+            "cloudflare_api_error:503",
+        ):
+            with self.subTest(error=error):
+                self.assertTrue(cloudflare_dns.is_retryable_api_error(error))
+
+    def test_client_errors_are_not_retryable(self):
+        self.assertFalse(cloudflare_dns.is_retryable_api_error("cloudflare_api_error:403"))
+        self.assertFalse(cloudflare_dns.is_retryable_api_error("cloudflare_api_rejected_request"))
+
     def test_missing_credentials_fail_closed(self):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "not_configured"):
