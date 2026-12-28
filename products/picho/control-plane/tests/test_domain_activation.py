@@ -114,11 +114,16 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         read_db = MagicMock()
         read_db.__enter__.return_value = read_db
         read_db.cursor.return_value.__enter__.return_value = read_cursor
+        association_cursor = MagicMock()
+        association_cursor.fetchall.return_value = []
+        association_db = MagicMock()
+        association_db.__enter__.return_value = association_db
+        association_db.cursor.return_value.__enter__.return_value = association_cursor
         write_db = MagicMock()
         write_db.__enter__.return_value = write_db
         write_db.cursor.return_value.__enter__.return_value = write_cursor
 
-        with patch("app.domain_activation.connect", side_effect=[read_db, write_db]), \
+        with patch("app.domain_activation.connect", side_effect=[read_db, association_db, write_db]), \
              patch("app.domain_activation.cloudflare_dns._zone_request",
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
