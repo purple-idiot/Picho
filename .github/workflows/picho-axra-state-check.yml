@@ -151,5 +151,30 @@ jobs:
                   print("AXRA_PUBLIC_NS_" + name.upper() + "_ERROR=" + type(error).__name__)
           print("AXRA_PUBLIC_NS_VERIFIED=" + ("yes" if all_ok else "no"))
           PY
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          import json, urllib.request
+          domain = "axra.co.in"
+          expected = {"maciej.ns.cloudflare.com", "wren.ns.cloudflare.com"}
+          url = "https://rdap.nixiregistry.in/rdap/domain/" + domain
+          request = urllib.request.Request(url, headers={"Accept": "application/rdap+json"})
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  payload = json.loads(response.read())
+              nameservers = {
+                  str(item.get("ldhName", "")).rstrip(".").lower()
+                  for item in payload.get("nameservers", [])
+                  if item.get("ldhName")
+              }
+              matched = nameservers == expected
+              print("AXRA_PARENT_RDAP=" + json.dumps({
+                  "registry": "NIXI",
+                  "nameservers": sorted(nameservers),
+                  "matches_cloudflare_assignment": matched,
+              }, sort_keys=True))
+              print("AXRA_PARENT_DELEGATION_VERIFIED=" + ("yes" if matched else "no"))
+          except Exception as error:
+              print("AXRA_PARENT_RDAP_ERROR=" + type(error).__name__)
+              print("AXRA_PARENT_DELEGATION_VERIFIED=no")
+          PY
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
