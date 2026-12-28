@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+import hashlib
+import json
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import dns.flags
 import dns.message
@@ -146,7 +148,8 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                        SET status=%s,activation_checked_at=NOW(),
                            activation_attempts=activation_attempts+1,
                            activation_error=%s,updated_at=NOW()
-                       WHERE id=%s AND provider_zone_id=%s""",
+                       WHERE id=%s AND provider_zone_id=%s
+                       RETURNING id,tenant_id,hostname,connection_type""",
                     (status, error, str(connection_id), domain["provider_zone_id"]),
                 )
             else:
@@ -155,8 +158,24 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                        SET status=%s,activation_checked_at=NOW(),
                            activation_attempts=activation_attempts+1,
                            activation_error=%s,updated_at=NOW()
-                       WHERE id=%s AND provider_zone_id=%s AND tenant_id=%s""",
+                       WHERE id=%s AND provider_zone_id=%s AND tenant_id=%s
+                       RETURNING id,tenant_id,hostname,connection_type""",
                     (status, error, str(connection_id), domain["provider_zone_id"], tenant_id),
+                )
+            activated = cur.fetchone()
+            # Activation and its downstream trigger commit atomically. Repeated
+            # verification safely reasserts the same idempotent job.
+            if activated and status == "active" and activated["connection_type"] == "ns":
+                payload = {"domain_connection_id": str(activated["id"]),
+                           "domain_name": activated["hostname"]}
+                encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+                cur.execute(
+                    """INSERT INTO picho_mail_provisioning_jobs
+                       (id,tenant_id,action,resource_id,idempotency_key,payload)
+                       VALUES(%s,%s,'domain_setup',%s,%s,%s::jsonb)
+                       ON CONFLICT(idempotency_key) DO NOTHING""",
+                    (uuid4(), str(activated["tenant_id"]), str(activated["id"]),
+                     "picho-domain-setup:" + str(activated["id"]), encoded),
                 )
     return {
         "id": str(connection_id),
