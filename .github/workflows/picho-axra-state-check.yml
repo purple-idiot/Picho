@@ -348,5 +348,9 @@ jobs:
           conn.close()
           PY
           echo "AXRA_RELEASE_FILES_END"
+          echo "AXRA_FILESYSTEM_DIRECT_BEGIN"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T publisher sh -lc 'echo "PUBLISHER_EXEC_OK"; find /var/lib/picho/artifacts -maxdepth 1 -type f -printf "ARCHIVE %f %s bytes\\n" | sort; find /var/lib/picho/sites/4ce12a14-fa08-404f-b6f6-58b171aac852/2e7a5ab7-762e-4341-9452-166760dd74ff -maxdepth 4 -type f -printf "EXTRACTED %P %s bytes\\n" 2>/dev/null | sort'
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T publisher python -c 'import glob,os,zipfile; fs=glob.glob("/var/lib/picho/artifacts/*.zip"); print("ZIP_COUNT="+str(len(fs))); [(lambda z: (print("ZIP_FILE="+os.path.basename(z)), print("ZIP_BYTES="+str(os.path.getsize(z))), print("ZIP_INDEX_ENTRIES="+repr([n for n in zipfile.ZipFile(z).namelist() if n.lower().endswith("index.html")][:50]))))(z) for z in fs if os.path.getsize(z)>7000000]'
+          echo "AXRA_FILESYSTEM_DIRECT_END"
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
