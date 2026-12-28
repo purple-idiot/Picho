@@ -61,17 +61,21 @@ bash "$OPS_DIR/full-backup.sh"
 PICHO_FULL_RESTORE_CONFIRM=YES bash "$OPS_DIR/full-restore.sh" latest
 
 # The restore restarts PostgreSQL asynchronously with the application stack.
-# Wait for readiness before querying the restored database.
+# pg_isready can report socket readiness while recovery/startup is still in
+# progress, so require a successful SQL round-trip before checking restored data.
+database_ready=false
 for attempt in $(seq 1 60); do
-  if "${COMPOSE[@]}" exec -T db pg_isready -U picho -d picho >/dev/null 2>&1; then
+  if "${COMPOSE[@]}" exec -T db psql -v ON_ERROR_STOP=1 -At -U picho -d picho -c 'SELECT 1' >/dev/null 2>&1; then
+    database_ready=true
     break
-  fi
-  if [[ "$attempt" -eq 60 ]]; then
-    echo "Restored disposable PostgreSQL did not become ready." >&2
-    exit 1
   fi
   sleep 2
 done
+if [[ "$database_ready" != true ]]; then
+  echo "Restored disposable PostgreSQL did not accept SQL queries within 120 seconds." >&2
+  "${COMPOSE[@]}" logs --no-color db >&2 || true
+  exit 1
+fi
 
 db_value="$("${COMPOSE[@]}" exec -T db psql -At -U picho -d picho -c 'SELECT value FROM restore_probe')"
 [[ "$db_value" == "before-backup" ]]
