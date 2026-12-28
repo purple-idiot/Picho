@@ -1,1 +1,2 @@
 Authorized: delete the exact axra.co.in Cloudflare zone 4e076df6b0a446525f770b4efb148006 and exact Picho domain connection 4998ee27-6bc6-45bb-aa85-cf38881dce8b for tenant 4ce12a14-fa08-404f-b6f6-58b171aac852. No backup. Do not touch apsire.co.in, shared plans, unrelated tenants, customer records, volumes, or unrelated resources.
+Workflow fix: known_hosts is newline-delimited and validated with ssh-keygen before any SSH connection.
