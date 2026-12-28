@@ -192,6 +192,49 @@ jobs:
               print("AXRA_PARENT_RDAP_ERROR=" + type(error).__name__)
               print("AXRA_PARENT_DELEGATION_VERIFIED=no")
           PY
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          domain = "axra.co.in"
+          token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+          account = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
+          expected = {"axra.co.in", "www.axra.co.in"}
+          if token:
+              headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+              def get(path):
+                  req = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      data = json.loads(response.read())
+                  if not data.get("success"):
+                      raise RuntimeError("cloudflare_api_rejected")
+                  return data.get("result") or []
+              query = urllib.parse.urlencode({"name": domain, "account.id": account, "per_page": 50})
+              zones = [z for z in get("/zones?" + query) if z.get("name", "").lower() == domain]
+              for zone in zones:
+                  q = urllib.parse.urlencode({"type": "A", "per_page": 100})
+                  records = get("/zones/" + urllib.parse.quote(zone["id"], safe="") + "/dns_records?" + q)
+                  print("AXRA_CLOUDFLARE_A_RECORDS=" + json.dumps([
+                      {"name": r.get("name"), "content": r.get("content"), "proxied": r.get("proxied"), "ttl": r.get("ttl")}
+                      for r in records if r.get("name", "").lower() in expected
+                  ], sort_keys=True))
+              if not zones:
+                  print("AXRA_CLOUDFLARE_A_RECORDS=[]")
+          else:
+              print("AXRA_CLOUDFLARE_A_RECORDS=not_configured")
+          resolvers = {"google": "https://dns.google/resolve", "cloudflare": "https://cloudflare-dns.com/dns-query"}
+          for host in sorted(expected):
+              for resolver, endpoint in resolvers.items():
+                  query = urllib.parse.urlencode({"name": host, "type": "A"})
+                  req = urllib.request.Request(endpoint + "?" + query, headers={"Accept": "application/dns-json"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as response:
+                          data = json.loads(response.read())
+                      addresses = sorted({str(a.get("data")) for a in data.get("Answer", []) if a.get("type") == 1})
+                      print("AXRA_PUBLIC_A_" + resolver.upper() + "_" + host.upper().replace(".", "_") + "=" + json.dumps({
+                          "dns_status": data.get("Status"), "addresses": addresses
+                      }, sort_keys=True))
+                  except Exception as error:
+                      print("AXRA_PUBLIC_A_" + resolver.upper() + "_" + host.upper().replace(".", "_") + "_ERROR=" + type(error).__name__)
+          PY
           python3 - <<'PY'
           import json, urllib.request
           for host in ("axra.co.in", "www.axra.co.in"):
