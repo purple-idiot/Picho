@@ -39,7 +39,18 @@ def due_activation_checks(limit: int = BATCH_SIZE) -> list[UUID]:
                    WHERE connection_type='ns'
                      AND provider_name='cloudflare'
                      AND provider_zone_id IS NOT NULL
-                     AND status='awaiting_nameserver_delegation'
+                     AND (
+                       status='awaiting_nameserver_delegation'
+                       OR (
+                         status='active'
+                         AND NOT EXISTS (
+                           SELECT 1 FROM picho_domains d
+                           WHERE lower(d.hostname)=lower(picho_domain_connections.hostname)
+                             AND d.tenant_id=picho_domain_connections.tenant_id
+                             AND d.status='verified'
+                         )
+                       )
+                     )
                      AND (activation_checked_at IS NULL OR
                           activation_checked_at <= NOW() - (%s * INTERVAL '1 second'))
                    ORDER BY activation_checked_at NULLS FIRST, created_at
