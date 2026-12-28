@@ -143,12 +143,74 @@ def finish_job(job,worker_id,error_code=None):
                     cur.execute("UPDATE picho_mail_domains SET dkim_status='failed',updated_at=NOW() WHERE id=%s AND tenant_id=%s",
                         (job["resource_id"],job["tenant_id"]))
 
+def process_domain_setup(job):
+    """Reconcile mail metadata, queue DKIM adapter work, and register Brevo."""
+    from app.brevo_domains import register_brevo_sender_domain
+    from app.mail_dns import _dkim_encryption_key, SELECTOR_PATTERN
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import base64, secrets
+
+    connection_id, tenant_id = str(job["resource_id"]), str(job["tenant_id"])
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute("""SELECT id,hostname,status,connection_type FROM picho_domain_connections
+                           WHERE id=%s AND tenant_id=%s""", (connection_id,tenant_id))
+            connection=cur.fetchone()
+            if not connection or connection["status"]!="active" or connection["connection_type"]!="ns":
+                raise RuntimeError("active_ns_domain_context_required")
+            cur.execute("""INSERT INTO picho_mail_domains(id,tenant_id,domain_name,status)
+                           VALUES(%s,%s,%s,'verified')
+                           ON CONFLICT(tenant_id,domain_name) DO NOTHING""",
+                        (uuid4(),tenant_id,connection["hostname"]))
+            cur.execute("""SELECT id,domain_name,dkim_selector,dkim_public_key FROM picho_mail_domains
+                           WHERE tenant_id=%s AND domain_name=%s FOR UPDATE""",
+                        (tenant_id,connection["hostname"]))
+            mail_domain=cur.fetchone()
+            if not mail_domain:
+                raise RuntimeError("mail_domain_reconcile_failed")
+            if not mail_domain["dkim_public_key"]:
+                key=_dkim_encryption_key()
+                selector=os.getenv("PICHO_MAIL_DKIM_SELECTOR","picho")
+                if not SELECTOR_PATTERN.fullmatch(selector):
+                    raise RuntimeError("mail_dkim_selector_invalid")
+                private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+                private_pem=private.private_bytes(serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+                public_der=private.public_key().public_bytes(serialization.Encoding.DER,
+                    serialization.PublicFormat.PKCS1)
+                public_key=base64.b64encode(public_der).decode("ascii")
+                nonce=secrets.token_bytes(12)
+                ciphertext=AESGCM(key).encrypt(nonce,private_pem,mail_domain["domain_name"].encode())
+                nonce_b64,cipher_b64=base64.b64encode(nonce).decode(),base64.b64encode(ciphertext).decode()
+                cur.execute("""UPDATE picho_mail_domains SET dkim_selector=%s,dkim_public_key=%s,
+                    dkim_private_key_nonce=%s,dkim_private_key_ciphertext=%s,dkim_status='queued',updated_at=NOW()
+                    WHERE id=%s AND tenant_id=%s""",
+                    (selector,public_key,nonce_b64,cipher_b64,mail_domain["id"],tenant_id))
+                payload={"domain_name":mail_domain["domain_name"],"selector":selector,
+                    "public_key":public_key,"private_key_nonce":nonce_b64,"private_key_ciphertext":cipher_b64}
+                encoded=json.dumps(payload,sort_keys=True,separators=(",",":"))
+                idem="picho-mail:domain_dkim_configure:"+str(mail_domain["id"])+":"+hashlib.sha256(encoded.encode()).hexdigest()[:24]
+                cur.execute("""INSERT INTO picho_mail_provisioning_jobs
+                    (id,tenant_id,action,resource_id,idempotency_key,payload)
+                    VALUES(%s,%s,'domain_dkim_configure',%s,%s,%s::jsonb)
+                    ON CONFLICT(idempotency_key) DO NOTHING""",
+                    (uuid4(),tenant_id,mail_domain["id"],idem,encoded))
+    # Brevo's GET-before-create registration is safe to retry; no mail DNS
+    # baseline is published here (that remains behind operator readiness gates).
+    register_brevo_sender_domain(mail_domain["id"],tenant_id,"domain-activation")
+
+
 def process_one(worker_id):
     job=claim_job(worker_id)
     if not job:
         return False
     try:
-        adapter_request(job)
+        if job["action"] == "domain_setup":
+            process_domain_setup(job)
+        else:
+            adapter_request(job)
         finish_job(job,worker_id)
     except Exception as exc:
         code=str(exc).split()[0][:80] or "mail_provisioner_error"
