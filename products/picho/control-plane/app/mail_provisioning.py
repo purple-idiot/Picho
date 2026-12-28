@@ -170,36 +170,45 @@ def process_domain_setup(job):
             mail_domain=cur.fetchone()
             if not mail_domain:
                 raise RuntimeError("mail_domain_reconcile_failed")
-            if not mail_domain["dkim_public_key"]:
-                key=_dkim_encryption_key()
-                selector=os.getenv("PICHO_MAIL_DKIM_SELECTOR","picho")
-                if not SELECTOR_PATTERN.fullmatch(selector):
-                    raise RuntimeError("mail_dkim_selector_invalid")
-                private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-                private_pem=private.private_bytes(serialization.Encoding.PEM,
-                    serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
-                public_der=private.public_key().public_bytes(serialization.Encoding.DER,
-                    serialization.PublicFormat.PKCS1)
-                public_key=base64.b64encode(public_der).decode("ascii")
-                nonce=secrets.token_bytes(12)
-                ciphertext=AESGCM(key).encrypt(nonce,private_pem,mail_domain["domain_name"].encode())
-                nonce_b64,cipher_b64=base64.b64encode(nonce).decode(),base64.b64encode(ciphertext).decode()
-                cur.execute("""UPDATE picho_mail_domains SET dkim_selector=%s,dkim_public_key=%s,
-                    dkim_private_key_nonce=%s,dkim_private_key_ciphertext=%s,dkim_status='queued',updated_at=NOW()
-                    WHERE id=%s AND tenant_id=%s""",
-                    (selector,public_key,nonce_b64,cipher_b64,mail_domain["id"],tenant_id))
-                payload={"domain_name":mail_domain["domain_name"],"selector":selector,
-                    "public_key":public_key,"private_key_nonce":nonce_b64,"private_key_ciphertext":cipher_b64}
-                encoded=json.dumps(payload,sort_keys=True,separators=(",",":"))
-                idem="picho-mail:domain_dkim_configure:"+str(mail_domain["id"])+":"+hashlib.sha256(encoded.encode()).hexdigest()[:24]
-                cur.execute("""INSERT INTO picho_mail_provisioning_jobs
-                    (id,tenant_id,action,resource_id,idempotency_key,payload)
-                    VALUES(%s,%s,'domain_dkim_configure',%s,%s,%s::jsonb)
-                    ON CONFLICT(idempotency_key) DO NOTHING""",
-                    (uuid4(),tenant_id,mail_domain["id"],idem,encoded))
+            dkim_error = None
+            try:
+                if not mail_domain["dkim_public_key"]:
+                    key=_dkim_encryption_key()
+                    selector=os.getenv("PICHO_MAIL_DKIM_SELECTOR","picho")
+                    if not SELECTOR_PATTERN.fullmatch(selector):
+                        raise RuntimeError("mail_dkim_selector_invalid")
+                    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+                    private_pem=private.private_bytes(serialization.Encoding.PEM,
+                        serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+                    public_der=private.public_key().public_bytes(serialization.Encoding.DER,
+                        serialization.PublicFormat.PKCS1)
+                    public_key=base64.b64encode(public_der).decode("ascii")
+                    nonce=secrets.token_bytes(12)
+                    ciphertext=AESGCM(key).encrypt(nonce,private_pem,mail_domain["domain_name"].encode())
+                    nonce_b64,cipher_b64=base64.b64encode(nonce).decode(),base64.b64encode(ciphertext).decode()
+                    cur.execute("""UPDATE picho_mail_domains SET dkim_selector=%s,dkim_public_key=%s,
+                        dkim_private_key_nonce=%s,dkim_private_key_ciphertext=%s,dkim_status='queued',updated_at=NOW()
+                        WHERE id=%s AND tenant_id=%s""",
+                        (selector,public_key,nonce_b64,cipher_b64,mail_domain["id"],tenant_id))
+                    payload={"domain_name":mail_domain["domain_name"],"selector":selector,
+                        "public_key":public_key,"private_key_nonce":nonce_b64,"private_key_ciphertext":cipher_b64}
+                    encoded=json.dumps(payload,sort_keys=True,separators=(",",":"))
+                    idem="picho-mail:domain_dkim_configure:"+str(mail_domain["id"])+":"+hashlib.sha256(encoded.encode()).hexdigest()[:24]
+                    cur.execute("""INSERT INTO picho_mail_provisioning_jobs
+                        (id,tenant_id,action,resource_id,idempotency_key,payload)
+                        VALUES(%s,%s,'domain_dkim_configure',%s,%s,%s::jsonb)
+                        ON CONFLICT(idempotency_key) DO NOTHING""",
+                        (uuid4(),tenant_id,mail_domain["id"],idem,encoded))
+    
+            except Exception as exc:
+                # Brevo registration is independent; still attempt it if DKIM
+                # key custody/configuration is temporarily unavailable.
+                dkim_error = exc
     # Brevo's GET-before-create registration is safe to retry; no mail DNS
     # baseline is published here (that remains behind operator readiness gates).
     register_brevo_sender_domain(mail_domain["id"],tenant_id,"domain-activation")
+    if dkim_error:
+        raise RuntimeError("mail_dkim_setup_pending") from dkim_error
 
 
 def process_one(worker_id):
