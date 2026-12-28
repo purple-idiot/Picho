@@ -108,6 +108,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         write_cursor.fetchone.side_effect = [
             {"id": connection_id, "tenant_id": tenant_id, "hostname": "axra.example",
              "connection_type": "ns"},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
             {"status": "active", "published_release_id": None},
         ]
         read_db = MagicMock()
@@ -150,6 +151,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
             "id": connection_id, "tenant_id": tenant_id, "hostname": "axra.example",
             "connection_type": "ns",
         }
+        write_cursor.fetchall.return_value = []
         read_db = MagicMock()
         read_db.__enter__.return_value = read_db
         read_db.cursor.return_value.__enter__.return_value = read_cursor
