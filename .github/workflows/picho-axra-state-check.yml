@@ -115,5 +115,41 @@ jobs:
                       for z in matches
                   ], sort_keys=True))
           PY
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
+          import json, urllib.parse, urllib.request
+          domain = "axra.co.in"
+          expected = {"maciej.ns.cloudflare.com", "wren.ns.cloudflare.com"}
+          resolvers = {
+              "google": "https://dns.google/resolve",
+              "cloudflare": "https://cloudflare-dns.com/dns-query",
+          }
+          all_ok = True
+          for name, endpoint in resolvers.items():
+              query = urllib.parse.urlencode({"name": domain, "type": "NS"})
+              request = urllib.request.Request(
+                  endpoint + "?" + query,
+                  headers={"Accept": "application/dns-json"},
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      payload = json.loads(response.read())
+                  answers = {
+                      str(item.get("data", "")).rstrip(".").lower()
+                      for item in payload.get("Answer", [])
+                      if item.get("type") == 2
+                  }
+                  status = payload.get("Status")
+                  matched = status == 0 and answers == expected
+                  all_ok = all_ok and matched
+                  print("AXRA_PUBLIC_NS_" + name.upper() + "=" + json.dumps({
+                      "dns_status": status,
+                      "nameservers": sorted(answers),
+                      "matches_cloudflare_assignment": matched,
+                  }, sort_keys=True))
+              except Exception as error:
+                  all_ok = False
+                  print("AXRA_PUBLIC_NS_" + name.upper() + "_ERROR=" + type(error).__name__)
+          print("AXRA_PUBLIC_NS_VERIFIED=" + ("yes" if all_ok else "no"))
+          PY
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
