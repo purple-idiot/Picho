@@ -102,7 +102,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
         with db.cursor() as cur:
             if tenant_id is None:
                 cur.execute(
-                    """SELECT id,hostname,connection_type,status,provider_name,
+                    """SELECT id,tenant_id,site_id,hostname,connection_type,status,provider_name,
                               provider_zone_id,nameservers
                        FROM picho_domain_connections WHERE id=%s""",
                     (str(connection_id),),
@@ -165,7 +165,41 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
             activated = cur.fetchone()
             # Activation and its downstream trigger commit atomically. Repeated
             # verification safely reasserts the same idempotent job.
+            hosting_status = "not_applicable"
             if activated and status == "active" and activated["connection_type"] == "ns":
+                # NS activation proves control of this hostname. Bridge it into
+                # the static-hosting registry when the customer selected a site.
+                # This is a database-only association: it does not write DNS.
+                site_id = domain.get("site_id")
+                if site_id:
+                    cur.execute(
+                        """INSERT INTO picho_domains
+                           (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                           SELECT %s,%s,%s,%s,%s,'verified',NOW()
+                           FROM picho_sites s
+                           WHERE s.id=%s AND s.tenant_id=%s
+                           ON CONFLICT(hostname) DO NOTHING""",
+                        (uuid4(), str(activated["tenant_id"]), str(site_id),
+                         activated["hostname"], "picho-ns-verified:" + str(activated["id"]),
+                         str(site_id), str(activated["tenant_id"])),
+                    )
+                    cur.execute(
+                        """SELECT status,published_release_id FROM picho_sites
+                           WHERE id=%s AND tenant_id=%s""",
+                        (str(site_id), str(activated["tenant_id"])),
+                    )
+                    hosting_site = cur.fetchone()
+                    if hosting_site is None:
+                        hosting_status = "site_unavailable"
+                    elif hosting_site["status"] == "suspended":
+                        hosting_status = "site_suspended"
+                    elif not hosting_site["published_release_id"]:
+                        hosting_status = "awaiting_publication"
+                    else:
+                        hosting_status = "ready"
+                else:
+                    hosting_status = "awaiting_site_assignment"
+
                 payload = {"domain_connection_id": str(activated["id"]),
                            "domain_name": activated["hostname"]}
                 encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
@@ -186,6 +220,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
         "observed_nameservers": observed,
         "authoritative_soa": authoritative,
         "activation_error": error,
+        "hosting_status": hosting_status if "hosting_status" in locals() else "not_active",
     }
 
 
