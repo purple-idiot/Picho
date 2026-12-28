@@ -268,5 +268,18 @@ jobs:
               except Exception as error:
                   print("AXRA_HTTPS_" + host.upper().replace('.', '_') + "_ERROR=" + type(error).__name__ + ":" + str(error)[:180])
           PY
+          echo "AXRA_HTTP_DIAGNOSTICS_BEGIN"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          echo "AXRA_NGINX_TO_API_DIRECT:"
+          "${compose[@]}" exec -T nginx sh -lc 'wget -S -O /dev/null -T 5 http://api:8000/health/live 2>&1 || true'
+          echo "AXRA_NGINX_LOOPBACK_HEALTH:"
+          curl -sS -i --max-time 8 http://127.0.0.1:8080/health/live 2>&1 | head -n 25 || true
+          echo "AXRA_API_LOOPBACK_HEALTH:"
+          "${compose[@]}" exec -T api python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8000/health/live",timeout=5); print("status="+str(r.status)); print(r.read(500).decode("utf-8","replace"))' 2>&1 || true
+          echo "AXRA_NGINX_RECENT_ERRORS:"
+          "${compose[@]}" logs --no-color --tail=100 nginx 2>&1 | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' | tail -n 100
+          echo "AXRA_API_RECENT_ERRORS:"
+          "${compose[@]}" logs --no-color --tail=100 api 2>&1 | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' | tail -n 100
+          echo "AXRA_HTTP_DIAGNOSTICS_END"
           echo "AXRA_STATE_CHECK=complete"
           REMOTE
