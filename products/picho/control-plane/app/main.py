@@ -37,7 +37,7 @@ from app.deployments import (create_deployment, get_deployment, list_deployments
 from app.customers import (authenticate_customer, create_customer, create_customer_pending_verification, create_pending_customer_verification_for_email, verify_customer_email_token, create_password_reset_for_email, reset_customer_password, create_site, update_site, delete_empty_site, transition_site_status, list_sites, list_customers, list_tenants, list_all_sites, get_workspace)
 from app.schemas import DeploymentRequest
 from app.releases import MAX_ARCHIVE_BYTES, list_releases, select_release, store_release
-from app.domains import create_domain, list_domains, list_all_domains, verify_domain, regenerate_domain_token, delete_pending_domain, reassign_customer_domain, disable_customer_domain, delete_disabled_domain, admin_delete_domain
+
 from app.publishing import enqueue_publication, publication_status, rollback_release
 from app.security import (
     enforce_login_rate_limit, enforce_registration_rate_limit,
