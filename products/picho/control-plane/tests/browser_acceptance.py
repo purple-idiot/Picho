@@ -339,12 +339,15 @@ def main() -> int:
                 ):
                     domain_row.locator("[data-domain-remove]").click()
                 customer.locator("#toast").get_by_text("Domain registration removed. Existing DNS data was preserved; you can add this domain again.").wait_for()
+                # Wait for the post-delete domain refresh to finish before matching
+                # the separate website-list request triggered by the Releases page.
+                customer.locator("#page-content").get_by_text("No domain connections", exact=True).wait_for(timeout=15000)
 
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/sites") and response.request.method == "GET",
                     timeout=30000,
                 ) as release_sites_response_info:
-                    customer.locator('button[data-page="releases"]').first.click()
+                    customer.locator('button.nav-item[data-page="releases"]').click()
                 release_sites_response = release_sites_response_info.value
                 try:
                     release_sites_body = release_sites_response.json()
