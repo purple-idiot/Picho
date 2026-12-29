@@ -20,6 +20,7 @@ class DomainActivationWorkerTests(unittest.TestCase):
         self.assertEqual(result, [expected])
         sql = cursor.execute.call_args.args[0]
         self.assertIn("connection_type='ns'", sql)
+        self.assertIn("connection_type='txt'", sql)
         self.assertIn("provider_name='cloudflare'", sql)
         self.assertIn("status='awaiting_nameserver_delegation'", sql)
         self.assertIn("activation_error='cloudflare_zone_not_configured'", sql)
