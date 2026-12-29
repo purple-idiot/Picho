@@ -331,6 +331,29 @@ def complete_publication(job: dict[str, Any]) -> None:
                   AND status IN ('created','pending','active')""",
                 (str(job["release_id"]), str(job["site_id"]), str(job["tenant_id"]),
                  str(job["release_id"])))
+            if cursor.rowcount == 1:
+                # A domain can be connected before its first release is live.
+                # Complete the verified NS-to-site mapping now that this exact
+                # selected release is published. Repeated publication is safe;
+                # existing hostname mappings are never reassigned or overwritten.
+                cursor.execute("""SELECT id,hostname FROM picho_domain_connections
+                    WHERE tenant_id=%s AND site_id=%s
+                      AND connection_type='ns' AND status='active'
+                    ORDER BY created_at""",
+                    (str(job["tenant_id"]), str(job["site_id"])))
+                for domain in cursor.fetchall():
+                    cursor.execute("""INSERT INTO picho_domains
+                        (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                        SELECT %s,%s,%s,%s,%s,'verified',NOW()
+                        FROM picho_sites s
+                        WHERE s.id=%s AND s.tenant_id=%s AND s.status='active'
+                          AND s.published_release_id=%s
+                        ON CONFLICT(hostname) DO NOTHING""",
+                        (str(uuid4()), str(job["tenant_id"]), str(job["site_id"]),
+                         domain["hostname"],
+                         "picho-ns-verified:" + str(domain["id"]),
+                         str(job["site_id"]), str(job["tenant_id"]),
+                         str(job["release_id"])))
 
 
 def fail_publication(job: dict[str, Any], error_code: str) -> None:
