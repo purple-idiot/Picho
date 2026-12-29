@@ -232,80 +232,20 @@ def verify_mail_domain(domain_id: UUID, who=Depends(customer)):
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/dns/propagate")
 def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
-    """Publish the initial Picho DNS baseline once; never reconcile customer edits."""
+    """Run the staged, additive publisher; MX remains behind operator approval."""
     if os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() != "true":
         raise HTTPException(503, "mail_service_not_enabled")
-    # MX publication is an externally visible routing change. Require an
-    # explicit operator readiness attestation after public SMTP ingress,
-    # firewall/OCI rules, listener health and outbound-delivery qualification.
-    if os.getenv("PICHO_MAIL_INBOUND_READY", "false").strip().lower() != "true":
-        raise HTTPException(503, "mail_inbound_readiness_not_approved")
-    with connect() as db:
-        with db.cursor() as cur:
-            cur.execute(
-                """SELECT domain_name, status, dkim_selector, dkim_public_key,
-                          spf_record, dns_initial_propagated
-                   FROM picho_mail_domains
-                   WHERE id=%s AND tenant_id=%s FOR UPDATE""",
-                (domain_id, who["tenant_id"]),
-            )
-            domain = cur.fetchone()
-            if not domain:
-                raise HTTPException(404, "mail_domain_not_found")
-            if domain["dns_initial_propagated"]:
-                return {"status": "already_propagated", "changed": False,
-                        "message": "Initial DNS publication already completed; customer DNS edits are left untouched."}
-            if domain["status"] not in ("verified", "active"):
-                raise HTTPException(409, "mail_domain_ownership_not_verified")
-            if not domain["dkim_selector"] or not domain["dkim_public_key"]:
-                raise HTTPException(409, "mail_dkim_not_configured")
-            if not domain["spf_record"]:
-                raise HTTPException(409, "customer_spf_policy_not_configured")
-
-            try:
-                cur.execute(
-                    """SELECT provider_name,provider_zone_id,hostname,connection_type,status
-                       FROM picho_domain_connections
-                       WHERE tenant_id=%s AND hostname=%s""",
-                    (who["tenant_id"], domain["domain_name"]),
-                )
-                connection = cur.fetchone()
-                if not connection or connection["connection_type"] != "ns" or connection["provider_name"] != "cloudflare" or not connection["provider_zone_id"]:
-                    raise HTTPException(409, "customer_cloudflare_zone_not_assigned")
-                zone_id = str(connection["provider_zone_id"])
-                zone = cloudflare_dns._zone_request("GET", zone_id).get("result") or {}
-                name = domain["domain_name"].rstrip(".").lower()
-                if str(zone.get("id") or "") != zone_id or str(zone.get("name") or "").rstrip(".").lower() != name or zone.get("status") != "active":
-                    raise HTTPException(409, "customer_cloudflare_zone_identity_mismatch")
-                mail_host = _mail_hostname()
-                if not mail_host:
-                    raise HTTPException(503, "mail_hostname_not_configured")
-                initial = [
-                    {"type": "MX", "name": name, "content": mail_host + ".", "priority": 10, "proxied": False},
-                    {"type": "TXT", "name": name, "content": domain["spf_record"], "proxied": False},
-                    {"type": "TXT", "name": "_dmarc." + name, "content": _dmarc_policy(), "proxied": False},
-                    {"type": "TXT", "name": domain["dkim_selector"] + "._domainkey." + name,
-                     "content": "v=DKIM1; k=rsa; p=" + domain["dkim_public_key"], "proxied": False},
-                ]
-                published = [cloudflare_dns.create_zone_record(zone_id, item) for item in initial]
-            except cloudflare_dns.CloudflareError as exc:
-                detail = str(exc)
-                status = 409 if "conflict" in detail else 503
-                raise HTTPException(status, detail) from exc
-
-            cur.execute(
-                """UPDATE picho_mail_domains
-                   SET dns_initial_propagated=TRUE, dns_initial_propagated_at=NOW(),
-                       updated_at=NOW()
-                   WHERE id=%s AND tenant_id=%s AND dns_initial_propagated=FALSE""",
-                (domain_id, who["tenant_id"]),
-            )
-            audit(cur, who, "mail_dns_initially_propagated", domain_id,
-                  {"record_types": ["MX", "TXT", "TXT", "TXT"]})
-    return {"status": "propagated", "changed": any(item["created"] for item in published),
-            "records": [{"type": item["record"]["type"], "name": item["record"]["name"],
-                         "created": item["created"]} for item in published],
-            "message": "Initial defaults published. Future customer DNS edits will never be restored or overwritten."}
+    from app.mail_dns_lifecycle import publish_ready_mail_dns
+    result = publish_ready_mail_dns(str(domain_id), str(who["tenant_id"]))
+    if result.get("reason") == "mail_domain_not_found":
+        raise HTTPException(404, "mail_domain_not_found")
+    if result.get("reason") in {
+        "mail_domain_not_verified", "active_ns_connection_required",
+        "cloudflare_zone_not_assigned", "brevo_dns_not_ready",
+        "mail_dkim_not_configured",
+    }:
+        raise HTTPException(409, str(result["reason"]))
+    return result
 
 
 @router.get("/api/v1/customer/mail/domains/{domain_id}/dns/records")
