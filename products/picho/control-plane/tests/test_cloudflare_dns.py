@@ -109,5 +109,28 @@ class CloudflareDnsTests(unittest.TestCase):
         self.assertEqual(create_payload["account"]["id"], "shared-account-id")
 
 
+
+    @patch("app.cloudflare_dns.list_zone_records", return_value=[
+        {"id": "customer-cname", "type": "CNAME", "name": "example.test",
+         "content": "customer-target.example."}
+    ])
+    def test_website_a_record_refuses_to_coexist_with_customer_cname(self, list_records):
+        with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "conflict"):
+            cloudflare_dns.create_zone_record("zone-1", {
+                "type": "A", "name": "example.test", "content": "192.0.2.20",
+                "ttl": 1, "proxied": True,
+            })
+
+    @patch("app.cloudflare_dns.list_zone_records", return_value=[
+        {"id": "customer-a", "type": "A", "name": "www.example.test",
+         "content": "192.0.2.30"}
+    ])
+    def test_website_cname_refuses_to_coexist_with_customer_a_record(self, list_records):
+        with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "conflict"):
+            cloudflare_dns.create_zone_record("zone-1", {
+                "type": "CNAME", "name": "www.example.test",
+                "content": "hosting.example.test", "ttl": 1, "proxied": True,
+            })
+
 if __name__ == "__main__":
     unittest.main()
