@@ -348,7 +348,11 @@ def complete_publication(job: dict[str, Any]) -> None:
                         FROM picho_sites s
                         WHERE s.id=%s AND s.tenant_id=%s AND s.status='active'
                           AND s.published_release_id=%s
-                        ON CONFLICT(hostname) DO NOTHING""",
+                        ON CONFLICT(hostname) DO UPDATE
+                        SET status='verified',verified_at=COALESCE(picho_domains.verified_at,EXCLUDED.verified_at)
+                        WHERE picho_domains.tenant_id=EXCLUDED.tenant_id
+                          AND picho_domains.site_id=EXCLUDED.site_id
+                          AND picho_domains.status='pending'""",
                         (str(uuid4()), str(job["tenant_id"]), str(job["site_id"]),
                          domain["hostname"],
                          "picho-ns-verified:" + str(domain["id"]),
