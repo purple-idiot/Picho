@@ -196,6 +196,12 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                 )
                 self.assertEqual(cursor.fetchone()[0], 0)
 
+        # Keep a second empty site for the independent empty-site deletion check.
+        second_site = self.client.post("/api/v1/customer/sites", headers=customer_headers, json={
+            "name": "Journey Secondary Website", "slug": "journey-secondary", "plan": "shared",
+        })
+        self.assertEqual(second_site.status_code, 201, second_site.text)
+
         release_ids = []
         publication_jobs = []
         for version, html in (("v1", b"<h1>Version one</h1>"),
