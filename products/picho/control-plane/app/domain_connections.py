@@ -322,24 +322,30 @@ def reconcile_txt_hosting(tenant_id: str, connection_id: UUID) -> dict[str, Any]
             elif site["status"] != "active" or not site["published_release_id"]:
                 hosting_status = "awaiting_publication"
             else:
-                cursor.execute(
-                    """INSERT INTO picho_domains
-                       (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
-                       VALUES(%s,%s,%s,%s,%s,'verified',NOW())
-                       ON CONFLICT(hostname) DO NOTHING""",
-                    (str(uuid4()), tenant_id, str(site_id), domain["hostname"],
-                     "picho-txt-verified:" + str(connection_id)),
-                )
-                cursor.execute(
-                    """SELECT tenant_id,site_id,status FROM picho_domains WHERE hostname=%s""",
-                    (domain["hostname"],),
-                )
-                mapping = cursor.fetchone()
-                if (mapping is None or str(mapping["tenant_id"]) != str(tenant_id)
-                        or str(mapping["site_id"]) != str(site_id)):
+                mapping_conflict = False
+                for hosted_hostname in (
+                    domain["hostname"],
+                    "www." + domain["hostname"],
+                ):
+                    cursor.execute(
+                        """INSERT INTO picho_domains
+                           (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                           VALUES(%s,%s,%s,%s,%s,'verified',NOW())
+                           ON CONFLICT(hostname) DO NOTHING""",
+                        (str(uuid4()), tenant_id, str(site_id), hosted_hostname,
+                         "picho-txt-verified:" + str(connection_id)),
+                    )
+                    cursor.execute(
+                        """SELECT tenant_id,site_id,status FROM picho_domains WHERE hostname=%s""",
+                        (hosted_hostname,),
+                    )
+                    mapping = cursor.fetchone()
+                    if (mapping is None or str(mapping["tenant_id"]) != str(tenant_id)
+                            or str(mapping["site_id"]) != str(site_id)
+                            or mapping["status"] != "verified"):
+                        mapping_conflict = True
+                if mapping_conflict:
                     hosting_status = "domain_mapping_conflict"
-                elif mapping["status"] != "verified":
-                    hosting_status = "domain_mapping_not_verified"
                 else:
                     hosting_status = "ready"
 
