@@ -1,4 +1,4 @@
-"""Read-only nameserver delegation and Cloudflare activation checks (PH-DOMAIN-04)."""
+"""Nameserver activation checks and safe website DNS provisioning (PH-DOMAIN-04)."""
 from __future__ import annotations
 
 import os
