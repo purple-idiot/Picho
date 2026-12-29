@@ -651,6 +651,20 @@ def main() -> int:
                         + str({"mail_domains": mail_domain_count, "mail_setup_jobs": mail_setup_job_count})
                     )
 
+                # Mail is an explicit customer choice, separate from website hosting.
+                mail_domain = test_domain
+                mail_create = customer.evaluate("""async hostname => {
+                    const token=sessionStorage.getItem('picho.operator.token');
+                    const response=await fetch('/api/v1/customer/mail/domains',{
+                        method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},
+                        body:JSON.stringify({domain_name:hostname})
+                    });
+                    return {status:response.status,body:await response.json().catch(()=>({}))};
+                }""", mail_domain)
+                if mail_create["status"] != 201 or mail_create["body"].get("domain_name") != mail_domain:
+                    raise AssertionError("Explicit mail-domain opt-in failed: " + str(mail_create))
+
                 customer.locator('button[data-page="deployments"]').click()
                 customer.locator("#picho-deployment-form").wait_for()
 
