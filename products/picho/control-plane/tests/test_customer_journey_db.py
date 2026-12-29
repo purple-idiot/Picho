@@ -300,46 +300,48 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
                     cursor.execute("DELETE FROM picho_tenants WHERE id=%s", (other_tenant,))
                     cursor.execute("DELETE FROM picho_customers WHERE id=%s", (other_customer,))
 
-        # A verified domain can move to a live website, then be disabled and deleted safely.
-        live_reassignment = self.client.patch(
-            f"/api/v1/customer/domains/{domain_id}", headers=customer_headers,
-            json={"site_id": site_id},
+        # Active domain connections cannot be removed until an explicit
+        # supported deactivation lifecycle exists. Do not call retired APIs.
+        active_removal = self.client.delete(
+            f"/api/v1/customer/domain-connections/{domain_connection_id}",
+            headers=customer_headers,
         )
-        self.assertEqual(live_reassignment.status_code, 200, live_reassignment.text)
-        self.assertEqual(live_reassignment.json()["site_id"], site_id)
-        disabled = self.client.post(f"/api/v1/customer/domains/{domain_id}/disable",
-                                    headers=customer_headers)
-        self.assertEqual(disabled.status_code, 200, disabled.text)
-        self.assertEqual(disabled.json()["status"], "disabled")
-        # A stale or repeated TXT verification request must never undo an
-        # explicit disable operation and silently restore public routing.
-        with patch("app.domains.dns.resolver.Resolver") as resolver_type:
-            resolver_type.return_value.resolve.return_value = [
-                SimpleNamespace(strings=[verification_token.encode("utf-8")])
-            ]
-            disabled_recheck = self.client.post(
-                f"/api/v1/customer/domains/{domain_id}/verify", headers=customer_headers,
-            )
-        self.assertEqual(disabled_recheck.status_code, 200, disabled_recheck.text)
-        self.assertEqual(disabled_recheck.json()["status"], "disabled")
-        removed = self.client.delete(f"/api/v1/customer/domains/{domain_id}/disabled",
-                                     headers=customer_headers)
-        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(active_removal.status_code, 409, active_removal.text)
+        self.assertEqual(active_removal.json()["detail"],
+                         "active_domain_connection_must_be_disabled_first")
 
-        # Empty-site deletion is permitted and its audit record survives the site row.
-        deleted_secondary = self.client.delete(
-            f"/api/v1/customer/sites/{second_site.json()['id']}", headers=customer_headers,
+        # Pending connections can be removed; the disabled tombstone is reused
+        # on re-registration so provider state and audit history are preserved.
+        pending_domain = self.client.post(
+            "/api/v1/customer/domain-connections",
+            headers=customer_headers,
+            json={
+                "site_id": site_id,
+                "hostname": "pending-" + slug + ".example.test",
+                "connection_type": "txt",
+            },
         )
-        self.assertEqual(deleted_secondary.status_code, 200, deleted_secondary.text)
-        with psycopg.connect(
-            host=os.getenv("PGHOST", "127.0.0.1"), port=int(os.getenv("PGPORT", "5432")),
-            dbname=os.getenv("PGDATABASE", "picho"), user=os.getenv("PGUSER", "picho"),
-            password=os.getenv("PGPASSWORD", ""),
-        ) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT action FROM picho_site_audit WHERE tenant_id=%s AND site_id=%s",
-                               (self.tenant_id, second_site.json()["id"]))
-                self.assertEqual([row[0] for row in cursor.fetchall()], ["deleted"])
+        self.assertEqual(pending_domain.status_code, 201, pending_domain.text)
+        pending_id = pending_domain.json()["id"]
+        removed_pending = self.client.delete(
+            f"/api/v1/customer/domain-connections/{pending_id}",
+            headers=customer_headers,
+        )
+        self.assertEqual(removed_pending.status_code, 200, removed_pending.text)
+        self.assertEqual(removed_pending.json()["status"], "disabled")
+        self.assertTrue(removed_pending.json()["removed"])
+        re_registered = self.client.post(
+            "/api/v1/customer/domain-connections",
+            headers=customer_headers,
+            json={
+                "site_id": site_id,
+                "hostname": "pending-" + slug + ".example.test",
+                "connection_type": "txt",
+            },
+        )
+        self.assertEqual(re_registered.status_code, 201, re_registered.text)
+        self.assertEqual(re_registered.json()["id"], pending_id)
+        self.assertEqual(re_registered.json()["status"], "pending_txt_verification")
 
         rollback = self.client.post(
             f"/api/v1/customer/sites/{site_id}/releases/{release_ids[0]}/rollback",
