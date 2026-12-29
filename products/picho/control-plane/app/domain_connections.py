@@ -165,8 +165,6 @@ def project_verified_domain_connection(
                 return {"hosting_status": "site_suspended"}
             if site["status"] != "active":
                 return {"hosting_status": "site_unavailable"}
-            if not site["published_release_id"]:
-                return {"hosting_status": "awaiting_publication"}
             cursor.execute(
                 """INSERT INTO picho_domains
                    (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
@@ -189,7 +187,9 @@ def project_verified_domain_connection(
                 return {"hosting_status": "domain_mapping_conflict"}
             if mapping["status"] != "verified":
                 return {"hosting_status": "domain_mapping_not_verified"}
-            return {"hosting_status": "ready"}
+            return {
+                "hosting_status": "ready" if site["published_release_id"] else "awaiting_publication"
+            }
 
 
 def assign_domain_connection_site(
@@ -240,8 +240,6 @@ def assign_domain_connection_site(
                     hosting_status = "site_suspended"
                 elif site["status"] != "active":
                     hosting_status = "site_unavailable"
-                elif not site["published_release_id"]:
-                    hosting_status = "awaiting_publication"
                 else:
                     cursor.execute(
                         """INSERT INTO picho_domains
@@ -263,7 +261,10 @@ def assign_domain_connection_site(
                     if (mapping is None or str(mapping["tenant_id"]) != str(tenant_id)
                             or str(mapping["site_id"]) != str(site_id)):
                         raise ValueError("domain_mapping_conflict")
-                    hosting_status = "ready" if mapping["status"] == "verified" else "domain_mapping_not_verified"
+                    hosting_status = (
+                        "domain_mapping_not_verified" if mapping["status"] != "verified"
+                        else "ready" if site["published_release_id"] else "awaiting_publication"
+                    )
             return {
                 "id": str(domain["id"]), "hostname": domain["hostname"],
                 "site_id": str(site_id), "status": domain["status"],
