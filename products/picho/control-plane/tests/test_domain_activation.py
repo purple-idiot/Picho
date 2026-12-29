@@ -106,8 +106,8 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         }
         write_cursor = MagicMock()
         write_cursor.fetchone.side_effect = [
-            {"id": connection_id, "tenant_id": tenant_id, "hostname": "axra.example",
-             "connection_type": "ns"},
+            {"id": connection_id, "tenant_id": tenant_id, "site_id": site_id,
+             "hostname": "axra.example", "connection_type": "ns"},
             {"status": "active", "published_release_id": uuid4()},
             {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
             {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
