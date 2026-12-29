@@ -14,7 +14,76 @@
         redir https://{host}{uri} 308
     }
 
-    @operator_ip expression {http.request.host} matches '^[0-9.]+$'
+    @operator_ip expression {http.request.host}.matches('^[0-9.]+
+    handle @operator_ip {
+        @api path /api/*
+        handle @api {
+            reverse_proxy nginx:8080
+        }
+
+        @panel path /panel /panel/*
+        handle @panel {
+            uri strip_prefix /panel
+            root * /srv/picho-web
+            try_files {path} /index.html
+            file_server
+        }
+
+        @admin path /admin /admin/*
+        handle @admin {
+            uri strip_prefix /admin
+            root * /srv/picho-web
+            try_files {path} /index.html
+            file_server
+        }
+
+        @root path /
+        handle @root {
+            redir /panel 302
+        }
+
+        handle {
+            reverse_proxy nginx:8080
+        }
+    }
+
+    # Phase-one customer HTTP: serve the published site directly. HTTPS
+    # enforcement is enabled only after the HTTP publication path is verified.
+    handle {
+        reverse_proxy nginx:80
+    }
+}
+
+# Customer HTTPS is independent of the Picho operator hostname. Caddy's
+# on-demand TLS ask endpoint authorizes only verified domains with a live
+# published release. Operator access remains on the VM IP over HTTP for now.
+https:// {
+    tls {
+        on_demand
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    @webmail host {$PICHO_WEBMAIL_HOSTNAME}
+    handle @webmail {
+        reverse_proxy roundcube:80
+    }
+
+    @mail_ingress path /__picho/mail-ingress/v1/inbound
+    handle @mail_ingress {
+        uri strip_prefix /__picho/mail-ingress
+        reverse_proxy mail-ingress:8080
+    }
+
+    handle {
+        reverse_proxy nginx:80
+    }
+}
+)
     handle @operator_ip {
         @api path /api/*
         handle @api {
