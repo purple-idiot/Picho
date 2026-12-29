@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from psycopg.rows import dict_row
 
 from app.auth import current_identity
-from app import cloudflare_dns
+from app import cloudflare_dns, domain_dns
 
 router = APIRouter(tags=["admin domains"])
 
@@ -244,50 +244,18 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                 else:
                     hosting_status = "awaiting_site_assignment"
 
-                payload = {"domain_connection_id": str(activated["id"]),
-                           "domain_name": activated["hostname"]}
-                encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-                cur.execute(
-                    """INSERT INTO picho_mail_provisioning_jobs
-                       (id,tenant_id,action,resource_id,idempotency_key,payload)
-                       VALUES(%s,%s,'domain_setup',%s,%s,%s::jsonb)
-                       ON CONFLICT(idempotency_key) DO NOTHING""",
-                    (uuid4(), str(activated["tenant_id"]), str(activated["id"]),
-                     "picho-domain-setup:" + str(activated["id"]), encoded),
-                )
-    # DNS creation is deliberately opt-in at deployment level. When enabled,
-    # only an absent apex web-routing record is added; customer records are never
-    # replaced, edited, or deleted. Conflicts remain visible for operator review.
-    routing_status = "not_attempted"
-    if (status == "active" and hosting_status == "ready"
-            and os.getenv("PICHO_AUTO_WEBSITE_DNS_ENABLED", "").strip().lower() == "true"):
-        base_url = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
-        try:
-            parsed = urlsplit(base_url)
-            target = (parsed.hostname or "").rstrip(".").lower()
-            if parsed.scheme != "https" or not target or parsed.username or parsed.password or parsed.query or parsed.fragment or target == domain["hostname"]:
-                routing_status = "target_unavailable"
-            else:
-                records = cloudflare_dns.list_zone_records(str(domain["provider_zone_id"]), domain["hostname"])
-                web_records = [r for r in records if str(r.get("type", "")).upper() in {"A", "AAAA", "CNAME"}]
-                exact = [r for r in web_records if str(r.get("type", "")).upper() == "CNAME"
-                         and str(r.get("content", "")).rstrip(".").lower() == target]
-                if exact:
-                    routing_status = "already_configured"
-                elif web_records:
-                    routing_status = "conflict_requires_review"
-                else:
-                    cloudflare_dns.create_zone_record(str(domain["provider_zone_id"]), {
-                        "type": "CNAME", "name": domain["hostname"], "content": target,
-                        "ttl": 1, "proxied": True,
-                    })
-                    routing_status = "created"
-        except cloudflare_dns.CloudflareError:
-            routing_status = "provider_error"
+    # NS onboarding owns DNS in its dedicated Cloudflare zone. Provision the
+    # website-only apex/www defaults once delegation is active; this is
+    # idempotent and refuses to overwrite conflicting customer records.
+    routing = domain_dns.provision_website_defaults(connection_id) if status == "active" else {
+        "status": "not_active", "records": [],
+    }
     return {
         "id": str(connection_id),
         "hostname": domain["hostname"],
-        "website_routing_status": routing_status,
+        "website_routing_status": routing["status"],
+        "website_dns_records": routing.get("records", []),
+        "website_dns_message": routing.get("message"),
         "status": status,
         "provider_status": (zone.get("status") if "zone" in locals() else None),
         "assigned_nameservers": assigned,
