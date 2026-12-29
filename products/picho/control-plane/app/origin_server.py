@@ -73,13 +73,6 @@ def authorize_certificate(domain: str = Query(min_length=3, max_length=253)):
         hostname = normalize_domain(domain)
     except (UnicodeError, ValueError):
         raise HTTPException(status_code=404, detail="domain_not_authorized")
-    configured_operator_host = os.getenv("PICHO_OPERATOR_HOSTNAME", "").strip().lower().rstrip(".")
-    try:
-        configured_operator_host = normalize_domain(configured_operator_host)
-    except (UnicodeError, ValueError):
-        configured_operator_host = None
-    if configured_operator_host and hostname == configured_operator_host:
-        return Response(status_code=204)
     configured_webmail_host = os.getenv("PICHO_WEBMAIL_HOSTNAME", "").strip().lower().rstrip(".")
     try:
         configured_webmail_host = normalize_domain(configured_webmail_host)
