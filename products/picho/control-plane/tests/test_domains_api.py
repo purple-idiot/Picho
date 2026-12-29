@@ -25,16 +25,17 @@ class LegacyDomainApiRemovalTests(unittest.TestCase):
         self.client.close()
 
     def test_legacy_customer_domain_creation_and_verification_routes_are_gone(self):
+        # StaticFiles returns 405 for unsupported POST methods on retired paths.
         self.assertEqual(self.client.post(
             "/api/v1/customer/domains",
             json={"hostname": "example.com"},
-        ).status_code, 404)
+        ).status_code, 405)
         self.assertEqual(self.client.get(
             "/api/v1/customer/domains",
         ).status_code, 404)
         self.assertEqual(self.client.post(
             "/api/v1/customer/domains/00000000-0000-0000-0000-000000000001/verify",
-        ).status_code, 404)
+        ).status_code, 405)
 
     def test_legacy_admin_domain_registry_route_is_gone(self):
         self.assertEqual(self.client.get("/api/v1/admin/domains").status_code, 404)
