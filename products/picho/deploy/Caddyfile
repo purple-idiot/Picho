@@ -14,41 +14,8 @@
         redir https://{host}{uri} 308
     }
 
-    @operator_ip `{http.request.host}.matches(r'^[0-9.]+
-    handle @operator_ip {
-        @api path /api/*
-        handle @api {
-            reverse_proxy nginx:8080
-        }
-
-        @panel path /panel /panel/*
-        handle @panel {
-            uri strip_prefix /panel
-            root * /srv/picho-web
-            try_files {path} /index.html
-            file_server
-        }
-
-        @admin path /admin /admin/*
-        handle @admin {
-            uri strip_prefix /admin
-            root * /srv/picho-web
-            try_files {path} /index.html
-            file_server
-        }
-
-        @root path /
-        handle @root {
-            redir /panel 302
-        }
-
-        handle {
-            reverse_proxy nginx:8080
-        }
-    }
-
-    # Phase-one customer HTTP: serve the published site directly. HTTPS
-    # enforcement is enabled only after the HTTP publication path is verified.
+    # Customer HTTP is the first protocol acceptance gate. Keep operator
+    # routes off customer hostnames until a dedicated platform hostname exists.
     handle {
         reverse_proxy nginx:80
     }
