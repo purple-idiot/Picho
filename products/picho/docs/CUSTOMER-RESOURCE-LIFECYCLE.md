@@ -36,7 +36,9 @@ Picho has two deliberately separate onboarding modes. Both use the tenant-scoped
 - The customer changes nameservers at their registrar.
 - Picho activates DNS management only after the zone is active, public delegation matches the assigned nameservers, and authoritative DNS responds.
 - Website association is tenant-scoped. Picho never guesses between multiple eligible websites.
-- Website routing records are provisioned only for an active domain associated with a live, published website. Existing customer records are never overwritten; conflicts require review.
+- On NS activation, Picho automatically adds apex and `www` A records using `PICHO_PUBLIC_IPV4`; optional AAAA records use `PICHO_PUBLIC_IPV6`. Exact existing records are reused, while differing values, TTL/proxy settings, or CNAME conflicts are reported for review and never overwritten.
+- DNS may be ready before a website is published. Picho serves content and authorizes HTTPS only after the verified domain is associated with the tenant's selected, published website release.
+- Website DNS defaults are an initial provisioning action, not a reconciliation loop that restores customer-edited or deleted records. Customers can explicitly manage DNS; Picho leaves later edits untouched.
 - Customer DNS edits are explicit, tenant-scoped operations and are audited. Picho does not silently restore defaults after a customer changes or deletes them.
 - Mail DNS and Brevo are separate from website hosting and are conditional on explicit mail-hosting selection and operator readiness.
 
