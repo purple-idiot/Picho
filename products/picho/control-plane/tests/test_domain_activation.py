@@ -111,11 +111,11 @@ class WebsiteDnsDefaultsTests(unittest.TestCase):
         db = MagicMock()
         db.__enter__.return_value = db
         db.cursor.return_value.__enter__.return_value = cursor
-        with patch("app.domain_dns.connect", return_value=db), \\
+        with patch("app.domain_dns.connect", return_value=db), \
              patch.dict("os.environ", {
                  "PICHO_PUBLIC_IPV4": "192.0.2.20",
                  "PICHO_PUBLIC_IPV6": "2001:db8::20",
-             }, clear=True), \\
+             }, clear=True), \
              patch("app.domain_dns.provision_default_records", return_value={
                  "records": [{"created": True}, {"created": True},
                              {"created": True}, {"created": True}],
@@ -146,8 +146,8 @@ class WebsiteDnsDefaultsTests(unittest.TestCase):
         db = MagicMock()
         db.__enter__.return_value = db
         db.cursor.return_value.__enter__.return_value = cursor
-        with patch("app.domain_dns.connect", return_value=db), \\
-             patch.dict("os.environ", {}, clear=True), \\
+        with patch("app.domain_dns.connect", return_value=db), \
+             patch.dict("os.environ", {}, clear=True), \
              patch("app.domain_dns.provision_default_records") as provision:
             result = domain_dns.provision_website_defaults(uuid4())
         self.assertEqual(result["status"], "target_unavailable")
@@ -163,8 +163,8 @@ class WebsiteDnsDefaultsTests(unittest.TestCase):
         db = MagicMock()
         db.__enter__.return_value = db
         db.cursor.return_value.__enter__.return_value = cursor
-        with patch("app.domain_dns.connect", return_value=db), \\
-             patch.dict("os.environ", {"PICHO_PUBLIC_IPV4": "not-an-ip"}, clear=True), \\
+        with patch("app.domain_dns.connect", return_value=db), \
+             patch.dict("os.environ", {"PICHO_PUBLIC_IPV4": "not-an-ip"}, clear=True), \
              patch("app.domain_dns.provision_default_records") as provision:
             result = domain_dns.provision_website_defaults(uuid4())
         self.assertEqual(result["status"], "target_invalid")
@@ -204,7 +204,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
                    return_value=["ns1.example", "ns2.example"]), \
-             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \\
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \
              patch("app.domain_activation.domain_dns.provision_website_defaults",
                    return_value={"status": "created", "records": []}) as provision_website:
             result = check_domain_activation(connection_id, tenant_id)
@@ -251,7 +251,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
                    return_value=["ns1.example", "ns2.example"]), \
-             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \\
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \
              patch("app.domain_activation.domain_dns.provision_website_defaults",
                    return_value={"status": "created", "records": []}) as provision_website:
             result = check_domain_activation(connection_id, tenant_id)
@@ -296,7 +296,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
                    return_value=["ns1.example", "ns2.example"]), \
-             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \\
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \
              patch("app.domain_activation.domain_dns.provision_website_defaults",
                    return_value={"status": "created", "records": []}) as provision_website:
             result = check_domain_activation(connection_id, tenant_id)
