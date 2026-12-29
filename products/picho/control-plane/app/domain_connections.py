@@ -242,28 +242,106 @@ def txt_challenge_status(token: str, values: list[str] | None) -> str:
 
 
 def _website_dns_instructions(hostname: str, site_id: str | None) -> dict[str, object]:
-    """Return read-only website DNS guidance using the configured public ingress hostname."""
+    """Return the exact A records a TXT-mode customer must add at their DNS provider."""
     if not site_id:
         return {"status": "not_associated", "message": "Associate this domain with a Picho website to receive website routing instructions."}
-    base_url = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
-    if not base_url:
-        return {"status": "target_unavailable", "message": "Picho public website target is not configured by the operator."}
+    raw_ipv4 = os.getenv("PICHO_PUBLIC_IPV4", "").strip()
     try:
-        parsed = urlsplit(base_url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("invalid_public_base_url")
-        target = normalize_domain(parsed.hostname)
-    except (UnicodeError, ValueError):
-        return {"status": "target_unavailable", "message": "Picho public website target is not configured as a valid HTTPS hostname."}
-    if target == hostname:
-        return {"status": "target_unavailable", "message": "Picho public website target cannot be the customer domain itself."}
+        address = ipaddress.ip_address(raw_ipv4)
+        if address.version != 4:
+            raise ValueError("website_ipv4_target_invalid")
+    except ValueError:
+        return {"status": "target_unavailable", "message": "Picho's public IPv4 website target is not configured by the operator."}
     return {
         "status": "instructions_available",
-        "record_name": hostname,
-        "record_type": "CNAME for a subdomain; ALIAS/ANAME or provider CNAME flattening for a zone apex",
-        "record_value": target,
+        "records": [
+            {"type": "A", "name": "@", "value": str(address)},
+            {"type": "A", "name": "www", "value": str(address)},
+        ],
         "picho_dns_writes": False,
-        "message": "Add this routing record at your current DNS provider. A standard CNAME cannot be used at a DNS zone apex. If your provider does not support ALIAS, ANAME or CNAME flattening, ask the operator for an approved A/AAAA target.",
+        "message": "Add both A records at your current DNS provider. Keep the ownership TXT record in place. Picho will not change records in your external DNS zone.",
+    }
+
+
+def reconcile_txt_hosting(tenant_id: str, connection_id: UUID) -> dict[str, Any] | None:
+    """Associate a verified TXT domain with its selected published website, without DNS writes."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,hostname,site_id,status
+                   FROM picho_domain_connections
+                   WHERE tenant_id=%s AND id=%s AND connection_type='txt'""",
+                (tenant_id, str(connection_id)),
+            )
+            domain = cursor.fetchone()
+            if domain is None:
+                return None
+            if domain["status"] != "active":
+                return {"status": domain["status"], "hosting_status": "domain_not_verified"}
+            site_id = domain["site_id"]
+            if not site_id:
+                cursor.execute(
+                    """SELECT id FROM picho_sites
+                       WHERE tenant_id=%s AND status='active'
+                         AND published_release_id IS NOT NULL
+                       ORDER BY created_at""",
+                    (tenant_id,),
+                )
+                candidates = cursor.fetchall()
+                if len(candidates) == 1:
+                    site_id = candidates[0]["id"]
+                    cursor.execute(
+                        """UPDATE picho_domain_connections SET site_id=%s,updated_at=NOW()
+                           WHERE id=%s AND tenant_id=%s AND connection_type='txt'
+                             AND status='active' AND site_id IS NULL""",
+                        (str(site_id), str(connection_id), tenant_id),
+                    )
+                else:
+                    return {
+                        "id": str(connection_id), "domain": domain["hostname"],
+                        "connection_type": "txt", "status": "active", "verified": True,
+                        "hosting_status": "awaiting_site_assignment",
+                    }
+
+            cursor.execute(
+                """SELECT status,published_release_id FROM picho_sites
+                   WHERE id=%s AND tenant_id=%s""",
+                (str(site_id), tenant_id),
+            )
+            site = cursor.fetchone()
+            if site is None:
+                hosting_status = "site_unavailable"
+            elif site["status"] == "suspended":
+                hosting_status = "site_suspended"
+            elif site["status"] != "active" or not site["published_release_id"]:
+                hosting_status = "awaiting_publication"
+            else:
+                cursor.execute(
+                    """INSERT INTO picho_domains
+                       (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                       VALUES(%s,%s,%s,%s,%s,'verified',NOW())
+                       ON CONFLICT(hostname) DO NOTHING""",
+                    (str(uuid4()), tenant_id, str(site_id), domain["hostname"],
+                     "picho-txt-verified:" + str(connection_id)),
+                )
+                cursor.execute(
+                    """SELECT tenant_id,site_id,status FROM picho_domains WHERE hostname=%s""",
+                    (domain["hostname"],),
+                )
+                mapping = cursor.fetchone()
+                if (mapping is None or str(mapping["tenant_id"]) != str(tenant_id)
+                        or str(mapping["site_id"]) != str(site_id)):
+                    hosting_status = "domain_mapping_conflict"
+                elif mapping["status"] != "verified":
+                    hosting_status = "domain_mapping_not_verified"
+                else:
+                    hosting_status = "ready"
+
+    return {
+        "id": str(connection_id), "domain": domain["hostname"],
+        "connection_type": "txt", "status": "active", "verified": True,
+        "hosting_status": hosting_status,
+        "website_routing_status": "customer_dns_required" if hosting_status == "ready" else "not_ready",
     }
 
 
@@ -345,7 +423,7 @@ def verify_txt_domain_connection(
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT id,hostname,connection_type,status,verification_token
+                """SELECT id,hostname,site_id,connection_type,status,verification_token
                    FROM picho_domain_connections
                    WHERE tenant_id=%s AND id=%s""",
                 (tenant_id, str(connection_id)),
@@ -356,10 +434,7 @@ def verify_txt_domain_connection(
     if row["connection_type"] != "txt":
         raise ValueError("txt_verification_requires_txt_connection")
     if row["status"] == "active":
-        return {
-            "id": str(row["id"]), "domain": row["hostname"],
-            "connection_type": "txt", "status": "active", "verified": True,
-        }
+        return reconcile_txt_hosting(tenant_id, connection_id)
     if row["status"] != "pending_txt_verification":
         raise ValueError("txt_verification_not_pending")
     token = row["verification_token"]
@@ -388,11 +463,10 @@ def verify_txt_domain_connection(
             )
             verified = cursor.fetchone()
             if verified is not None:
-                return {
-                    "id": str(verified["id"]), "domain": verified["hostname"],
-                    "connection_type": "txt", "status": "active", "verified": True,
-                    "dns_status": "verified",
-                }
+                result = reconcile_txt_hosting(tenant_id, connection_id)
+                if result is not None:
+                    result["dns_status"] = "verified"
+                return result
             # A concurrent lifecycle change or token rotation must not be
             # overwritten by a stale DNS lookup.
             cursor.execute(
