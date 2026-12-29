@@ -279,88 +279,36 @@ def main() -> int:
                 customer.locator("#picho-site-feedback").get_by_text("Website project created").wait_for()
                 customer.locator("#picho-sites-list").get_by_text("Browser Secondary Site", exact=True).wait_for()
 
-                # Verify the exact TXT challenge, clipboard action, pending reassignment, rotation and deletion.
+                # Exercise the current TXT domain-connection lifecycle and safe removal.
                 customer.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE_URL)
-                customer.locator('button[data-page="domains"]').first.click()
-                customer.locator("#domain-hostname").wait_for()
-                test_domain = "www." + workspace_slug + ".example.test"
-                customer.locator("#domain-hostname").fill(test_domain)
-                if customer.locator("#domain-site").get_attribute("required") is not None:
-                    raise AssertionError("Website selection must be optional when registering a domain")
-                customer.locator("#picho-domain-form button[type=submit]").click()
-                customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
-                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
-                if "Not attached" not in domain_row.inner_text():
-                    raise AssertionError("New domain was not created independently of a website")
-                customer.locator("#picho-domain-list").get_by_text("Type: TXT", exact=False).wait_for()
-                customer.locator("#picho-domain-list").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
-                token_node = domain_row.locator("code")
-                original_txt_value = token_node.inner_text()
-                domain_row.locator("[data-copy-domain-txt]").click()
-                customer.locator("#toast").get_by_text("TXT verification value copied.").wait_for()
-                if customer.evaluate("() => navigator.clipboard.readText()") != original_txt_value:
+                customer.locator('button[data-page="domain-connections"]').first.click()
+                customer.locator("#dc-hostname").wait_for()
+                test_domain = workspace_slug + ".example.test"
+                customer.locator("#dc-hostname").fill(test_domain)
+                customer.locator('input[name="dc-type"][value="txt"]').check()
+                customer.locator("#domain-connection-form button[type=submit]").click()
+                domain_row = customer.locator("#page-content table tbody tr").filter(has_text=test_domain)
+                domain_row.wait_for()
+                domain_id = domain_row.locator("[data-domain-instructions]").get_attribute("data-domain-instructions")
+                domain_row.locator("[data-domain-instructions]").click()
+                customer.locator("#domain-detail-panel").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
+                token_value = customer.locator("#domain-detail-panel button[data-copy-value]").get_attribute("data-copy-value")
+                if not token_value or len(token_value) < 20:
+                    raise AssertionError("TXT ownership challenge did not expose its generated token")
+                customer.locator("#domain-detail-panel button[data-copy-value]").click()
+                if customer.evaluate("() => navigator.clipboard.readText()") != token_value:
                     raise AssertionError("TXT copy control did not copy the exact verification token")
-                domain_row.locator("select").select_option(label="Browser Secondary Site")
-                reassigned_site_id = domain_row.locator("select").input_value()
-                reassigned_domain_id = domain_row.locator("[data-reassign-domain]").get_attribute("data-reassign-domain")
+                domain_row = customer.locator("#page-content table tbody tr").filter(has_text=test_domain)
                 customer.once("dialog", lambda dialog: dialog.accept())
                 with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domains/" + reassigned_domain_id)
-                    and response.request.method == "PATCH"
+                    lambda response: response.url.endswith("/api/v1/customer/domain-connections/" + domain_id)
+                    and response.request.method == "DELETE"
                     and response.status == 200,
                     timeout=15000,
-                ) as reassignment_response_info, customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domains")
-                    and response.request.method == "GET"
-                    and response.status == 200,
-                    timeout=15000,
-                ) as reassignment_refresh_info:
-                    domain_row.locator("[data-reassign-domain]").click()
-                reassignment_response = reassignment_response_info.value
-                if reassignment_response.json().get("site_id") != reassigned_site_id:
-                    raise AssertionError("Domain reassignment API did not persist the selected website")
-                reassignment_refresh = reassignment_refresh_info.value
-                reassigned_domains = reassignment_refresh.json()
-                reassigned_domain = next(
-                    (item for item in reassigned_domains if item["hostname"] == test_domain),
-                    None,
-                )
-                if reassigned_domain is None or reassigned_domain["site_id"] != reassigned_site_id:
-                    raise AssertionError("Domain list refresh did not show the persisted website association")
-                customer.locator("#toast").get_by_text("Domain association updated.").wait_for()
-
-                customer.once("dialog", lambda dialog: dialog.accept())
-                with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domains/" + reassigned_domain["id"] + "/regenerate-token")
-                    and response.request.method == "POST"
-                    and response.status == 200,
-                    timeout=15000,
-                ) as regeneration_response_info, customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domains")
-                    and response.request.method == "GET"
-                    and response.status == 200,
-                    timeout=15000,
-                ) as refreshed_domains_response_info:
-                    domain_row.locator("[data-regenerate-domain]").click()
-                regeneration_response = regeneration_response_info.value
-                rotated_record = regeneration_response.json()
-                rotated_txt_value = rotated_record.get("verification_token")
-                if not rotated_txt_value or rotated_txt_value == original_txt_value:
-                    raise AssertionError("Token regeneration API did not return a new verification token")
-                refreshed_domains_response = refreshed_domains_response_info.value
-                refreshed_domains = refreshed_domains_response.json()
-                refreshed_domain = next(
-                    (item for item in refreshed_domains if item["hostname"] == test_domain),
-                    None,
-                )
-                if refreshed_domain is None or refreshed_domain["verification_token"] != rotated_txt_value:
-                    raise AssertionError("Database-backed domain list did not persist the rotated verification token")
-                customer.locator("#toast").get_by_text("New TXT token generated").wait_for()
-                domain_row.locator("code").filter(has_text=rotated_txt_value).wait_for(timeout=15000)
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-delete-domain]").first.click()
-                customer.locator("#toast").get_by_text("Pending domain registration deleted").wait_for()
-
+                ):
+                    domain_row.locator("[data-domain-remove]").click()
+                customer.locator("#page-content").get_by_text("No domain connections", exact=False).wait_for()
+                
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/sites") and response.request.method == "GET",
                     timeout=30000,
