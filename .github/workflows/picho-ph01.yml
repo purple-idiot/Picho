@@ -1,3 +1,4 @@
+# CI rerun trigger: preserve the PH-01 baseline workflow and execute the full suite.
 name: Picho Hosting — PH-01 to PH-MAIL-06 and PH-10.3.5.1
 
 on:
