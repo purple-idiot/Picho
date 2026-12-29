@@ -108,7 +108,9 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         write_cursor.fetchone.side_effect = [
             {"id": connection_id, "tenant_id": tenant_id, "hostname": "axra.example",
              "connection_type": "ns"},
-            {"status": "active", "published_release_id": None},
+            {"status": "active", "published_release_id": uuid4()},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
         ]
         read_db = MagicMock()
         read_db.__enter__.return_value = read_db
@@ -126,14 +128,14 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
             result = check_domain_activation(connection_id, tenant_id)
 
         self.assertEqual(result["status"], "active")
-        self.assertEqual(result["hosting_status"], "awaiting_publication")
+        self.assertEqual(result["hosting_status"], "ready")
         hosting_inserts = [
             call for call in write_cursor.execute.call_args_list
             if "INSERT INTO picho_domains" in call.args[0]
         ]
-        self.assertEqual(len(hosting_inserts), 0)
-        self.assertTrue(any("SELECT status,published_release_id FROM picho_sites" in call.args[0]
-                            for call in write_cursor.execute.call_args_list))
+        self.assertEqual(len(hosting_inserts), 2)
+        self.assertEqual(hosting_inserts[0].args[1][3], "axra.example")
+        self.assertEqual(hosting_inserts[1].args[1][3], "www.axra.example")
 
     def test_active_ns_domain_without_site_is_reported_as_unassigned(self):
         from unittest.mock import MagicMock, patch
