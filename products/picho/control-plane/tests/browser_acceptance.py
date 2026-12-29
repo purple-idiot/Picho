@@ -292,7 +292,7 @@ def main() -> int:
                     and response.request.method == "POST",
                     timeout=15000,
                 ) as create_info:
-                    customer.locator("#domain-connection-form button[type=submit]").click()
+                    customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
                 create_response = create_info.value
                 create_body = create_response.json()
                 if create_response.status != 201:
