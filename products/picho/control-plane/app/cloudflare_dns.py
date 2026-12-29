@@ -203,7 +203,7 @@ def create_zone(hostname: str) -> dict[str, Any]:
         else:
             ssl_result = account_request("GET", settings_path)
         ssl_mode = (ssl_result.get("result") or {}).get("value")
-        ssl_mode_status = "configured" if ssl_mode == "full" else "requires_review"
+        ssl_mode_status = "configured" if ssl_mode in {"full", "strict"} else "requires_review"
     except CloudflareError:
         # Keep the created zone persisted so a transient settings API failure
         # cannot orphan it; surface the TLS state for operator/customer follow-up.
