@@ -197,6 +197,33 @@ class DomainConnectionApiTests(unittest.TestCase):
         self.assertFalse(result["picho_dns_writes"])
 
 
+    def test_verified_txt_domain_maps_apex_and_www_to_published_site(self):
+        from app.domain_connections import reconcile_txt_hosting
+
+        connection_id = uuid4()
+        site_id = uuid4()
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            {"id": connection_id, "hostname": "customer.example",
+             "site_id": site_id, "status": "active"},
+            {"status": "active", "published_release_id": uuid4()},
+            {"tenant_id": self.tenant_id, "site_id": site_id, "status": "verified"},
+            {"tenant_id": self.tenant_id, "site_id": site_id, "status": "verified"},
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_connections._connect", return_value=connection):
+            result = reconcile_txt_hosting(self.tenant_id, connection_id)
+
+        self.assertEqual(result["hosting_status"], "ready")
+        self.assertEqual(result["website_routing_status"], "customer_dns_required")
+        inserts = [call for call in cursor.execute.call_args_list
+                   if "INSERT INTO picho_domains" in call.args[0]]
+        self.assertEqual(len(inserts), 2)
+        self.assertEqual(inserts[0].args[1][3], "customer.example")
+        self.assertEqual(inserts[1].args[1][3], "www.customer.example")
+
     @patch("app.domain_connections._connect")
     def test_operator_can_list_domain_connection_inventory(self, connect):
         operator_token = issue_access_token(
