@@ -41,7 +41,7 @@ class CloudflareZoneProvisioningTests(unittest.TestCase):
                 self.assertEqual(result["nameservers"], ["ns1.example.test", "ns2.example.test"])
                 self.assertIsNone(result["ssl_mode"])
                 self.assertEqual(result["ssl_mode_status"], "inspection_unavailable")
-                request = urlopen.call_args.args[0]
+                request = urlopen.call_args_list[0].args[0]
                 self.assertIn("name=example.test", request.full_url)
 
 
