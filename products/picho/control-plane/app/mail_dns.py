@@ -236,7 +236,11 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
     if os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() != "true":
         raise HTTPException(503, "mail_service_not_enabled")
     from app.mail_dns_lifecycle import publish_ready_mail_dns
-    result = publish_ready_mail_dns(str(domain_id), str(who["tenant_id"]))
+    try:
+        result = publish_ready_mail_dns(str(domain_id), str(who["tenant_id"]))
+    except cloudflare_dns.CloudflareError as exc:
+        detail = str(exc)
+        raise HTTPException(409 if "conflict" in detail else 503, detail) from exc
     if result.get("reason") == "mail_domain_not_found":
         raise HTTPException(404, "mail_domain_not_found")
     if result.get("reason") in {
