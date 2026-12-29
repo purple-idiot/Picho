@@ -189,7 +189,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                            activation_attempts=activation_attempts+1,
                            activation_error=%s,updated_at=NOW()
                        WHERE id=%s AND provider_zone_id=%s
-                       RETURNING id,tenant_id,hostname,connection_type""",
+                       RETURNING id,tenant_id,site_id,hostname,connection_type""",
                     (status, error, str(connection_id), domain["provider_zone_id"]),
                 )
             else:
@@ -199,7 +199,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                            activation_attempts=activation_attempts+1,
                            activation_error=%s,updated_at=NOW()
                        WHERE id=%s AND provider_zone_id=%s AND tenant_id=%s
-                       RETURNING id,tenant_id,hostname,connection_type""",
+                       RETURNING id,tenant_id,site_id,hostname,connection_type""",
                     (status, error, str(connection_id), domain["provider_zone_id"], tenant_id),
                 )
             activated = cur.fetchone()
@@ -210,7 +210,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                 # NS activation proves control of this hostname. Bridge it into
                 # the static-hosting registry when the customer selected a site.
                 # This is a database-only association: it does not write DNS.
-                site_id = domain.get("site_id")
+                site_id = activated.get("site_id")
                 # If the customer omitted the optional website selector, safely
                 # attach the domain only when exactly one published active site
                 # exists for the tenant. Never guess when multiple sites qualify.
