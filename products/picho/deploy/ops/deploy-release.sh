@@ -130,6 +130,12 @@ if ! "${MAIL_COMPOSE[@]}" up -d --no-build; then
   exit 1
 fi
 
+# Nginx resolves the API and origin service names when its worker starts.
+# Compose may keep nginx running while recreating an upstream container, leaving
+# nginx with the old container IP and causing 502 responses. Recreate nginx
+# after all upstream services have been started to refresh Docker DNS resolution.
+"${MAIL_COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nginx
+
 wait_for_health() {
   local service="$1" id status attempt
   id="$("${MAIL_COMPOSE[@]}" ps -q "$service")"
