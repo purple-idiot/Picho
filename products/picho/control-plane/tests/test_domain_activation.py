@@ -109,6 +109,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
             {"id": connection_id, "tenant_id": tenant_id, "hostname": "axra.example",
              "connection_type": "ns"},
             {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
             {"status": "active", "published_release_id": None},
         ]
         read_db = MagicMock()
