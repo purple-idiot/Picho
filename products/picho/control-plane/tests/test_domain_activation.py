@@ -170,3 +170,56 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         self.assertEqual(result["hosting_status"], "awaiting_site_assignment")
         self.assertFalse(any("INSERT INTO picho_domains" in call.args[0]
                              for call in write_cursor.execute.call_args_list))
+
+
+class WebsiteDNSProvisioningTests(unittest.TestCase):
+    def test_creates_apex_and_www_a_records(self):
+        from unittest.mock import patch
+        from app.domain_activation import provision_website_dns_records
+        with patch("app.domain_activation.cloudflare_dns.list_zone_records", return_value=[]), \\
+             patch("app.domain_activation.cloudflare_dns.create_zone_record",
+                   side_effect=[{"created": True}, {"created": True}]) as create:
+            result = provision_website_dns_records("zone-1", "example.test", "203.0.113.10")
+        self.assertEqual(result, {
+            "example.test": "created", "www.example.test": "created"
+        })
+        self.assertEqual(create.call_count, 2)
+        self.assertEqual(create.call_args_list[0].args[1]["type"], "A")
+        self.assertEqual(create.call_args_list[0].args[1]["name"], "example.test")
+        self.assertEqual(create.call_args_list[1].args[1]["name"], "www.example.test")
+        self.assertEqual(create.call_args_list[0].args[1]["content"], "203.0.113.10")
+
+    def test_reuses_exact_records_and_does_not_rewrite_them(self):
+        from unittest.mock import patch
+        from app.domain_activation import provision_website_dns_records
+        with patch("app.domain_activation.cloudflare_dns.list_zone_records",
+                   side_effect=[
+                       [{"type": "A", "content": "203.0.113.10"}],
+                       [{"type": "A", "content": "203.0.113.10"}],
+                   ]), \\
+             patch("app.domain_activation.cloudflare_dns.create_zone_record") as create:
+            result = provision_website_dns_records("zone-1", "example.test", "203.0.113.10")
+        self.assertEqual(set(result.values()), {"already_configured"})
+        create.assert_not_called()
+
+    def test_conflicting_customer_records_are_left_untouched(self):
+        from unittest.mock import patch
+        from app.domain_activation import provision_website_dns_records
+        with patch("app.domain_activation.cloudflare_dns.list_zone_records",
+                   side_effect=[
+                       [{"type": "A", "content": "198.51.100.7"}],
+                       [],
+                   ]), \\
+             patch("app.domain_activation.cloudflare_dns.create_zone_record",
+                   return_value={"created": True}) as create:
+            result = provision_website_dns_records("zone-1", "example.test", "203.0.113.10")
+        self.assertEqual(result["example.test"], "conflict_requires_review")
+        self.assertEqual(result["www.example.test"], "created")
+        self.assertEqual(create.call_count, 1)
+        self.assertEqual(create.call_args.args[1]["name"], "www.example.test")
+
+    def test_rejects_non_ipv4_targets(self):
+        from app.domain_activation import provision_website_dns_records
+        for address in ("not-an-ip", "2001:db8::1"):
+            with self.assertRaisesRegex(ValueError, "website_ipv4_target_invalid"):
+                provision_website_dns_records("zone-1", "example.test", address)
