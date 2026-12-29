@@ -25,15 +25,18 @@
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading Picho Mail…</div></div>';
     try{
-      const [domains,boxes,aliases,settings,domainConnections,hostingDomains,brevoStatuses]=await Promise.all([
+      const [domains,boxes,aliases,settings,domainConnections,brevoStatuses]=await Promise.all([
         api("/api/v1/customer/mail/domains"),api("/api/v1/customer/mail/mailboxes"),
         api("/api/v1/customer/mail/aliases"),api("/api/v1/customer/mail/settings"),
         api("/api/v1/customer/domain-connections"),
         api("/api/v1/customer/mail/brevo-status")]);
-      if(!isCurrent())return;
       const mailboxEligibleDomains=domains.filter(d=>["verified","active"].includes(d.status));
       const domainOptions=mailboxEligibleDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+' · Mail DNS: '+esc(d.dns_status||"unchecked")+'</option>').join("");
-      const verifiedHostingDomains=hostingDomains.filter(d=>d.verified===true);
+      // Active domain connections are the customer-facing source of verified
+      // hosting domains. Avoid relying on an unpopulated seventh Promise result.
+      const verifiedHostingDomains=domainConnections
+        .filter(d=>d.status==="active")
+        .map(d=>({hostname:d.hostname,verified:true}));
       const connectionByHostname=new Map(domainConnections.map(d=>[String(d.hostname).toLowerCase(),d.connection_type]));
       const brevoByDomain=new Map(brevoStatuses.map(d=>[String(d.domain_name).toLowerCase(),d]));
       const hostingDomainOptions=verifiedHostingDomains.map(d=>'<option value="'+esc(d.hostname)+'">'+esc(d.hostname)+'</option>').join("");
