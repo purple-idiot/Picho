@@ -31,6 +31,7 @@
         api("/api/v1/customer/domain-connections"),
         api("/api/v1/customer/mail/hosting-domains"),
         api("/api/v1/customer/mail/brevo-status")]);
+      if(!isCurrent())return;
       const mailboxEligibleDomains=domains.filter(d=>["verified","active"].includes(d.status));
       const domainOptions=mailboxEligibleDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+' · Mail DNS: '+esc(d.dns_status||"unchecked")+'</option>').join("");
       const verifiedHostingDomains=hostingDomains.filter(d=>d.verified===true);
