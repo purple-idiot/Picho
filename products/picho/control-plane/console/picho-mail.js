@@ -25,7 +25,7 @@
     const host=document.getElementById("page-content");if(!host)return;
     host.innerHTML='<div class="panel"><div class="empty">Loading Picho Mail…</div></div>';
     try{
-      const [domains,boxes,aliases,settings,domainConnections,brevoStatuses]=await Promise.all([
+      const [domains,boxes,aliases,settings,domainConnections,hostingDomains,brevoStatuses]=await Promise.all([
         api("/api/v1/customer/mail/domains"),api("/api/v1/customer/mail/mailboxes"),
         api("/api/v1/customer/mail/aliases"),api("/api/v1/customer/mail/settings"),
         api("/api/v1/customer/domain-connections"),
