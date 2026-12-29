@@ -238,6 +238,9 @@ class PublicationDomainMappingTests(unittest.TestCase):
         statements = [call.args[0] for call in cursor.execute.call_args_list]
         self.assertTrue(any("SELECT id,hostname FROM picho_domain_connections" in sql
                             for sql in statements))
+        domain_select = next(sql for sql in statements
+                            if "SELECT id,hostname FROM picho_domain_connections" in sql)
+        self.assertIn("connection_type IN ('ns','txt')", domain_select)
         mapping_calls = [
             call for call in cursor.execute.call_args_list
             if "INSERT INTO picho_domains" in call.args[0]
