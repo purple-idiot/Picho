@@ -169,6 +169,7 @@ def create_zone(hostname: str) -> dict[str, Any]:
 
     query = urllib.parse.urlencode({"name": name, "account.id": account_id, "per_page": 50})
     found = account_request("GET", "/zones?" + query).get("result") or []
+    created_new = False
     if found:
         zone = next((item for item in found if str(item.get("name", "")).lower() == name), None)
         if zone is None:
@@ -178,6 +179,7 @@ def create_zone(hostname: str) -> dict[str, Any]:
             "name": name, "account": {"id": account_id}, "type": "full",
         })
         zone = created.get("result") or {}
+        created_new = True
     zone_id = zone.get("id")
     nameservers = zone.get("name_servers") or []
     if not zone_id or not isinstance(nameservers, list) or not nameservers:
@@ -188,8 +190,29 @@ def create_zone(hostname: str) -> dict[str, Any]:
         nameservers = zone.get("name_servers") or []
     if not zone_id or not nameservers:
         raise CloudflareError("cloudflare_nameservers_not_available")
+
+    # A newly created Picho zone must use encrypted origin connections. Full
+    # supports Caddy's publicly trusted ACME certificate without weakening TLS
+    # verification. Never rewrite the SSL mode of a pre-existing customer zone.
+    ssl_mode = None
+    ssl_mode_status = "unavailable"
+    settings_path = "/zones/" + urllib.parse.quote(str(zone_id), safe="") + "/settings/ssl"
+    try:
+        if created_new:
+            ssl_result = account_request("PATCH", settings_path, {"value": "full"})
+        else:
+            ssl_result = account_request("GET", settings_path)
+        ssl_mode = (ssl_result.get("result") or {}).get("value")
+        ssl_mode_status = "configured" if ssl_mode == "full" else "requires_review"
+    except CloudflareError:
+        # Keep the created zone persisted so a transient settings API failure
+        # cannot orphan it; surface the TLS state for operator/customer follow-up.
+        ssl_mode_status = "configuration_required" if created_new else "inspection_unavailable"
+
     return {"zone_id": zone_id, "name": zone.get("name"), "status": zone.get("status"),
-            "nameservers": [str(item).lower() for item in nameservers]}
+            "nameservers": [str(item).lower() for item in nameservers],
+            "ssl_mode": ssl_mode, "ssl_mode_status": ssl_mode_status,
+            "created_new": created_new}
 
 
 def _zone_request(method: str, zone_id: str, suffix: str = "", payload: dict[str, Any] | None = None) -> dict[str, Any]:
