@@ -39,6 +39,8 @@ class CloudflareZoneProvisioningTests(unittest.TestCase):
                 result = cloudflare_dns.create_zone("Example.Test.")
                 self.assertEqual(result["zone_id"], "zone-1")
                 self.assertEqual(result["nameservers"], ["ns1.example.test", "ns2.example.test"])
+                self.assertIsNone(result["ssl_mode"])
+                self.assertEqual(result["ssl_mode_status"], "inspection_unavailable")
                 request = urlopen.call_args.args[0]
                 self.assertIn("name=example.test", request.full_url)
 
