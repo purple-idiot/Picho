@@ -1,1 +1,1 @@
-Read-only request: report presence of Cloudflare worker environment variables only. Never print secret values.
+Read-only Cloudflare worker preflight: check environment presence and GET the AXRA zone by its assigned zone ID. Never print secret values or mutate DNS.
