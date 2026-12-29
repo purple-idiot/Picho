@@ -17,23 +17,38 @@ Site lifecycle changes and metadata edits are written to `picho_site_audit`. The
 
 ## Domains
 
+Picho has two deliberately separate onboarding modes. Both use the tenant-scoped domain-connections API; the retired `/api/v1/customer/domains` API is not used.
+
 | Operation | API | Behaviour |
 |---|---|---|
-| Add | `POST /api/v1/customer/domains` | Creates a pending domain for a website in the same tenant. |
-| List | `GET /api/v1/customer/domains` | Lists tenant-owned domains and associated website information. |
-| Verify | `POST /api/v1/customer/domains/{domain_id}/verify` | Checks the current TXT challenge only while the domain is pending. Disabled domains stay disabled; create a new registration to re-onboard a removed hostname. |
-| Regenerate challenge | `POST /api/v1/customer/domains/{domain_id}/regenerate-token` | Pending domains only; old token is replaced and the change is audited. |
-| Reassign | `PATCH /api/v1/customer/domains/{domain_id}` | Moves a domain to another website in the same tenant. A verified domain can move only to an active website with a published release. |
-| Delete pending | `DELETE /api/v1/customer/domains/{domain_id}` | Removes a pending registration. |
-| Disable verified | `POST /api/v1/customer/domains/{domain_id}/disable` | Stops routing and prevents new TLS authorization for the hostname. |
-| Delete disabled | `DELETE /api/v1/customer/domains/{domain_id}/disabled` | Permanently removes a domain only after it has been disabled. |
+| Register | `POST /api/v1/customer/domain-connections` | Saves a domain, selected `ns` or `txt` mode, and optional same-tenant website association. Registration itself does not call Cloudflare. |
+| List | `GET /api/v1/customer/domain-connections` | Lists only the authenticated tenant's domain connections. |
+| NS zone provisioning | `POST /api/v1/customer/domain-connections/{id}/provision-zone` | Creates or reuses the dedicated Cloudflare zone and returns its assigned nameservers. |
+| NS activation | `POST /api/v1/customer/domain-connections/{id}/verify-nameservers` | Verifies Cloudflare zone state, public nameserver delegation and authoritative DNS before activating DNS management. |
+| TXT instructions | `GET /api/v1/customer/domain-connections/{id}/dns-instructions` | Returns the exact ownership TXT challenge and read-only website/mail routing guidance. |
+| TXT verification | `POST /api/v1/customer/domain-connections/{id}/verify` | Checks the exact externally published ownership TXT value. It does not create a Cloudflare zone or write DNS. |
+| Diagnostics | `GET /api/v1/customer/domain-connections/{id}/dns-diagnostics` | Read-only DNS checks and delegation status. |
+| Remove pending registration | `DELETE /api/v1/customer/domain-connections/{id}` | Marks a pending/failed registration disabled; it does not delete Cloudflare zones, DNS records or audit history. |
 
-The DNS ownership challenge is a TXT record:
-- Type: `TXT`
-- Owner/name: `_picho-verification.<hostname>`
-- Value: the exact `verification_token` returned by the API.
+### NS mode
 
-Domain disable, reassignment, token regeneration and deletion are recorded in `picho_domain_audit`. The static origin resolves only verified domains associated with active sites and published releases.
+- Picho provisions a dedicated Cloudflare zone and returns the assigned nameservers.
+- The customer changes nameservers at their registrar.
+- Picho activates DNS management only after the zone is active, public delegation matches the assigned nameservers, and authoritative DNS responds.
+- Website association is tenant-scoped. Picho never guesses between multiple eligible websites.
+- Website routing records are provisioned only for an active domain associated with a live, published website. Existing customer records are never overwritten; conflicts require review.
+- Customer DNS edits are explicit, tenant-scoped operations and are audited. Picho does not silently restore defaults after a customer changes or deletes them.
+- Mail DNS and Brevo are separate from website hosting and are conditional on explicit mail-hosting selection and operator readiness.
+
+### TXT mode
+
+- Picho generates the exact `_picho-verification.<hostname>` TXT challenge.
+- The customer publishes the record at their existing DNS provider.
+- Picho verifies the exact value and reports missing, conflicting or unavailable DNS answers.
+- Picho does not create a Cloudflare zone, change nameservers, write or delete customer DNS records, or register the domain with Brevo in TXT mode.
+- Website routing instructions use the configured Picho HTTPS ingress target. The customer remains responsible for publishing the appropriate CNAME or apex ALIAS/ANAME/flattened record.
+
+The static origin serves only verified hostnames mapped to an active website with a published release. A domain ownership check alone does not make an unpublished website live.
 
 ## Releases and publication
 
