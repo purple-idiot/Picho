@@ -231,35 +231,45 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                             (str(site_id), str(activated["id"]), str(activated["tenant_id"])),
                         )
                 if site_id:
-                    cur.execute(
-                        """INSERT INTO picho_domains
-                           (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
-                           SELECT %s,%s,%s,%s,%s,'verified',NOW()
-                           FROM picho_sites s
-                           WHERE s.id=%s AND s.tenant_id=%s AND s.status='active'
-                             AND s.published_release_id IS NOT NULL
-                           ON CONFLICT(hostname) DO NOTHING""",
-                        (uuid4(), str(activated["tenant_id"]), str(site_id),
-                         activated["hostname"], "picho-ns-verified:" + str(activated["id"]),
-                         str(site_id), str(activated["tenant_id"])),
-                    )
-                    # Do not silently reassign an existing hostname mapping.
-                    cur.execute(
-                        """SELECT tenant_id,site_id,status FROM picho_domains
-                           WHERE hostname=%s""",
-                        (activated["hostname"],),
-                    )
-                    mapping = cur.fetchone()
+                    # Both apex and www must resolve to the same published site.
+                    # Caddy authorizes TLS and the static origin routes each hostname
+                    # independently, so a DNS record alone is not enough for www.
+                    mapping_conflict = False
+                    for hosted_hostname in (
+                        activated["hostname"],
+                        "www." + activated["hostname"],
+                    ):
+                        cur.execute(
+                            """INSERT INTO picho_domains
+                               (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                               SELECT %s,%s,%s,%s,%s,'verified',NOW()
+                               FROM picho_sites s
+                               WHERE s.id=%s AND s.tenant_id=%s AND s.status='active'
+                                 AND s.published_release_id IS NOT NULL
+                               ON CONFLICT(hostname) DO NOTHING""",
+                            (uuid4(), str(activated["tenant_id"]), str(site_id),
+                             hosted_hostname, "picho-ns-verified:" + str(activated["id"]),
+                             str(site_id), str(activated["tenant_id"])),
+                        )
+                        cur.execute(
+                            """SELECT tenant_id,site_id,status FROM picho_domains
+                               WHERE hostname=%s""",
+                            (hosted_hostname,),
+                        )
+                        mapping = cur.fetchone()
+                        if (mapping is None
+                                or str(mapping["tenant_id"]) != str(activated["tenant_id"])
+                                or str(mapping["site_id"]) != str(site_id)
+                                or mapping["status"] != "verified"):
+                            mapping_conflict = True
                     cur.execute(
                         """SELECT status,published_release_id FROM picho_sites
                            WHERE id=%s AND tenant_id=%s""",
                         (str(site_id), str(activated["tenant_id"])),
                     )
                     hosting_site = cur.fetchone()
-                    if mapping is None or str(mapping["tenant_id"]) != str(activated["tenant_id"]) or str(mapping["site_id"]) != str(site_id):
+                    if mapping_conflict:
                         hosting_status = "domain_mapping_conflict"
-                    elif mapping["status"] != "verified":
-                        hosting_status = "domain_mapping_not_verified"
                     elif hosting_site is None:
                         hosting_status = "site_unavailable"
                     elif hosting_site["status"] == "suspended":
