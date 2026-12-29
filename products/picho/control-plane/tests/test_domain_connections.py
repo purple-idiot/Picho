@@ -8,6 +8,7 @@ from app.auth import issue_access_token
 from app.domain_connections import (
     create_domain_connection, list_domain_connections, txt_challenge_matches,
     txt_challenge_status, _website_dns_instructions, get_txt_domain_dns_instructions,
+    project_verified_domain_connection, assign_domain_connection_site,
 )
 from app.main import app
 
@@ -227,6 +228,65 @@ class DomainConnectionApiTests(unittest.TestCase):
             "/api/v1/admin/domain-connections", headers=self.headers
         )
         self.assertEqual(response.status_code, 403)
+
+
+
+class VerifiedDomainWebsiteProjectionTests(unittest.TestCase):
+    def test_verified_txt_domain_maps_to_its_published_site(self):
+        tenant_id, domain_id, site_id = str(uuid4()), str(uuid4()), str(uuid4())
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            {"id": domain_id, "site_id": site_id, "hostname": "example.test",
+             "connection_type": "txt", "status": "active"},
+            {"status": "active", "published_release_id": str(uuid4())},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_connections._connect", return_value=connection):
+            result = project_verified_domain_connection(tenant_id, UUID(domain_id))
+        self.assertEqual(result["hosting_status"], "ready")
+        self.assertTrue(any("INSERT INTO picho_domains" in call.args[0]
+                            for call in cursor.execute.call_args_list))
+
+    def test_verified_domain_waits_for_site_publication(self):
+        tenant_id, domain_id, site_id = str(uuid4()), str(uuid4()), str(uuid4())
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            {"id": domain_id, "site_id": site_id, "hostname": "example.test",
+             "connection_type": "txt", "status": "active"},
+            {"status": "active", "published_release_id": None},
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_connections._connect", return_value=connection):
+            result = project_verified_domain_connection(tenant_id, UUID(domain_id))
+        self.assertEqual(result["hosting_status"], "awaiting_publication")
+        self.assertFalse(any("INSERT INTO picho_domains" in call.args[0]
+                             for call in cursor.execute.call_args_list))
+
+    def test_customer_can_assign_active_domain_to_published_site(self):
+        tenant_id, domain_id, site_id = str(uuid4()), str(uuid4()), str(uuid4())
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            {"id": domain_id, "site_id": None, "hostname": "example.test",
+             "connection_type": "txt", "status": "active"},
+            {"id": site_id, "status": "active", "published_release_id": str(uuid4())},
+            None,
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_connections._connect", return_value=connection):
+            result = assign_domain_connection_site(tenant_id, UUID(domain_id), UUID(site_id))
+        self.assertEqual(result["site_id"], site_id)
+        self.assertEqual(result["hosting_status"], "ready")
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertTrue(any("UPDATE picho_domain_connections SET site_id" in sql for sql in statements))
+        self.assertTrue(any("INSERT INTO picho_domains" in sql for sql in statements))
 
 
 if __name__ == "__main__":
