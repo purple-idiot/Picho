@@ -55,7 +55,7 @@ jobs:
           test "$(stat -c '%a' "$env_file")" = "600"
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
           echo "PICHO_EDGE_CONFIG_BEGIN"
-          grep -E '^(PICHO_PUBLIC_HTTP_BIND|PICHO_OPERATOR_HOSTNAME|PICHO_PUBLIC_BASE_URL)=' "$env_file" | sed -E 's#(PICHO_PUBLIC_BASE_URL=https?://)[^/]+#\\1[redacted-host]#'
+          (grep -E '^(PICHO_PUBLIC_HTTP_BIND|PICHO_OPERATOR_HOSTNAME|PICHO_PUBLIC_BASE_URL)=' "$env_file" || true) | sed -E 's#(PICHO_PUBLIC_BASE_URL=https?://)[^/]+#\\1[redacted-host]#'
           echo "PICHO_VM_HTTP_HTTPS_LISTENERS:"
           (ss -lntp 2>&1 || true) | grep -E ':(80|443)\\b' || true
           echo "PICHO_CADDY_CONTAINER:"
