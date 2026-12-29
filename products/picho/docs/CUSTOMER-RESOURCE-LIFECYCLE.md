@@ -47,6 +47,8 @@ Picho has two deliberately separate onboarding modes. Both use the tenant-scoped
 - Picho generates the exact `_picho-verification.<hostname>` TXT challenge.
 - The customer publishes the record at their existing DNS provider.
 - Picho verifies the exact value and reports missing, conflicting or unavailable DNS answers.
+- After verification, the customer can associate the domain with a website. Picho creates only the internal verified-hostname mapping when that website has a published release; if publication happens later, the publication lifecycle completes the mapping.
+- An unassigned domain can be associated with a website later from the customer domain-connections page.
 - Picho does not create a Cloudflare zone, change nameservers, write or delete customer DNS records, or register the domain with Brevo in TXT mode.
 - Website routing instructions use the configured Picho HTTPS ingress target. The customer remains responsible for publishing the appropriate CNAME or apex ALIAS/ANAME/flattened record.
 
