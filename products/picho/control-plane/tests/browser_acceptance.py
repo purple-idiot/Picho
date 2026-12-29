@@ -289,11 +289,18 @@ def main() -> int:
                 customer.locator('input[name="dc-type"][value="txt"]').check()
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/domain-connections")
-                    and response.request.method == "POST" and response.status == 201,
+                    and response.request.method == "POST",
                     timeout=15000,
                 ) as create_info:
                     customer.locator("#domain-connection-form button[type=submit]").click()
-                created_connection = create_info.value.json()
+                create_response = create_info.value
+                create_body = create_response.json()
+                if create_response.status != 201:
+                    raise AssertionError(
+                        "Domain connection registration failed: HTTP "
+                        + str(create_response.status) + " body=" + str(create_body)
+                    )
+                created_connection = create_body
                 if created_connection.get("connection_type") != "txt" or created_connection.get("provider_zone_id"):
                     raise AssertionError("TXT mode must save ownership intent without creating a Cloudflare zone")
                 domain_id = created_connection["id"]
