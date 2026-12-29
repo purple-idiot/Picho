@@ -111,6 +111,17 @@ class CloudflareDnsTests(unittest.TestCase):
 
 
     @patch("app.cloudflare_dns.list_zone_records", return_value=[
+        {"id": "customer-a", "type": "A", "name": "example.test",
+         "content": "192.0.2.20", "ttl": 300, "proxied": False}
+    ])
+    def test_matching_address_with_different_ttl_or_proxy_mode_is_not_reused(self, list_records):
+        with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "conflict"):
+            cloudflare_dns.create_zone_record("zone-1", {
+                "type": "A", "name": "example.test", "content": "192.0.2.20",
+                "ttl": 1, "proxied": True,
+            })
+
+    @patch("app.cloudflare_dns.list_zone_records", return_value=[
         {"id": "customer-cname", "type": "CNAME", "name": "example.test",
          "content": "customer-target.example."}
     ])
