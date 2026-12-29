@@ -5,16 +5,17 @@
     }
 }
 
-# HTTP is deliberately split by hostname. Customer domains never enter the
-# operator console/API routes; every customer HTTP path is upgraded to HTTPS.
+# The VM is addressed by IP until the Picho product hostname is configured.
+# Serve the operator console/API on raw-IP HTTP requests. Customer hostnames
+# are routed to the tenant-aware origin and are not allowed into operator UI.
 :80 {
     @webmail host {$PICHO_WEBMAIL_HOSTNAME}
     handle @webmail {
         redir https://{host}{uri} 308
     }
 
-    @operator host {$PICHO_OPERATOR_HOSTNAME}
-    handle @operator {
+    @operator_ip expression {http.request.host} matches '^[0-9.]+$'
+    handle @operator_ip {
         @api path /api/*
         handle @api {
             reverse_proxy nginx:8080
@@ -42,18 +43,20 @@
         }
 
         handle {
-            redir https://{host}{uri} 308
+            reverse_proxy nginx:8080
         }
     }
 
+    # Phase-one customer HTTP: serve the published site directly. HTTPS
+    # enforcement is enabled only after the HTTP publication path is verified.
     handle {
-        redir https://{host}{uri} 308
+        reverse_proxy nginx:80
     }
 }
 
-# HTTPS customer traffic is forwarded to the tenant-aware static origin.
-# The origin resolves the request Host against verified domain/site/release
-# records, so this routing is shared by every customer domain.
+# Customer HTTPS is independent of the Picho operator hostname. Caddy's
+# on-demand TLS ask endpoint authorizes only verified domains with a live
+# published release. Operator access remains on the VM IP over HTTP for now.
 https:// {
     tls {
         on_demand
@@ -74,39 +77,6 @@ https:// {
     handle @mail_ingress {
         uri strip_prefix /__picho/mail-ingress
         reverse_proxy mail-ingress:8080
-    }
-
-    @operator host {$PICHO_OPERATOR_HOSTNAME}
-    handle @operator {
-        @api path /api/*
-        handle @api {
-            reverse_proxy nginx:8080
-        }
-
-        @panel path /panel /panel/*
-        handle @panel {
-            uri strip_prefix /panel
-            root * /srv/picho-web
-            try_files {path} /index.html
-            file_server
-        }
-
-        @admin path /admin /admin/*
-        handle @admin {
-            uri strip_prefix /admin
-            root * /srv/picho-web
-            try_files {path} /index.html
-            file_server
-        }
-
-        @root path /
-        handle @root {
-            redir /panel 302
-        }
-
-        handle {
-            reverse_proxy nginx:8080
-        }
     }
 
     handle {
