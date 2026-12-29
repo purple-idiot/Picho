@@ -1,9 +1,23 @@
 import base64, hashlib, hmac, json, os, unittest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from app.mail_provisioning import ACTIONS, adapter_request
 
 class MailProvisionerAdapterTests(unittest.TestCase):
+    def test_reading_mail_inventory_does_not_import_hosting_domains(self):
+        from app.mail_admin import domains
+
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.mail_admin.connect", return_value=connection):
+            result = domains({"tenant_id": "tenant-test"})
+        self.assertEqual(result, [])
+        self.assertEqual(cursor.execute.call_count, 1)
+        self.assertNotIn("INSERT INTO picho_mail_domains", cursor.execute.call_args.args[0])
+
     def test_every_lifecycle_action_has_an_explicit_adapter_route(self):
         self.assertEqual(set(ACTIONS), {
             "mailbox_create","mailbox_password_change","mailbox_quota_change",
