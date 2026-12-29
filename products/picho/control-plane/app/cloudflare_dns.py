@@ -348,6 +348,21 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
         same = (item.get("data") == record.get("data")) if is_srv else str(item.get("content", "")).strip() == content
         if same and (record_type != "MX" or item.get("priority") == record["priority"]):
             return {"created": False, "record": item}
+        if record_type == "TXT":
+            # TXT owners legitimately hold multiple independent values
+            # (for example site verification and Brevo authentication).
+            # Refuse only a competing value for the same mail policy family.
+            existing_content = str(item.get("content", "")).strip().lower()
+            requested_content = content.lower()
+            policy_prefixes = ("v=spf1", "v=dmarc1", "v=dkim1")
+            existing_family = next((p for p in policy_prefixes if existing_content.startswith(p)), None)
+            requested_family = next((p for p in policy_prefixes if requested_content.startswith(p)), None)
+            if requested_family and existing_family == requested_family:
+                raise CloudflareError("dns_record_conflict_requires_manual_review")
+            if requested_family is None and existing_family is None:
+                continue
+            if requested_family is None or existing_family is None:
+                continue
         raise CloudflareError("dns_record_conflict_requires_manual_review")
     payload: dict[str, Any] = {
         "type": record_type, "name": name, "ttl": ttl,
