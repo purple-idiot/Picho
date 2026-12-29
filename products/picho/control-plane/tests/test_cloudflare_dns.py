@@ -56,6 +56,7 @@ class CloudflareDnsTests(unittest.TestCase):
             {"success": True, "result": {"id": "customer-zone-id", "name": "customer.example",
                         "status": "pending", "name_servers": [
                             "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]}},
+            {"success": True, "result": {"id": "ssl-setting", "value": "full"}},
         ]
         responses = []
         for payload in payloads:
@@ -72,14 +73,21 @@ class CloudflareDnsTests(unittest.TestCase):
         self.assertEqual(result["nameservers"], [
             "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"
         ])
-        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(result["ssl_mode"], "full")
+        self.assertEqual(result["ssl_mode_status"], "configured")
+        self.assertTrue(result["created_new"])
+        self.assertEqual(urlopen.call_count, 4)
         anchor_request = urlopen.call_args_list[0].args[0]
         lookup_request = urlopen.call_args_list[1].args[0]
         create_request = urlopen.call_args_list[2].args[0]
+        ssl_request = urlopen.call_args_list[3].args[0]
         self.assertIn("/zones/picho-anchor-zone", anchor_request.full_url)
         self.assertIn("account.id=shared-account-id", lookup_request.full_url)
         create_payload = json.loads(create_request.data.decode("utf-8"))
         self.assertEqual(create_payload["account"]["id"], "shared-account-id")
+        self.assertEqual(ssl_request.get_method(), "PATCH")
+        self.assertIn("/zones/customer-zone-id/settings/ssl", ssl_request.full_url)
+        self.assertEqual(json.loads(ssl_request.data.decode("utf-8")), {"value": "full"})
 
     @patch.dict("os.environ", {"PICHO_CLOUDFLARE_API_TOKEN": "test-token"})
     @patch("app.cloudflare_dns.time.sleep")
