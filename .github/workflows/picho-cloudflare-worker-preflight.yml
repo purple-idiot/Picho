@@ -57,5 +57,20 @@ jobs:
           worker_id="$("${compose[@]}" ps -q domain-activation-worker | head -n 1)"
           test -n "$worker_id"
           docker exec "$worker_id" python -c 'import os; names=("PICHO_CLOUDFLARE_API_TOKEN","PICHO_CLOUDFLARE_ACCOUNT_ID","PICHO_CLOUDFLARE_ZONE_ID"); [print(f"{n}=" + ("SET" if os.getenv(n,"").strip() else "MISSING")) for n in names]'
+          docker exec "$worker_id" python - <<'PY'
+          from app.cloudflare_dns import _zone_request, CloudflareError
+          zone_id = "4e076df6b0a446525f770b4efb148006"
+          try:
+              response = _zone_request("GET", zone_id)
+              zone = response.get("result") or {}
+              print("AXRA_CLOUDFLARE_GET=SUCCESS")
+              print("ZONE_ID_MATCH=" + str(zone.get("id") == zone_id).upper())
+              print("ZONE_NAME=" + str(zone.get("name") or "missing"))
+              print("ZONE_STATUS=" + str(zone.get("status") or "missing"))
+          except CloudflareError as exc:
+              print("AXRA_CLOUDFLARE_GET=FAILED")
+              print("ERROR_CODE=" + str(exc).split(":", 1)[0])
+              raise SystemExit(1)
+          PY
           echo "CLOUDFLARE_WORKER_PREFLIGHT=complete"
           REMOTE
