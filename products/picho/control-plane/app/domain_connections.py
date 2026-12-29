@@ -554,7 +554,15 @@ def provision_ns_domain_connection(connection_id: UUID, tenant_id: str | None = 
                 raise ValueError('nameserver_provisioning_requires_ns_connection')
             if row['provider_zone_id']:
                 cursor.execute("SELECT id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts FROM picho_domain_connections WHERE id=%s", (str(connection_id),))
-                return cursor.fetchone()
+                existing = cursor.fetchone()
+                try:
+                    mode = cloudflare_dns.zone_ssl_mode(str(row['provider_zone_id']))
+                    existing["ssl_mode"] = mode
+                    existing["ssl_mode_status"] = "configured" if mode == "full" else "requires_review"
+                except cloudflare_dns.CloudflareError:
+                    existing["ssl_mode"] = None
+                    existing["ssl_mode_status"] = "inspection_unavailable"
+                return existing
             cursor.execute("UPDATE picho_domain_connections SET provisioning_attempts=provisioning_attempts+1,provisioning_error=NULL,updated_at=NOW() WHERE id=%s", (str(connection_id),))
             try:
                 zone = cloudflare_dns.create_zone(row['hostname'])
@@ -571,7 +579,10 @@ def provision_ns_domain_connection(connection_id: UUID, tenant_id: str | None = 
                 }
             import json
             cursor.execute("""UPDATE picho_domain_connections SET provider_name='cloudflare',provider_zone_id=%s,nameservers=%s::jsonb,status='awaiting_nameserver_delegation',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=%s RETURNING id,hostname,connection_type,status,provider_name,provider_zone_id,nameservers,provisioned_at,provisioning_attempts""", (zone['zone_id'], json.dumps(zone['nameservers']), str(connection_id)))
-            return cursor.fetchone()
+            provisioned = cursor.fetchone()
+            provisioned["ssl_mode"] = zone.get("ssl_mode")
+            provisioned["ssl_mode_status"] = zone.get("ssl_mode_status", "inspection_unavailable")
+            return provisioned
 
 
 @router.post("/api/v1/customer/domain-connections/{connection_id}/provision-zone", tags=["customer domains"])
