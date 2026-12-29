@@ -505,9 +505,11 @@ def verify_txt_domain_connection(
     if row["connection_type"] != "txt":
         raise ValueError("txt_verification_requires_txt_connection")
     if row["status"] == "active":
+        hosting = project_verified_domain_connection(tenant_id, connection_id)
         return {
             "id": str(row["id"]), "domain": row["hostname"],
             "connection_type": "txt", "status": "active", "verified": True,
+            "hosting_status": (hosting or {}).get("hosting_status", "not_active"),
         }
     if row["status"] != "pending_txt_verification":
         raise ValueError("txt_verification_not_pending")
@@ -524,6 +526,8 @@ def verify_txt_domain_connection(
             "verified": False, "dns_status": dns_status,
         }
 
+    verified = None
+    current = None
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -536,31 +540,35 @@ def verify_txt_domain_connection(
                 (tenant_id, str(connection_id), token),
             )
             verified = cursor.fetchone()
-            if verified is not None:
-                return {
-                    "id": str(verified["id"]), "domain": verified["hostname"],
-                    "connection_type": "txt", "status": "active", "verified": True,
-                    "dns_status": "verified",
-                }
-            # A concurrent lifecycle change or token rotation must not be
-            # overwritten by a stale DNS lookup.
-            cursor.execute(
-                """SELECT id,hostname,connection_type,status
-                   FROM picho_domain_connections
-                   WHERE tenant_id=%s AND id=%s""",
-                (tenant_id, str(connection_id)),
-            )
-            current = cursor.fetchone()
-            if current is None:
-                return None
-            return {
-                "id": str(current["id"]), "domain": current["hostname"],
-                "connection_type": current["connection_type"],
-                "status": current["status"],
-                "verified": current["connection_type"] == "txt"
-                    and current["status"] == "active",
-                "dns_status": "verified" if current["status"] == "active" else "changed_during_lookup",
-            }
+            if verified is None:
+                # A concurrent lifecycle change or token rotation must not be
+                # overwritten by a stale DNS lookup.
+                cursor.execute(
+                    """SELECT id,hostname,connection_type,status
+                       FROM picho_domain_connections
+                       WHERE tenant_id=%s AND id=%s""",
+                    (tenant_id, str(connection_id)),
+                )
+                current = cursor.fetchone()
+    if verified is not None:
+        hosting = project_verified_domain_connection(tenant_id, connection_id)
+        return {
+            "id": str(verified["id"]), "domain": verified["hostname"],
+            "connection_type": "txt", "status": "active", "verified": True,
+            "dns_status": "verified",
+            "hosting_status": (hosting or {}).get("hosting_status", "not_active"),
+        }
+    if current is None:
+        return None
+    active = current["connection_type"] == "txt" and current["status"] == "active"
+    hosting = project_verified_domain_connection(tenant_id, connection_id) if active else None
+    return {
+        "id": str(current["id"]), "domain": current["hostname"],
+        "connection_type": current["connection_type"],
+        "status": current["status"], "verified": active,
+        "dns_status": "verified" if active else "changed_during_lookup",
+        "hosting_status": (hosting or {}).get("hosting_status", "not_active"),
+    }
 
 
 @router.get(
