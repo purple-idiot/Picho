@@ -130,7 +130,11 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         self.assertEqual(result["hosting_status"], "awaiting_publication")
         hosting_insert = write_cursor.execute.call_args_list[1]
         self.assertIn("INSERT INTO picho_domains", hosting_insert.args[0])
-        self.assertIn("ON CONFLICT(hostname) DO NOTHING", hosting_insert.args[0])
+        self.assertIn("ON CONFLICT(hostname) DO UPDATE", hosting_insert.args[0])
+        self.assertIn("picho_domains.tenant_id=EXCLUDED.tenant_id", hosting_insert.args[0])
+        self.assertIn("picho_domains.site_id=EXCLUDED.site_id", hosting_insert.args[0])
+        self.assertIn("picho_domains.status='pending'", hosting_insert.args[0])
+        self.assertIn("SET status='verified'", hosting_insert.args[0])
         self.assertEqual(hosting_insert.args[1][2], str(site_id))
 
     def test_active_ns_domain_without_site_is_reported_as_unassigned(self):
