@@ -1,6 +1,7 @@
 """Explicit, additive DNS record provisioning for dedicated NS-managed domains (PH-DOMAIN-03)."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from uuid import UUID, uuid4
@@ -131,6 +132,63 @@ def provision_default_records(connection_id: UUID, records: list[DNSRecordInput]
                 })
     return {"status": "provisioned", "records": results,
             "message": "Exact existing records were reused without claiming ownership; conflicts were not overwritten."}
+
+
+def provision_website_defaults(connection_id: UUID) -> dict:
+    """Add the initial apex/www web-routing records for an activated NS domain.
+
+    Only the explicitly configured public ingress addresses are used. Existing
+    exact records are reused; conflicting customer records are never replaced.
+    Mail records are intentionally outside this website-only operation.
+    """
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT hostname FROM picho_domain_connections
+                   WHERE id=%s AND connection_type='ns' AND status='active'""",
+                (str(connection_id),),
+            )
+            domain = cur.fetchone()
+    if domain is None:
+        return {"status": "not_active", "records": []}
+
+    hostname = str(domain["hostname"]).rstrip(".").lower()
+    ipv4 = os.getenv("PICHO_PUBLIC_IPV4", "").strip()
+    ipv6 = os.getenv("PICHO_PUBLIC_IPV6", "").strip()
+    if not ipv4:
+        return {"status": "target_unavailable", "records": [],
+                "message": "PICHO_PUBLIC_IPV4 is not configured."}
+    try:
+        if ipaddress.ip_address(ipv4).version != 4:
+            raise ValueError("website_ipv4_target_invalid")
+        if ipv6 and ipaddress.ip_address(ipv6).version != 6:
+            raise ValueError("website_ipv6_target_invalid")
+    except ValueError as exc:
+        return {"status": "target_invalid", "records": [], "message": str(exc)}
+
+    records = [
+        DNSRecordInput(type="A", name=hostname, content=ipv4, ttl=1, proxied=True),
+        DNSRecordInput(type="A", name="www." + hostname, content=ipv4, ttl=1, proxied=True),
+    ]
+    if ipv6:
+        records.extend([
+            DNSRecordInput(type="AAAA", name=hostname, content=ipv6, ttl=1, proxied=True),
+            DNSRecordInput(type="AAAA", name="www." + hostname, content=ipv6, ttl=1, proxied=True),
+        ])
+    try:
+        result = provision_default_records(connection_id, records)
+    except cloudflare_dns.CloudflareError as exc:
+        detail = str(exc)
+        return {
+            "status": "conflict_requires_review" if "conflict" in detail else "provider_error",
+            "records": [], "message": detail[:240],
+        }
+    created = any(item["created"] for item in result["records"])
+    return {
+        "status": "created" if created else "already_configured",
+        "records": result["records"],
+        "message": result["message"],
+    }
 
 
 @router.post("/api/v1/admin/domain-connections/{connection_id}/provision-default-records")
