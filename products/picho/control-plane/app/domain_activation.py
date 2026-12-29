@@ -206,7 +206,6 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                            SELECT %s,%s,%s,%s,%s,'verified',NOW()
                            FROM picho_sites s
                            WHERE s.id=%s AND s.tenant_id=%s AND s.status='active'
-                             AND s.published_release_id IS NOT NULL
                            ON CONFLICT(hostname) DO NOTHING""",
                         (uuid4(), str(activated["tenant_id"]), str(site_id),
                          activated["hostname"], "picho-ns-verified:" + str(activated["id"]),
