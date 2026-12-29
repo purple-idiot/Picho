@@ -710,6 +710,7 @@ services:
     environment:
       ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in deploy/.env}
       PICHO_WEBMAIL_HOSTNAME: ${PICHO_WEBMAIL_HOSTNAME:-webmail.invalid}
+      PICHO_OPERATOR_HOSTNAME: ${PICHO_OPERATOR_HOSTNAME:-operator.invalid}
     ports:
       - "${PICHO_PUBLIC_HTTP_BIND:-0.0.0.0}:80:80"
       - "${PICHO_PUBLIC_HTTP_BIND:-0.0.0.0}:443:443"
