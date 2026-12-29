@@ -459,7 +459,7 @@ def main() -> int:
                             """INSERT INTO picho_domains
                                (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
                                VALUES(%s,%s,%s,%s,%s,'verified',NOW())""",
-                            (str(__import__("uuid").uuid4()), tenant_id, site_id, test_domain,
+                            (str(__import__("uuid").uuid4()), tenant_id, retry_site_id, test_domain,
                              "browser-fixture-verified-domain"),
                         )
 
