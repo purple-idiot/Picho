@@ -34,8 +34,10 @@
   async function showTxtInstructions(id){
     const out=document.getElementById("domain-detail-panel");out.innerHTML='<div class="panel">Loading TXT instructions…</div>';
     try{const d=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(id)+"/dns-instructions");
-      out.innerHTML=panel("External DNS instructions","Publish this ownership challenge at your current DNS provider.",
-        '<p><b>Record type:</b> TXT</p><p><b>Name:</b> <code>'+esc(d.record_name)+'</code></p><p><b>Value:</b> <code>'+esc(d.record_value)+'</code></p><button class="btn" data-copy-value="'+esc(d.record_value)+'">Copy value</button><p>'+esc(d.purpose)+'</p><p><b>Website routing:</b> '+esc(d.website_dns?.message||"Not associated")+'</p><p><b>Mail DNS:</b> '+esc(d.mail_dns?.message||"Use the mail domain setup instructions.")+'</p>');
+      const websiteRecords=(d.website_dns?.records||[]).map(r=>'<tr><td>'+esc(r.type)+'</td><td>'+esc(r.name)+'</td><td><code>'+esc(r.value)+'</code></td></tr>').join("");
+      const websiteRouting=websiteRecords?'<p>Add these website-routing records at your current DNS provider:</p><div class="table-wrap"><table><thead><tr><th>TYPE</th><th>NAME</th><th>VALUE</th></tr></thead><tbody>'+websiteRecords+'</tbody></table></div>':'<p><b>Website routing:</b> '+esc(d.website_dns?.message||"Not associated")+'</p>';
+      out.innerHTML=panel("External DNS instructions","Publish the ownership challenge and website-routing records at your current DNS provider.",
+        '<p><b>Record type:</b> TXT</p><p><b>Name:</b> <code>'+esc(d.record_name)+'</code></p><p><b>Value:</b> <code>'+esc(d.record_value)+'</code></p><button class="btn" data-copy-value="'+esc(d.record_value)+'">Copy TXT value</button><p>'+esc(d.purpose)+'</p>'+websiteRouting+'<p><b>Mail DNS:</b> '+esc(d.mail_dns?.message||"Use the mail domain setup instructions.")+'</p>');
     }catch(e){out.innerHTML='<div class="notice api-error">'+esc(e.message)+'</div>';}
   }
   async function showCustomerDetail(id,mode="diagnostics"){
@@ -115,7 +117,7 @@
       if(b.dataset.domainVerifyNs){const r=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(b.dataset.domainVerifyNs)+"/verify-nameservers",{method:"POST"});notify(r.status==="active"?"Nameserver delegation verified. DNS management is now enabled.":"Nameservers are not fully delegated yet: "+(r.activation_error||r.status));await customerDomains();return;}
       if(b.dataset.copyNs){await navigator.clipboard.writeText(b.dataset.copyNs);notify("Nameserver copied.");return;}
       if(b.dataset.domainInstructions){await showTxtInstructions(b.dataset.domainInstructions);return;}
-      if(b.dataset.domainVerify){const r=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(b.dataset.domainVerify)+"/verify",{method:"POST"});notify(r.verified?"TXT ownership verified.":"TXT record not verified: "+(r.dns_status||r.status));await customerDomains();return;}
+      if(b.dataset.domainVerify){const id=b.dataset.domainVerify;const r=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(id)+"/verify",{method:"POST"});notify(r.verified?"TXT ownership verified. "+(r.hosting_status==="ready"?"Add the website A records shown below.":"Website hosting status: "+(r.hosting_status||"pending")):"TXT record not verified: "+(r.dns_status||r.status));await customerDomains();if(r.verified)await showTxtInstructions(id);return;}
       if(b.dataset.domainDetail){await showCustomerDetail(b.dataset.domainDetail);return;}
       if(b.dataset.domainRecords){await showCustomerDetail(b.dataset.domainRecords,"records");return;}
       if(b.dataset.copyValue){await navigator.clipboard.writeText(b.dataset.copyValue);notify("TXT value copied.");return;}
