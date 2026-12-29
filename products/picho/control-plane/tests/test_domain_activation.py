@@ -176,7 +176,7 @@ class WebsiteDNSProvisioningTests(unittest.TestCase):
     def test_creates_apex_and_www_a_records(self):
         from unittest.mock import patch
         from app.domain_activation import provision_website_dns_records
-        with patch("app.domain_activation.cloudflare_dns.list_zone_records", return_value=[]), \\
+        with patch("app.domain_activation.cloudflare_dns.list_zone_records", return_value=[]), \
              patch("app.domain_activation.cloudflare_dns.create_zone_record",
                    side_effect=[{"created": True}, {"created": True}]) as create:
             result = provision_website_dns_records("zone-1", "example.test", "203.0.113.10")
@@ -196,7 +196,7 @@ class WebsiteDNSProvisioningTests(unittest.TestCase):
                    side_effect=[
                        [{"type": "A", "content": "203.0.113.10"}],
                        [{"type": "A", "content": "203.0.113.10"}],
-                   ]), \\
+                   ]), \
              patch("app.domain_activation.cloudflare_dns.create_zone_record") as create:
             result = provision_website_dns_records("zone-1", "example.test", "203.0.113.10")
         self.assertEqual(set(result.values()), {"already_configured"})
@@ -209,7 +209,7 @@ class WebsiteDNSProvisioningTests(unittest.TestCase):
                    side_effect=[
                        [{"type": "A", "content": "198.51.100.7"}],
                        [],
-                   ]), \\
+                   ]), \
              patch("app.domain_activation.cloudflare_dns.create_zone_record",
                    return_value={"created": True}) as create:
             result = provision_website_dns_records("zone-1", "example.test", "203.0.113.10")
