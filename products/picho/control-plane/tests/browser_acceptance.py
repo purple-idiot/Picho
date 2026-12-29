@@ -631,37 +631,26 @@ def main() -> int:
                 txt_operator_row.locator("[data-admin-diagnostics]").click()
                 operator.locator("#admin-domain-detail").get_by_text("DNS change audit", exact=True).wait_for(timeout=15000)
 
-                # Create a tenant mail domain from the verified hosting-domain selector.
-                # Mail DNS activation is intentionally not performed in this browser test.
-                mail_domain = test_domain
-                customer.locator('button[data-page="mail"]').click()
-                customer.wait_for_function("""() => {
-                    const host=document.querySelector('#page-content');
-                    return !!document.querySelector('#mail-domain')
-                        || (host && host.textContent.includes('Could not load mail management'));
-                }""", timeout=20000)
-                if not customer.locator("#mail-domain").count():
-                    raise AssertionError("Mail page failed to render: " + customer.locator("#page-content").inner_text())
-                customer.locator("#mail-domain").select_option(label=mail_domain)
-                with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/mail/domains")
-                    and response.request.method == "GET",
-                    timeout=10000,
-                ) as delayed_mail_refresh:
-                    customer.locator("#mail-domain-form button[type=submit]").click()
-                    customer.locator("#toast").get_by_text("Verified hosting domain added to Mail.", exact=False).wait_for(timeout=15000)
-                    customer.locator('button[data-page="deployments"]').click()
-                    customer.locator("#picho-deployment-form").wait_for()
-                    customer.locator("#picho-project-name").wait_for()
-                delayed_mail_refresh.value
-                customer.locator("#picho-project-name").wait_for()
-                customer.locator("#mail-domain-form").wait_for(state="detached")
-                customer.locator('button[data-page="domain-connections"]').click()
-                customer.locator("tr").filter(has_text=mail_domain).wait_for()
-                if "TXT" not in customer.locator("tr").filter(has_text=mail_domain).inner_text():
-                    raise AssertionError("Mail setup changed the TXT-managed hosting connection")
+                # Website-domain activation must not implicitly provision mail.
+                with psycopg.connect(row_factory=dict_row) as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT COUNT(*) AS count FROM picho_mail_domains WHERE tenant_id=%s",
+                            (tenant_id,),
+                        )
+                        mail_domain_count = cursor.fetchone()["count"]
+                        cursor.execute(
+                            """SELECT COUNT(*) AS count FROM picho_mail_provisioning_jobs
+                               WHERE tenant_id=%s AND action='domain_setup'""",
+                            (tenant_id,),
+                        )
+                        mail_setup_job_count = cursor.fetchone()["count"]
+                if mail_domain_count or mail_setup_job_count:
+                    raise AssertionError(
+                        "Website domain activation implicitly created mail resources: "
+                        + str({"mail_domains": mail_domain_count, "mail_setup_jobs": mail_setup_job_count})
+                    )
 
-                # Return to Deployments before exercising its form.
                 customer.locator('button[data-page="deployments"]').click()
                 customer.locator("#picho-deployment-form").wait_for()
 
