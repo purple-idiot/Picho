@@ -449,61 +449,19 @@ def main() -> int:
                 customer.locator("#picho-refresh-releases").click()
                 customer.locator("#picho-release-list").get_by_text("Live", exact=True).first.wait_for()
 
-                # Exercise verified-domain disable, re-verification refresh and disable-before-delete.
-                customer.locator('button[data-page="domains"]').first.click()
-                customer.locator("#domain-hostname").fill(test_domain)
-                customer.locator("#domain-site").select_option(label="Browser Acceptance Site Updated")
-                customer.locator("#picho-domain-form button[type=submit]").click()
-                customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
+                # Seed the verified hosting-domain projection as an upstream fixture.
+                # Domain ownership onboarding itself is exercised through the current
+                # PH-DOMAIN-11 NS/TXT connection flow below; do not invoke the retired
+                # legacy customer domain-creation UI/API here.
                 with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
-                        cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
-                # Leave and re-enter Domains so this assertion is tied to a fresh page load and API read.
-                customer.locator('button[data-page="sites"]').first.click()
-                customer.locator("#picho-sites-list").wait_for()
-                with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domains")
-                    and response.request.method == "GET"
-                    and response.status == 200,
-                    timeout=15000,
-                ) as verified_domains_response_info:
-                    customer.locator('button[data-page="domains"]').first.click()
-                verified_domains_response = verified_domains_response_info.value
-                verified_domains = verified_domains_response.json()
-                verified_record = next(
-                    (item for item in verified_domains if item["hostname"] == test_domain),
-                    None,
-                )
-                if verified_record is None or verified_record["status"] != "verified":
-                    raise AssertionError("Fresh domain API response did not show the verified database state")
-                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
-                # Routing is enabled only when the attached website is active and has
-                # a published release. Verification alone must never imply live traffic.
-                expected_route_state = (
-                    "Routing enabled"
-                    if verified_record.get("site_id")
-                    and verified_record.get("site_status") == "active"
-                    and verified_record.get("published_release_id")
-                    else "Verified · waiting for an active website release"
-                    if verified_record.get("site_id")
-                    else "Not attached · no traffic routing"
-                )
-                domain_row.locator("td").nth(2).get_by_text(expected_route_state, exact=False).wait_for()
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-disable-domain]").click()
-                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
-                customer.locator("[data-verify-domain]").wait_for()
-                # DNS itself is covered with a mocked TXT resolver in the PostgreSQL journey test.
-                # This browser response verifies the re-check control and the subsequent UI refresh.
-                with psycopg.connect(row_factory=dict_row) as connection:
-                    with connection.cursor() as cursor:
-                        cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
-                customer.route("**/api/v1/customer/domains/*/verify", lambda route: route.fulfill(
-                    status=200, content_type="application/json", body='{"id":"browser-verified","hostname":"' + test_domain + '","status":"verified"}'))
-                customer.locator("[data-verify-domain]").click()
-                customer.locator("#toast").get_by_text("Domain ownership verified.").wait_for()
-                customer.unroute("**/api/v1/customer/domains/*/verify")
-                # Keep this domain verified until the mail-domain selector has consumed it.
+                        cursor.execute(
+                            """INSERT INTO picho_domains
+                               (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                               VALUES(%s,%s,%s,%s,%s,'verified',NOW())""",
+                            (str(__import__("uuid").uuid4()), tenant_id, site_id, test_domain,
+                             "browser-fixture-verified-domain"),
+                        )
 
                 # The empty secondary website can be deleted; the website with a release remains protected.
                 customer.locator('button[data-page="sites"]').first.click()
