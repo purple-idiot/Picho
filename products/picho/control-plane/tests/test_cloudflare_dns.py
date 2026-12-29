@@ -89,6 +89,40 @@ class CloudflareDnsTests(unittest.TestCase):
         self.assertIn("/zones/customer-zone-id/settings/ssl", ssl_request.full_url)
         self.assertEqual(json.loads(ssl_request.data.decode("utf-8")), {"value": "full"})
 
+    @patch.dict("os.environ", {
+        "PICHO_CLOUDFLARE_API_TOKEN": "test-token",
+        "PICHO_CLOUDFLARE_ACCOUNT_ID": "shared-account-id",
+    })
+    @patch("app.cloudflare_dns.urllib.request.urlopen")
+    def test_existing_zone_ssl_mode_is_inspected_but_never_changed(self, urlopen):
+        from unittest.mock import Mock
+        import json
+
+        payloads = [
+            {"success": True, "result": [{
+                "id": "existing-zone", "name": "customer.example", "status": "active",
+                "name_servers": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"],
+            }]},
+            {"success": True, "result": {"id": "ssl-setting", "value": "flexible"}},
+        ]
+        responses = []
+        for payload in payloads:
+            response = Mock()
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            response.read.return_value = json.dumps(payload).encode("utf-8")
+            responses.append(response)
+        urlopen.side_effect = responses
+
+        result = cloudflare_dns.create_zone("customer.example")
+
+        self.assertFalse(result["created_new"])
+        self.assertEqual(result["ssl_mode"], "flexible")
+        self.assertEqual(result["ssl_mode_status"], "requires_review")
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(urlopen.call_args_list[1].args[0].get_method(), "GET")
+        self.assertIn("/settings/ssl", urlopen.call_args_list[1].args[0].full_url)
+
     @patch.dict("os.environ", {"PICHO_CLOUDFLARE_API_TOKEN": "test-token"})
     @patch("app.cloudflare_dns.time.sleep")
     @patch("app.cloudflare_dns.urllib.request.urlopen")
