@@ -455,61 +455,50 @@ def main() -> int:
                 customer.locator("#picho-refresh-releases").click()
                 customer.locator("#picho-release-list").get_by_text("Live", exact=True).first.wait_for()
 
-                # Exercise verified-domain disable, re-verification refresh and disable-before-delete.
-                customer.locator('button[data-page="domains"]').first.click()
-                customer.locator("#domain-hostname").fill(test_domain)
-                customer.locator("#domain-site").select_option(label="Browser Acceptance Site Updated")
-                customer.locator("#picho-domain-form button[type=submit]").click()
-                customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
-                with psycopg.connect(row_factory=dict_row) as connection:
-                    with connection.cursor() as cursor:
-                        cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
-                # Leave and re-enter Domains so this assertion is tied to a fresh page load and API read.
-                customer.locator('button[data-page="sites"]').first.click()
-                customer.locator("#picho-sites-list").wait_for()
+                # Connect the previously registered TXT domain to the now-published website.
+                # TXT verification changes only Picho's internal ownership/mapping state; DNS remains external.
+                published_site_id = customer.locator("#release-site").input_value()
+                customer.locator('button[data-page="domain-connections"]').click()
+                customer.locator("#domain-connection-form").wait_for(timeout=15000)
+                customer.locator("#dc-hostname").fill(test_domain)
+                customer.locator('input[name="dc-type"][value="txt"]').check()
+                customer.locator("#dc-site").select_option(value=published_site_id)
                 with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domains")
-                    and response.request.method == "GET"
-                    and response.status == 200,
+                    lambda response: urlsplit(response.url).path == "/api/v1/customer/domain-connections"
+                    and response.request.method == "POST",
                     timeout=15000,
-                ) as verified_domains_response_info:
-                    customer.locator('button[data-page="domains"]').first.click()
-                verified_domains_response = verified_domains_response_info.value
-                verified_domains = verified_domains_response.json()
-                verified_record = next(
-                    (item for item in verified_domains if item["hostname"] == test_domain),
-                    None,
-                )
-                if verified_record is None or verified_record["status"] != "verified":
-                    raise AssertionError("Fresh domain API response did not show the verified database state")
-                domain_row = customer.locator("#picho-domain-list tr").filter(has_text=test_domain)
-                # Routing is enabled only when the attached website is active and has
-                # a published release. Verification alone must never imply live traffic.
-                expected_route_state = (
-                    "Routing enabled"
-                    if verified_record.get("site_id")
-                    and verified_record.get("site_status") == "active"
-                    and verified_record.get("published_release_id")
-                    else "Verified · waiting for an active website release"
-                    if verified_record.get("site_id")
-                    else "Not attached · no traffic routing"
-                )
-                domain_row.locator("td").nth(2).get_by_text(expected_route_state, exact=False).wait_for()
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-disable-domain]").click()
-                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
-                customer.locator("[data-verify-domain]").wait_for()
-                # DNS itself is covered with a mocked TXT resolver in the PostgreSQL journey test.
-                # This browser response verifies the re-check control and the subsequent UI refresh.
+                ) as live_txt_create_info:
+                    customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
+                live_txt_response = live_txt_create_info.value
+                if live_txt_response.status != 201:
+                    raise AssertionError("Published-site TXT connection failed: " + live_txt_response.text())
+                live_txt_connection = live_txt_response.json()
+                if live_txt_connection.get("site_id") != published_site_id:
+                    raise AssertionError("TXT domain did not retain its selected website association")
+                # The resolver boundary is covered with exact-value tests; here simulate the
+                # successful external challenge and exercise the real database projection.
                 with psycopg.connect(row_factory=dict_row) as connection:
                     with connection.cursor() as cursor:
-                        cursor.execute("UPDATE picho_domains SET status='verified',verified_at=NOW() WHERE hostname=%s", (test_domain,))
-                customer.route("**/api/v1/customer/domains/*/verify", lambda route: route.fulfill(
-                    status=200, content_type="application/json", body='{"id":"browser-verified","hostname":"' + test_domain + '","status":"verified"}'))
-                customer.locator("[data-verify-domain]").click()
-                customer.locator("#toast").get_by_text("Domain ownership verified.").wait_for()
-                customer.unroute("**/api/v1/customer/domains/*/verify")
-                # Keep this domain verified until the mail-domain selector has consumed it.
+                        cursor.execute(
+                            """UPDATE picho_domain_connections SET status='active',updated_at=NOW()
+                               WHERE id=%s AND tenant_id=%s AND connection_type='txt'""",
+                            (live_txt_connection["id"], tenant_id),
+                        )
+                live_txt_row = customer.locator("tr").filter(has_text=test_domain)
+                live_txt_row.locator("[data-domain-verify]").click()
+                customer.locator("#toast").get_by_text("TXT ownership verified. Website: ready").wait_for()
+                with psycopg.connect(row_factory=dict_row) as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT tenant_id,site_id,status FROM picho_domains WHERE hostname=%s",
+                            (test_domain,),
+                        )
+                        projected_domain = cursor.fetchone()
+                if (projected_domain is None
+                        or str(projected_domain["tenant_id"]) != tenant_id
+                        or str(projected_domain["site_id"]) != published_site_id
+                        or projected_domain["status"] != "verified"):
+                    raise AssertionError("Verified TXT domain was not mapped to its published website")
 
                 # The empty secondary website can be deleted; the website with a release remains protected.
                 customer.locator('button[data-page="sites"]').first.click()
@@ -661,16 +650,12 @@ def main() -> int:
                 delayed_mail_refresh.value
                 customer.locator("#picho-project-name").wait_for()
                 customer.locator("#mail-domain-form").wait_for(state="detached")
-                customer.locator('button[data-page="domains"]').click()
-                customer.locator("#picho-domain-list").get_by_text(mail_domain, exact=True).wait_for()
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-disable-domain]").click()
-                customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
-                customer.once("dialog", lambda dialog: dialog.accept())
-                customer.locator("[data-delete-disabled-domain]").click()
-                customer.locator("#toast").get_by_text("Disabled domain deleted.").wait_for()
+                customer.locator('button[data-page="domain-connections"]').click()
+                customer.locator("tr").filter(has_text=mail_domain).wait_for()
+                if "TXT" not in customer.locator("tr").filter(has_text=mail_domain).inner_text():
+                    raise AssertionError("Mail setup changed the TXT-managed hosting connection")
 
-                # Domain management replaces the page content; return to Deployments before exercising its form.
+                # Return to Deployments before exercising its form.
                 customer.locator('button[data-page="deployments"]').click()
                 customer.locator("#picho-deployment-form").wait_for()
 
