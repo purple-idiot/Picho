@@ -1,4 +1,4 @@
-"""Periodic NS activation checks with gated, idempotent website DNS provisioning."""
+"""Reconcile NS/TXT domain activation and published website routing."""
 from __future__ import annotations
 
 import os
