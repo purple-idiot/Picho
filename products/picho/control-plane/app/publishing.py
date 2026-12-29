@@ -338,7 +338,7 @@ def complete_publication(job: dict[str, Any]) -> None:
                 # existing hostname mappings are never reassigned or overwritten.
                 cursor.execute("""SELECT id,hostname FROM picho_domain_connections
                     WHERE tenant_id=%s AND site_id=%s
-                      AND connection_type='ns' AND status='active'
+                      AND connection_type IN ('ns','txt') AND status='active'
                     ORDER BY created_at""",
                     (str(job["tenant_id"]), str(job["site_id"])))
                 for domain in cursor.fetchall():
