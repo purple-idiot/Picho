@@ -202,8 +202,16 @@ def create_zone(hostname: str) -> dict[str, Any]:
             ssl_result = account_request("PATCH", settings_path, {"value": "full"})
         else:
             ssl_result = account_request("GET", settings_path)
-        ssl_mode = (ssl_result.get("result") or {}).get("value")
-        ssl_mode_status = "configured" if ssl_mode in {"full", "strict"} else "requires_review"
+        ssl_payload = ssl_result.get("result")
+        # Cloudflare's zone setting endpoint returns an object. Treat any
+        # malformed/provider-incompatible payload as unavailable rather than
+        # allowing an attribute error to fail the entire provisioning request.
+        ssl_mode = ssl_payload.get("value") if isinstance(ssl_payload, dict) else None
+        ssl_mode_status = (
+            "configured" if ssl_mode in {"full", "strict"} else
+            "requires_review" if ssl_mode else
+            ("configuration_required" if created_new else "inspection_unavailable")
+        )
     except CloudflareError:
         # Keep the created zone persisted so a transient settings API failure
         # cannot orphan it; surface the TLS state for operator/customer follow-up.
