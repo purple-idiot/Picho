@@ -99,6 +99,30 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                 return record(row)
     except psycopg.errors.UniqueViolation as e: raise HTTPException(409,"mail_domain_already_registered") from e
 
+@router.get("/api/v1/customer/mail/hosting-domains")
+def verified_hosting_domains(who=Depends(customer)):
+    """List verified website hostnames eligible for mail registration.
+
+    This mirrors the ownership predicate enforced by add_domain(): verified
+    website-domain mappings and active domain connections are both accepted.
+    It is read-only and does not create mail records or change DNS.
+    """
+    with connect() as db:
+        with db.cursor() as c:
+            c.execute(
+                """SELECT hostname, TRUE AS verified
+                   FROM picho_domains
+                   WHERE tenant_id=%s AND status='verified'
+                   UNION
+                   SELECT hostname, TRUE AS verified
+                   FROM picho_domain_connections
+                   WHERE tenant_id=%s AND status='active'
+                   ORDER BY hostname""",
+                (who["tenant_id"], who["tenant_id"]),
+            )
+            return [record(x) for x in c.fetchall()]
+
+
 @router.get("/api/v1/customer/mail/domains")
 def domains(who=Depends(customer)):
     with connect() as db:
