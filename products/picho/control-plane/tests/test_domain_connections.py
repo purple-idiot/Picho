@@ -153,24 +153,22 @@ class DomainConnectionApiTests(unittest.TestCase):
         self.assertEqual(txt_challenge_status(token, ["picho-verify=other"]), "conflict")
         self.assertEqual(txt_challenge_status(token, None), "unavailable")
 
-    def test_website_dns_instructions_use_configured_public_target_without_writes(self):
-        with patch.dict("os.environ", {"PICHO_PUBLIC_BASE_URL": "https://hosting.picho.example"}):
+    def test_website_dns_instructions_return_apex_and_www_a_records_without_writes(self):
+        with patch.dict("os.environ", {"PICHO_PUBLIC_IPV4": "203.0.113.10"}):
             result = _website_dns_instructions("customer.example", str(uuid4()))
         self.assertEqual(result["status"], "instructions_available")
-        self.assertEqual(result["record_value"], "hosting.picho.example")
+        self.assertEqual(result["records"], [
+            {"type": "A", "name": "@", "value": "203.0.113.10"},
+            {"type": "A", "name": "www", "value": "203.0.113.10"},
+        ])
         self.assertFalse(result["picho_dns_writes"])
-        self.assertIn("ALIAS/ANAME", result["record_type"])
 
-    def test_website_dns_instructions_fail_closed_when_public_target_missing(self):
-        with patch.dict("os.environ", {"PICHO_PUBLIC_BASE_URL": ""}):
-            result = _website_dns_instructions("customer.example", str(uuid4()))
-        self.assertEqual(result["status"], "target_unavailable")
-        self.assertNotIn("record_value", result)
-
-    def test_website_dns_instructions_do_not_emit_self_referential_target(self):
-        with patch.dict("os.environ", {"PICHO_PUBLIC_BASE_URL": "https://customer.example"}):
-            result = _website_dns_instructions("customer.example", str(uuid4()))
-        self.assertEqual(result["status"], "target_unavailable")
+    def test_website_dns_instructions_fail_closed_when_public_ipv4_missing_or_invalid(self):
+        for value in ("", "not-an-ip", "2001:db8::1"):
+            with self.subTest(value=value), patch.dict("os.environ", {"PICHO_PUBLIC_IPV4": value}):
+                result = _website_dns_instructions("customer.example", str(uuid4()))
+                self.assertEqual(result["status"], "target_unavailable")
+                self.assertNotIn("records", result)
 
     def test_website_dns_instructions_report_unassociated_domain(self):
         result = _website_dns_instructions("customer.example", None)
@@ -190,10 +188,11 @@ class DomainConnectionApiTests(unittest.TestCase):
         connection.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         with patch("app.domain_connections._connect", return_value=connection), patch.dict(
-            "os.environ", {"PICHO_PUBLIC_BASE_URL": "https://hosting.picho.example"}
+            "os.environ", {"PICHO_PUBLIC_IPV4": "203.0.113.10"}
         ):
             result = get_txt_domain_dns_instructions(self.tenant_id, connection_id)
-        self.assertEqual(result["website_dns"]["record_value"], "hosting.picho.example")
+        self.assertEqual(result["website_dns"]["records"][0]["value"], "203.0.113.10")
+        self.assertEqual(result["website_dns"]["records"][1]["name"], "www")
         self.assertIn("/dns/records", result["mail_dns"]["instructions_endpoint"])
         self.assertFalse(result["picho_dns_writes"])
 
