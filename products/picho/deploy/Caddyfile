@@ -14,7 +14,7 @@
         redir https://{host}{uri} 308
     }
 
-    @operator_ip expression {http.request.host}.matches('^[0-9.]+
+    @operator_ip host_regexp ^[0-9.]+$
     handle @operator_ip {
         @api path /api/*
         handle @api {
