@@ -97,6 +97,80 @@ class CustomerNameserverVerificationApiTests(unittest.TestCase):
 
 
 
+
+
+class WebsiteDnsDefaultsTests(unittest.TestCase):
+    def test_builds_apex_and_www_records_from_configured_public_addresses(self):
+        from unittest.mock import MagicMock, patch
+        from uuid import uuid4
+        from app import domain_dns
+
+        connection_id = uuid4()
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {"hostname": "example.test"}
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_dns.connect", return_value=db), \\
+             patch.dict("os.environ", {
+                 "PICHO_PUBLIC_IPV4": "192.0.2.20",
+                 "PICHO_PUBLIC_IPV6": "2001:db8::20",
+             }, clear=True), \\
+             patch("app.domain_dns.provision_default_records", return_value={
+                 "records": [{"created": True}, {"created": True},
+                             {"created": True}, {"created": True}],
+                 "message": "provisioned",
+             }) as provision:
+            result = domain_dns.provision_website_defaults(connection_id)
+
+        self.assertEqual(result["status"], "created")
+        records = provision.call_args.args[1]
+        self.assertEqual(
+            [(item.type, item.name, item.content) for item in records],
+            [
+                ("A", "example.test", "192.0.2.20"),
+                ("A", "www.example.test", "192.0.2.20"),
+                ("AAAA", "example.test", "2001:db8::20"),
+                ("AAAA", "www.example.test", "2001:db8::20"),
+            ],
+        )
+        self.assertTrue(all(item.proxied for item in records))
+
+    def test_missing_public_ipv4_does_not_write_dns(self):
+        from unittest.mock import MagicMock, patch
+        from uuid import uuid4
+        from app import domain_dns
+
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {"hostname": "example.test"}
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_dns.connect", return_value=db), \\
+             patch.dict("os.environ", {}, clear=True), \\
+             patch("app.domain_dns.provision_default_records") as provision:
+            result = domain_dns.provision_website_defaults(uuid4())
+        self.assertEqual(result["status"], "target_unavailable")
+        provision.assert_not_called()
+
+    def test_invalid_public_address_does_not_write_dns(self):
+        from unittest.mock import MagicMock, patch
+        from uuid import uuid4
+        from app import domain_dns
+
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {"hostname": "example.test"}
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.cursor.return_value.__enter__.return_value = cursor
+        with patch("app.domain_dns.connect", return_value=db), \\
+             patch.dict("os.environ", {"PICHO_PUBLIC_IPV4": "not-an-ip"}, clear=True), \\
+             patch("app.domain_dns.provision_default_records") as provision:
+            result = domain_dns.provision_website_defaults(uuid4())
+        self.assertEqual(result["status"], "target_invalid")
+        provision.assert_not_called()
+
+
 class DomainActivationHostingBridgeTests(unittest.TestCase):
     def test_active_ns_domain_is_registered_for_its_selected_site(self):
         from unittest.mock import MagicMock, patch
@@ -130,11 +204,15 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
                    return_value=["ns1.example", "ns2.example"]), \
-             patch("app.domain_activation.authoritative_soa_seen", return_value=True):
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \\
+             patch("app.domain_activation.domain_dns.provision_website_defaults",
+                   return_value={"status": "created", "records": []}) as provision_website:
             result = check_domain_activation(connection_id, tenant_id)
 
         self.assertEqual(result["status"], "active")
         self.assertEqual(result["hosting_status"], "awaiting_publication")
+        self.assertEqual(result["website_routing_status"], "created")
+        provision_website.assert_called_once_with(connection_id)
         hosting_insert = write_cursor.execute.call_args_list[1]
         self.assertIn("INSERT INTO picho_domains", hosting_insert.args[0])
         self.assertIn("ON CONFLICT(hostname) DO NOTHING", hosting_insert.args[0])
@@ -173,10 +251,13 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
                    return_value=["ns1.example", "ns2.example"]), \
-             patch("app.domain_activation.authoritative_soa_seen", return_value=True):
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \\
+             patch("app.domain_activation.domain_dns.provision_website_defaults",
+                   return_value={"status": "created", "records": []}) as provision_website:
             result = check_domain_activation(connection_id, tenant_id)
 
         self.assertEqual(result["hosting_status"], "ready")
+        self.assertEqual(result["website_routing_status"], "created")
         statements = [call.args[0] for call in write_cursor.execute.call_args_list]
         self.assertTrue(any("UPDATE picho_domain_connections SET site_id=%s" in sql
                             for sql in statements))
@@ -215,7 +296,9 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
                    return_value={"result": {"status": "active"}}), \
              patch("app.domain_activation.public_nameservers",
                    return_value=["ns1.example", "ns2.example"]), \
-             patch("app.domain_activation.authoritative_soa_seen", return_value=True):
+             patch("app.domain_activation.authoritative_soa_seen", return_value=True), \\
+             patch("app.domain_activation.domain_dns.provision_website_defaults",
+                   return_value={"status": "created", "records": []}) as provision_website:
             result = check_domain_activation(connection_id, tenant_id)
 
         self.assertEqual(result["hosting_status"], "awaiting_site_assignment")
