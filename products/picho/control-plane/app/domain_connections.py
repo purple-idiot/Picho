@@ -450,6 +450,7 @@ def verify_txt_domain_connection(
             "verified": False, "dns_status": dns_status,
         }
 
+    current = None
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -462,30 +463,31 @@ def verify_txt_domain_connection(
                 (tenant_id, str(connection_id), token),
             )
             verified = cursor.fetchone()
-            if verified is not None:
-                result = reconcile_txt_hosting(tenant_id, connection_id)
-                if result is not None:
-                    result["dns_status"] = "verified"
-                return result
-            # A concurrent lifecycle change or token rotation must not be
-            # overwritten by a stale DNS lookup.
-            cursor.execute(
-                """SELECT id,hostname,connection_type,status
-                   FROM picho_domain_connections
-                   WHERE tenant_id=%s AND id=%s""",
-                (tenant_id, str(connection_id)),
-            )
-            current = cursor.fetchone()
-            if current is None:
-                return None
-            return {
-                "id": str(current["id"]), "domain": current["hostname"],
-                "connection_type": current["connection_type"],
-                "status": current["status"],
-                "verified": current["connection_type"] == "txt"
-                    and current["status"] == "active",
-                "dns_status": "verified" if current["status"] == "active" else "changed_during_lookup",
-            }
+            if verified is None:
+                # A concurrent lifecycle change or token rotation must not be
+                # overwritten by a stale DNS lookup.
+                cursor.execute(
+                    """SELECT id,hostname,connection_type,status
+                       FROM picho_domain_connections
+                       WHERE tenant_id=%s AND id=%s""",
+                    (tenant_id, str(connection_id)),
+                )
+                current = cursor.fetchone()
+    if verified is not None:
+        result = reconcile_txt_hosting(tenant_id, connection_id)
+        if result is not None:
+            result["dns_status"] = "verified"
+        return result
+    if current is None:
+        return None
+    return {
+        "id": str(current["id"]), "domain": current["hostname"],
+        "connection_type": current["connection_type"],
+        "status": current["status"],
+        "verified": current["connection_type"] == "txt"
+            and current["status"] == "active",
+        "dns_status": "verified" if current["status"] == "active" else "changed_during_lookup",
+    }
 
 
 @router.get(
