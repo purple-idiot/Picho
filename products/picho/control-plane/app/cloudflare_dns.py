@@ -348,7 +348,19 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
         raise CloudflareError("mail_records_must_be_dns_only")
     existing = list_zone_records(zone_id, name)
     for item in existing:
-        if item.get("type") != record_type:
+        existing_type = str(item.get("type", "")).upper()
+        # CNAME cannot coexist with any other record type at the same owner.
+        # Do not create an A/AAAA beside an existing customer CNAME (or vice versa).
+        if existing_type == "CNAME" or record_type == "CNAME":
+            same_cname = (
+                existing_type == record_type == "CNAME"
+                and str(item.get("content", "")).strip().rstrip(".").lower()
+                    == content.rstrip(".").lower()
+            )
+            if same_cname:
+                return {"created": False, "record": item}
+            raise CloudflareError("dns_record_conflict_requires_manual_review")
+        if existing_type != record_type:
             continue
         same = (item.get("data") == record.get("data")) if is_srv else str(item.get("content", "")).strip() == content
         if same and (record_type != "MX" or item.get("priority") == record["priority"]):
