@@ -558,7 +558,7 @@ def provision_ns_domain_connection(connection_id: UUID, tenant_id: str | None = 
                 try:
                     mode = cloudflare_dns.zone_ssl_mode(str(row['provider_zone_id']))
                     existing["ssl_mode"] = mode
-                    existing["ssl_mode_status"] = "configured" if mode == "full" else "requires_review"
+                    existing["ssl_mode_status"] = "configured" if mode in {"full", "strict"} else "requires_review"
                 except cloudflare_dns.CloudflareError:
                     existing["ssl_mode"] = None
                     existing["ssl_mode_status"] = "inspection_unavailable"
