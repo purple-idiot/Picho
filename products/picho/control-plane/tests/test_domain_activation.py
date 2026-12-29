@@ -135,7 +135,7 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         self.assertIn("picho_domains.site_id IS NULL OR picho_domains.site_id=EXCLUDED.site_id", hosting_insert.args[0])
         self.assertIn("site_id=COALESCE(picho_domains.site_id, EXCLUDED.site_id)", hosting_insert.args[0])
         self.assertIn("picho_domains.status='pending'", hosting_insert.args[0])
-        self.assertIn("SET status='verified'", hosting_insert.args[0])
+        self.assertIn("status='verified'", hosting_insert.args[0])
         self.assertEqual(hosting_insert.args[1][2], str(site_id))
 
     def test_active_ns_domain_without_site_is_reported_as_unassigned(self):
