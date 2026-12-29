@@ -1,4 +1,4 @@
-"""Periodic, read-only retries for pending NS domain activation checks."""
+"""Periodic NS activation checks with gated, idempotent website DNS provisioning."""
 from __future__ import annotations
 
 import os
@@ -70,7 +70,7 @@ def due_activation_checks(limit: int = BATCH_SIZE) -> list[UUID]:
 
 
 def process_due_activation_checks(limit: int = BATCH_SIZE) -> int:
-    """Retry only pending checks; never writes to Cloudflare or customer DNS."""
+    """Retry eligible checks; website DNS writes remain explicitly configuration-gated."""
     checked = 0
     for connection_id in due_activation_checks(limit):
         try:
