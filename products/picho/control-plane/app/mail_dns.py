@@ -110,8 +110,17 @@ def configure_customer_spf(domain_id: UUID, req: SPFPolicyIn, who=Depends(custom
                 raise HTTPException(404, "mail_domain_not_found")
             audit(cur, who, "mail_spf_policy_configured", domain_id,
                   {"policy_configured": True})
+    publication = None
+    try:
+        from app.mail_dns_lifecycle import publish_ready_mail_dns
+        publication = publish_ready_mail_dns(str(domain_id), str(who["tenant_id"]))
+    except Exception as exc:
+        # SPF remains safely stored; the worker retries publication and never
+        # overwrites a conflicting customer DNS value.
+        publication = {"status": "pending_review", "reason": str(exc).split()[0][:80]}
     return {"status": "configured", "domain": domain["domain_name"],
-            "record_name": domain["domain_name"], "record_value": policy}
+            "record_name": domain["domain_name"], "record_value": policy,
+            "dns_publication": publication}
 
 
 def _dmarc_policy() -> str:
