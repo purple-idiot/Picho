@@ -15,7 +15,6 @@ ENV_FILE="${PICHO_ENV_FILE:-$DEPLOY_DIR/.env}"
 BACKUP_DIR="${PICHO_BACKUP_DIR:-${HOME}/.local/share/picho/backups}"
 BRANCH="feature/picho-hosting"
 COMPOSE=(docker compose --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
-MAIL_COMPOSE=(docker compose --profile mail --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yaml")
 
 if [[ ! -f "$ENV_FILE" || -L "$ENV_FILE" ]]; then
   echo "Missing or unsafe deployment environment file: $ENV_FILE" >&2
@@ -73,14 +72,12 @@ if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$TARGET_COMMIT" ]]; then
 fi
 
 export PICHO_IMAGE_TAG="$TARGET_COMMIT"
-# Mail services are part of this approved deployment. Validate the complete mail
-# profile before changing any running services; do not expose public listeners here.
-export PICHO_MAIL_SERVICE_ENABLED=true
+# This release is website-protocol only. Do not enable the Mail profile or
+# alter mail-service configuration; Mail remains a separate later phase.
 "${COMPOSE[@]}" config --quiet
-"${MAIL_COMPOSE[@]}" config --quiet
 
-echo "Pulling commit-pinned Picho core and mail service images."
-"${MAIL_COMPOSE[@]}" pull api publisher notification-worker sla-worker origin postfix dovecot rspamd mail-adapter mail-provisioner-worker mail-operations-worker roundcube
+echo "Pulling commit-pinned Picho website/control-plane images."
+"${COMPOSE[@]}" pull api publisher notification-worker sla-worker domain-activation-worker domain-dns-diagnostics-worker origin nginx caddy
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -112,33 +109,18 @@ echo "Verified pre-deployment backup: $BACKUP"
 echo "Applying checksum-verified database migrations."
 "${COMPOSE[@]}" exec -T db sh /usr/local/bin/picho-migrate
 
-echo "Starting core and mail services with the exact published image tag."
-if ! "${MAIL_COMPOSE[@]}" up -d --no-build; then
-  echo "Compose startup failed; collecting redacted mail-service diagnostics." >&2
-  "${MAIL_COMPOSE[@]}" ps -a >&2 || true
-  for service in nginx postfix dovecot mail-adapter; do
-    echo "--- ${service} container state ---" >&2
-    id="$("${MAIL_COMPOSE[@]}" ps -a -q "$service" | head -n 1)"
-    if [[ -n "$id" ]]; then
-      docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}' "$id" >&2 || true
-      docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{printf "health: %s\\n" .Output}}{{end}}{{end}}' "$id" 2>/dev/null |
-        sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' >&2 || true
-    fi
-    "${MAIL_COMPOSE[@]}" logs --no-color --tail=80 "$service" 2>/dev/null |
-      sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' >&2 || true
-  done
-  exit 1
-fi
+echo "Starting website/control-plane services with the exact published image tag."
+"${COMPOSE[@]}" up -d --no-build db api publisher notification-worker sla-worker domain-activation-worker domain-dns-diagnostics-worker origin nginx caddy
 
 # Nginx resolves the API and origin service names when its worker starts.
 # Compose may keep nginx running while recreating an upstream container, leaving
 # nginx with the old container IP and causing 502 responses. Recreate nginx
 # after all upstream services have been started to refresh Docker DNS resolution.
-"${MAIL_COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nginx
+"${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nginx
 
 wait_for_health() {
   local service="$1" id status attempt
-  id="$("${MAIL_COMPOSE[@]}" ps -q "$service")"
+  id="$("${COMPOSE[@]}" ps -q "$service")"
   if [[ -z "$id" ]]; then
     echo "Service container not found: $service" >&2
     return 1
@@ -151,14 +133,14 @@ wait_for_health() {
     fi
     if [[ "$status" == "unhealthy" || "$status" == "exited" || "$status" == "dead" ]]; then
       echo "FAIL: $service is $status" >&2
-      "${MAIL_COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
+      "${COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
       return 1
     fi
     sleep 5
-    id="$("${MAIL_COMPOSE[@]}" ps -q "$service")"
+    id="$("${COMPOSE[@]}" ps -q "$service")"
   done
   echo "Timed out waiting for $service health." >&2
-  "${MAIL_COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
+  "${COMPOSE[@]}" logs --tail=80 "$service" >&2 || true
   return 1
 }
 
@@ -166,14 +148,10 @@ wait_for_health db
 wait_for_health api
 wait_for_health origin
 wait_for_health nginx
-wait_for_health postfix
-wait_for_health dovecot
-wait_for_health rspamd
-wait_for_health mail-adapter
-wait_for_health roundcube
+wait_for_health caddy
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/live >/dev/null
 
 echo "Deployment succeeded."
 echo "Commit: $TARGET_COMMIT"
 echo "Backup: $BACKUP"
-"${MAIL_COMPOSE[@]}" ps
+"${COMPOSE[@]}" ps
