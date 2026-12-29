@@ -17,6 +17,25 @@ class SiteSuspensionOriginTests(unittest.TestCase):
         self.assertIn("d.status='verified'", query)
 
 
+class OperatorCertificateAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+    def tearDown(self):
+        self.client.close()
+    def test_configured_operator_hostname_is_authorized_without_customer_mapping(self):
+        with patch.dict(os.environ, {"PICHO_OPERATOR_HOSTNAME":"hosting.example.test"}):
+            with patch("app.origin_server.resolve_site") as resolve:
+                response=self.client.get("/internal/tls/authorize",params={"domain":"hosting.example.test"})
+        self.assertEqual(response.status_code,204)
+        resolve.assert_not_called()
+    def test_unconfigured_operator_hostname_keeps_customer_authorization(self):
+        with patch.dict(os.environ, {"PICHO_OPERATOR_HOSTNAME":"hosting.example.test"}):
+            with patch("app.origin_server.resolve_site",return_value=None) as resolve:
+                response=self.client.get("/internal/tls/authorize",params={"domain":"other.example.test"})
+        self.assertEqual(response.status_code,404)
+        resolve.assert_called_once_with("other.example.test")
+
+
 class WebmailCertificateAuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
