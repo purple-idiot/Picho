@@ -22,3 +22,5 @@ Post-deployment acceptance verification for deployed release 7dd8cdd7f14184d43c5
 
 Read-only follow-up: inspect archive presence, ZIP index.html paths, extracted release directory, and extracted root index.html using the tenant/site release even when picho_domains mapping is absent. No mutations.
 Read-only direct publisher filesystem check: list archive files, ZIP index.html entries, and extracted AXRA site files. No mutation.
+
+Run focused read-only inspection of the published AXRA website ZIP in the publisher container. Verify ZIP integrity, compare actual size and SHA-256 against the release database record, list every archive file and all index.html paths, inspect root index.html and the already-extracted release directory. No extraction, writes, deployment, DNS changes, or customer-data changes.
