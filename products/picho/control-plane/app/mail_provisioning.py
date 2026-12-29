@@ -221,6 +221,14 @@ def process_one(worker_id):
         else:
             adapter_request(job)
         finish_job(job,worker_id)
+        if job["action"] == "domain_dkim_configure":
+            from app.mail_dns_lifecycle import publish_ready_mail_dns
+            try:
+                publish_ready_mail_dns(str(job["resource_id"]), str(job["tenant_id"]))
+            except Exception:
+                # Adapter success remains durable; DNS conflicts/readiness gates
+                # are handled by the staged reconciler without retrying DKIM.
+                pass
     except Exception as exc:
         code=str(exc).split()[0][:80] or "mail_provisioner_error"
         finish_job(job,worker_id,code)
@@ -233,7 +241,13 @@ def run():
         # Domain setup jobs also orchestrate Brevo and must run even while the
         # private mail adapter is not configured. Adapter-specific jobs will
         # remain retryable in the same durable queue until its credentials exist.
-        if not process_one(worker_id):
+        processed = process_one(worker_id)
+        try:
+            from app.mail_dns_lifecycle import reconcile_ready_mail_dns
+            reconcile_ready_mail_dns()
+        except Exception:
+            pass
+        if not processed:
             time.sleep(max(1,min(idle,30)))
 
 if __name__=="__main__":
