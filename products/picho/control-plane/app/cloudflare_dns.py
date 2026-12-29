@@ -265,6 +265,15 @@ def _request_with_token(token: str, method: str, path: str, payload: dict[str, A
     raise CloudflareError("cloudflare_api_unavailable") from last_error
 
 
+def zone_ssl_mode(zone_id: str) -> str:
+    """Read, but never mutate, the SSL mode of an existing customer zone."""
+    result = _zone_request("GET", zone_id, "/settings/ssl")
+    value = str((result.get("result") or {}).get("value") or "").strip().lower()
+    if not value:
+        raise CloudflareError("cloudflare_ssl_mode_unavailable")
+    return value
+
+
 def list_zone_records(zone_id: str, name: str | None = None) -> list[dict[str, Any]]:
     """List all DNS records from an explicitly assigned customer zone."""
     records: list[dict[str, Any]] = []
