@@ -1,0 +1,1 @@
+Read-only request: report presence of Cloudflare worker environment variables only. Never print secret values.
