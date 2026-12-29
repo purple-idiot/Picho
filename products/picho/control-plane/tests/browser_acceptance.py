@@ -286,9 +286,37 @@ def main() -> int:
                 test_domain = workspace_slug + ".example.test"
                 customer.locator("#dc-hostname").fill(test_domain)
                 customer.locator('input[name="dc-type"][value="txt"]').check()
-                customer.locator("#domain-connection-form button[type=submit]").click()
+                with customer.expect_response(
+                    lambda response: response.url.endswith("/api/v1/customer/domain-connections")
+                    and response.request.method == "POST",
+                    timeout=15000,
+                ) as domain_registration_info:
+                    customer.locator("#domain-connection-form button[type=submit]").click()
+                domain_registration = domain_registration_info.value
+                if domain_registration.status != 201:
+                    raise AssertionError(
+                        "Customer TXT domain registration failed: HTTP "
+                        + str(domain_registration.status) + " body="
+                        + domain_registration.text()
+                        + " UI="
+                        + customer.locator("#dc-feedback").inner_text()
+                    )
+                registered_domain = domain_registration.json()
+                if registered_domain.get("hostname") != test_domain or registered_domain.get("connection_type") != "txt":
+                    raise AssertionError("TXT domain registration returned an unexpected record: " + str(registered_domain))
                 domain_row = customer.locator("#page-content table tbody tr").filter(has_text=test_domain)
-                domain_row.wait_for()
+                try:
+                    domain_row.wait_for(timeout=10000)
+                except Exception as exc:
+                    refreshed_domains = customer.evaluate("""async () => {
+                        const response = await fetch('/api/v1/customer/domain-connections');
+                        return {status: response.status, body: await response.json()};
+                    }""")
+                    raise AssertionError(
+                        "TXT domain registration returned HTTP 201 but the customer domain table did not render it; "
+                        + "list_response=" + str(refreshed_domains)
+                        + " UI=" + customer.locator("#dc-feedback").inner_text()
+                    ) from exc
                 domain_id = domain_row.locator("[data-domain-instructions]").get_attribute("data-domain-instructions")
                 domain_row.locator("[data-domain-instructions]").click()
                 customer.locator("#domain-detail-panel").get_by_text("_picho-verification." + test_domain, exact=False).wait_for()
