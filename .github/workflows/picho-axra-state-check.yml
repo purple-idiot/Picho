@@ -53,7 +53,25 @@ jobs:
           env_file="$deploy/.env"
           test -f "$env_file" && test ! -L "$env_file"
           test "$(stat -c '%a' "$env_file")" = "600"
-          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          echo "PICHO_EDGE_CONFIG_BEGIN"
+          grep -E '^(PICHO_PUBLIC_HTTP_BIND|PICHO_OPERATOR_HOSTNAME|PICHO_PUBLIC_BASE_URL)=' "$env_file" | sed -E 's#(PICHO_PUBLIC_BASE_URL=https?://)[^/]+#\\1[redacted-host]#'
+          echo "PICHO_VM_HTTP_HTTPS_LISTENERS:"
+          (ss -lntp 2>&1 || true) | grep -E ':(80|443)\\b' || true
+          echo "PICHO_CADDY_CONTAINER:"
+          "${compose[@]}" ps -a caddy nginx origin 2>&1 || true
+          caddy_id="$("${compose[@]}" ps -q caddy | head -n 1)"
+          if [[ -n "$caddy_id" ]]; then
+            docker inspect --format 'state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}} ports={{json .NetworkSettings.Ports}}' "$caddy_id" 2>&1 || true
+            echo "PICHO_CADDY_CONFIG:"
+            "${compose[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile 2>&1 || true
+          fi
+          echo "PICHO_LOCAL_HTTP_AXRA:"
+          curl -sS -D - -o /dev/null --max-time 3 -H 'Host: axra.co.in' http://127.0.0.1/ 2>&1 | head -n 12 || true
+          echo "PICHO_LOCAL_HTTPS_AXRA:"
+          curl -k -sS -D - -o /dev/null --max-time 3 --resolve axra.co.in:443:127.0.0.1 https://axra.co.in/ 2>&1 | head -n 12 || true
+          echo "PICHO_EDGE_CONFIG_END"
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
           echo "AXRA_STATE_CHECK=connected"
           docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
