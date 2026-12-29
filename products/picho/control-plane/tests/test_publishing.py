@@ -211,5 +211,43 @@ class CustomerPublishingApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
 
+
+class PublicationDomainMappingTests(unittest.TestCase):
+    def test_first_publication_attaches_active_ns_domain_to_live_site(self):
+        from unittest.mock import MagicMock, patch
+        from app.publishing import complete_publication
+
+        job = {
+            "id": str(uuid4()), "tenant_id": str(uuid4()), "site_id": str(uuid4()),
+            "release_id": str(uuid4()), "lease_token": str(uuid4()),
+        }
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {"id": job["site_id"]}
+        cursor.rowcount = 1
+        cursor.fetchall.return_value = [
+            {"id": str(uuid4()), "hostname": "www.example.test"},
+            {"id": str(uuid4()), "hostname": "example.test"},
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+
+        with patch("app.publishing._connect", return_value=connection):
+            complete_publication(job)
+
+        statements = [call.args[0] for call in cursor.execute.call_args_list]
+        self.assertTrue(any("SELECT id,hostname FROM picho_domain_connections" in sql
+                            for sql in statements))
+        mapping_calls = [
+            call for call in cursor.execute.call_args_list
+            if "INSERT INTO picho_domains" in call.args[0]
+        ]
+        self.assertEqual(len(mapping_calls), 2)
+        self.assertTrue(all("ON CONFLICT(hostname) DO NOTHING" in call.args[0]
+                            for call in mapping_calls))
+        self.assertTrue(all(call.args[1][1] == job["tenant_id"]
+                            and call.args[1][2] == job["site_id"]
+                            for call in mapping_calls))
+
 if __name__ == "__main__":
     unittest.main()
