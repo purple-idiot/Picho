@@ -142,8 +142,17 @@ def reconcile_ready_mail_dns(limit: int = 50) -> int:
         attempted += 1
         try:
             publish_ready_mail_dns(str(row["id"]), str(row["tenant_id"]))
-        except cloudflare_dns.CloudflareError:
-            # A conflict is deliberately not repaired automatically. The next
-            # operator/customer status check can expose it without overwriting.
+        except cloudflare_dns.CloudflareError as exc:
+            # Persist conflicts for the operator inventory; never repair them
+            # automatically. Transient provider failures remain retryable.
+            if "conflict" in str(exc).lower():
+                with connect() as db:
+                    with db.cursor() as cur:
+                        cur.execute(
+                            """UPDATE picho_brevo_sender_domains
+                               SET dns_publication_status='conflict',updated_at=NOW()
+                               WHERE tenant_id=%s AND mail_domain_id=%s""",
+                            (row["tenant_id"], row["id"]),
+                        )
             continue
     return attempted
