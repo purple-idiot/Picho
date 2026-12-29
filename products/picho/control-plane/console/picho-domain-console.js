@@ -142,5 +142,5 @@
       try{const type=document.getElementById("dns-type").value;const name=document.getElementById("dns-name").value;const content=document.getElementById("dns-content").value;const ttl=Number(document.getElementById("dns-ttl").value);if(!Number.isInteger(ttl)||ttl<1||ttl>86400)throw new Error("TTL must be between 1 and 86400.");const payload=dnsRecordPayload(type,name,content,ttl);await api("/api/v1/customer/domain-connections/"+encodeURIComponent(selectedDomain)+"/dns-records",{method:"POST",body:JSON.stringify(payload)});notify("DNS record added.");await showCustomerDetail(selectedDomain,"records");}
       catch(err){feedback.textContent=err.message;}
     }
-  });
+  }, true);
 })();
