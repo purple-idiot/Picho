@@ -1,0 +1,61 @@
+name: Picho — Cloudflare worker preflight
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/CLOUDFLARE-WORKER-PREFLIGHT"
+      - ".github/workflows/picho-cloudflare-worker-preflight.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-cloudflare-worker-preflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Check running activation worker configuration
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          worker_id="$("${compose[@]}" ps -q domain-activation-worker | head -n 1)"
+          test -n "$worker_id"
+          docker exec "$worker_id" python -c 'import os; names=("PICHO_CLOUDFLARE_API_TOKEN","PICHO_CLOUDFLARE_ACCOUNT_ID","PICHO_CLOUDFLARE_ZONE_ID"); [print(f"{n}=" + ("SET" if os.getenv(n,"").strip() else "MISSING")) for n in names]'
+          echo "CLOUDFLARE_WORKER_PREFLIGHT=complete"
+          REMOTE
