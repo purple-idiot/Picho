@@ -246,7 +246,9 @@ class PublicationDomainMappingTests(unittest.TestCase):
             if "INSERT INTO picho_domains" in call.args[0]
         ]
         self.assertEqual(len(mapping_calls), 2)
-        self.assertTrue(all("ON CONFLICT(hostname) DO NOTHING" in call.args[0]
+        self.assertTrue(all("ON CONFLICT(hostname) DO UPDATE" in call.args[0]
+                            for call in mapping_calls))
+        self.assertTrue(all("picho_domains.site_id=EXCLUDED.site_id" in call.args[0]
                             for call in mapping_calls))
         self.assertTrue(all(call.args[1][1] == job["tenant_id"]
                             and call.args[1][2] == job["site_id"]
