@@ -257,6 +257,7 @@ class VerifiedDomainWebsiteProjectionTests(unittest.TestCase):
             {"id": domain_id, "site_id": site_id, "hostname": "example.test",
              "connection_type": "txt", "status": "active"},
             {"status": "active", "published_release_id": None},
+            {"tenant_id": tenant_id, "site_id": site_id, "status": "verified"},
         ]
         connection = MagicMock()
         connection.__enter__.return_value = connection
@@ -264,8 +265,8 @@ class VerifiedDomainWebsiteProjectionTests(unittest.TestCase):
         with patch("app.domain_connections._connect", return_value=connection):
             result = project_verified_domain_connection(tenant_id, UUID(domain_id))
         self.assertEqual(result["hosting_status"], "awaiting_publication")
-        self.assertFalse(any("INSERT INTO picho_domains" in call.args[0]
-                             for call in cursor.execute.call_args_list))
+        self.assertTrue(any("INSERT INTO picho_domains" in call.args[0]
+                            for call in cursor.execute.call_args_list))
 
     def test_customer_can_assign_active_domain_to_published_site(self):
         tenant_id, domain_id, site_id = str(uuid4()), str(uuid4()), str(uuid4())
