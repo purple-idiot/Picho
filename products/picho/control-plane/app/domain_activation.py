@@ -1,10 +1,6 @@
 """Read-only nameserver delegation and Cloudflare activation checks (PH-DOMAIN-04)."""
 from __future__ import annotations
 
-import os
-import hashlib
-from urllib.parse import urlsplit
-import json
 from typing import Any
 from uuid import UUID, uuid4
 
