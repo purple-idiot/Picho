@@ -55,6 +55,9 @@ class DomainConnectionRequest(BaseModel):
     connection_type: str = Field(pattern=r"^(ns|txt)$")
     site_id: UUID | None = None
 
+class DomainConnectionSiteRequest(BaseModel):
+    site_id: UUID
+
 
 def create_domain_connection(
     tenant_id: str, hostname: str, connection_type: str, site_id: UUID | None = None
@@ -129,6 +132,135 @@ def create_domain_connection(
                  domain, connection_type, status, token),
             )
             return cursor.fetchone()
+
+
+def project_verified_domain_connection(
+    tenant_id: str, connection_id: UUID
+) -> dict[str, Any] | None:
+    """Expose a verified NS/TXT connection to the static origin only when its site is live."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,site_id,hostname,connection_type,status
+                   FROM picho_domain_connections
+                   WHERE id=%s AND tenant_id=%s""",
+                (str(connection_id), tenant_id),
+            )
+            domain = cursor.fetchone()
+            if domain is None:
+                return None
+            if domain["status"] != "active":
+                return {"hosting_status": "not_active"}
+            if not domain["site_id"]:
+                return {"hosting_status": "awaiting_site_assignment"}
+            cursor.execute(
+                """SELECT status,published_release_id FROM picho_sites
+                   WHERE id=%s AND tenant_id=%s""",
+                (str(domain["site_id"]), tenant_id),
+            )
+            site = cursor.fetchone()
+            if site is None:
+                return {"hosting_status": "site_unavailable"}
+            if site["status"] == "suspended":
+                return {"hosting_status": "site_suspended"}
+            if site["status"] != "active":
+                return {"hosting_status": "site_unavailable"}
+            if not site["published_release_id"]:
+                return {"hosting_status": "awaiting_publication"}
+            cursor.execute(
+                """INSERT INTO picho_domains
+                   (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                   VALUES(%s,%s,%s,%s,%s,'verified',NOW())
+                   ON CONFLICT(hostname) DO NOTHING""",
+                (str(uuid4()), tenant_id, str(domain["site_id"]), domain["hostname"],
+                 "picho-" + str(domain["connection_type"]) + "-verified:" + str(domain["id"])),
+            )
+            cursor.execute(
+                """SELECT tenant_id,site_id,status FROM picho_domains WHERE hostname=%s""",
+                (domain["hostname"],),
+            )
+            mapping = cursor.fetchone()
+            if (mapping is None or str(mapping["tenant_id"]) != str(tenant_id)
+                    or str(mapping["site_id"]) != str(domain["site_id"])):
+                return {"hosting_status": "domain_mapping_conflict"}
+            if mapping["status"] != "verified":
+                return {"hosting_status": "domain_mapping_not_verified"}
+            return {"hosting_status": "ready"}
+
+
+def assign_domain_connection_site(
+    tenant_id: str, connection_id: UUID, site_id: UUID
+) -> dict[str, Any] | None:
+    """Attach an unassigned customer domain to one of the tenant's websites."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT id,site_id,hostname,connection_type,status
+                   FROM picho_domain_connections
+                   WHERE id=%s AND tenant_id=%s FOR UPDATE""",
+                (str(connection_id), tenant_id),
+            )
+            domain = cursor.fetchone()
+            if domain is None:
+                return None
+            if domain["status"] == "disabled":
+                raise ValueError("domain_connection_disabled")
+            if domain["site_id"] and str(domain["site_id"]) != str(site_id):
+                raise ValueError("domain_site_already_assigned")
+            cursor.execute(
+                """SELECT id,status,published_release_id FROM picho_sites
+                   WHERE id=%s AND tenant_id=%s""",
+                (str(site_id), tenant_id),
+            )
+            site = cursor.fetchone()
+            if site is None:
+                raise LookupError("site_not_found")
+            cursor.execute(
+                """SELECT tenant_id,site_id FROM picho_domains WHERE hostname=%s""",
+                (domain["hostname"],),
+            )
+            existing_mapping = cursor.fetchone()
+            if existing_mapping and (
+                str(existing_mapping["tenant_id"]) != str(tenant_id)
+                or str(existing_mapping["site_id"]) != str(site_id)
+            ):
+                raise ValueError("domain_mapping_conflict")
+            cursor.execute(
+                """UPDATE picho_domain_connections SET site_id=%s,updated_at=NOW()
+                   WHERE id=%s AND tenant_id=%s""",
+                (str(site_id), str(connection_id), tenant_id),
+            )
+            hosting_status = "not_active"
+            if domain["status"] == "active":
+                if site["status"] == "suspended":
+                    hosting_status = "site_suspended"
+                elif site["status"] != "active":
+                    hosting_status = "site_unavailable"
+                elif not site["published_release_id"]:
+                    hosting_status = "awaiting_publication"
+                else:
+                    cursor.execute(
+                        """INSERT INTO picho_domains
+                           (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
+                           VALUES(%s,%s,%s,%s,%s,'verified',NOW())
+                           ON CONFLICT(hostname) DO NOTHING""",
+                        (str(uuid4()), tenant_id, str(site_id), domain["hostname"],
+                         "picho-" + str(domain["connection_type"]) + "-verified:" + str(domain["id"])),
+                    )
+                    cursor.execute(
+                        """SELECT tenant_id,site_id,status FROM picho_domains WHERE hostname=%s""",
+                        (domain["hostname"],),
+                    )
+                    mapping = cursor.fetchone()
+                    if (mapping is None or str(mapping["tenant_id"]) != str(tenant_id)
+                            or str(mapping["site_id"]) != str(site_id)):
+                        raise ValueError("domain_mapping_conflict")
+                    hosting_status = "ready" if mapping["status"] == "verified" else "domain_mapping_not_verified"
+            return {
+                "id": str(domain["id"]), "hostname": domain["hostname"],
+                "site_id": str(site_id), "status": domain["status"],
+                "hosting_status": hosting_status,
+            }
 
 
 def list_domain_connections(tenant_id: str) -> list[dict[str, Any]]:
@@ -211,6 +343,23 @@ def customer_read_domain_connections(
 ) -> list[dict[str, object]]:
     return list_domain_connections(identity["tenant_id"])
 
+
+
+@router.patch("/api/v1/customer/domain-connections/{connection_id}/site", tags=["customer domains"])
+def customer_assign_domain_connection_site(
+    connection_id: UUID,
+    request: DomainConnectionSiteRequest,
+    identity: dict = Depends(_customer_identity),
+) -> dict[str, object]:
+    try:
+        result = assign_domain_connection_site(identity["tenant_id"], connection_id, request.site_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="domain_connection_not_found")
+    return result
 
 
 def _resolve_txt_values(record_name: str) -> list[str] | None:
