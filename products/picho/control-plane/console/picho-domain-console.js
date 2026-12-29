@@ -111,7 +111,6 @@
   document.addEventListener("click",async e=>{
     const b=e.target.closest("button");if(!b)return;
     try{
-      if(b.dataset.page==="domain-connections"){state.page="domain-connections";window.renderPage();return;}
       if(b.dataset.domainRemove){if(!confirm("Remove this pending domain registration? Picho will preserve any existing Cloudflare zone, DNS records and audit history. You can add the same domain again later."))return;await api("/api/v1/customer/domain-connections/"+encodeURIComponent(b.dataset.domainRemove),{method:"DELETE"});notify("Domain registration removed. Existing DNS data was preserved; you can add this domain again.");await customerDomains();return;}
       if(b.dataset.domainProvision){await api("/api/v1/customer/domain-connections/"+encodeURIComponent(b.dataset.domainProvision)+"/provision-zone",{method:"POST"});notify("Picho nameservers are ready. Update them at your domain registrar, then verify delegation.");await customerDomains();return;}
       if(b.dataset.domainVerifyNs){const r=await api("/api/v1/customer/domain-connections/"+encodeURIComponent(b.dataset.domainVerifyNs)+"/verify-nameservers",{method:"POST"});notify(r.status==="active"?"Nameserver delegation verified. DNS management is now enabled.":"Nameservers are not fully delegated yet: "+(r.activation_error||r.status));await customerDomains();return;}
