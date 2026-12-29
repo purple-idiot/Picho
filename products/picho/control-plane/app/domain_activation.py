@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import hashlib
+import ipaddress
 from urllib.parse import urlsplit
 import json
 from typing import Any
@@ -96,6 +97,40 @@ def evaluate_activation(
     if not authoritative:
         return "awaiting_nameserver_delegation", "authoritative_dns_response_pending"
     return "active", None
+
+
+
+def provision_website_dns_records(zone_id: str, hostname: str, ipv4: str) -> dict[str, str]:
+    """Ensure apex and www A records without replacing customer-managed DNS."""
+    domain = hostname.strip().rstrip(".").lower()
+    try:
+        address = ipaddress.ip_address(ipv4.strip())
+    except ValueError as exc:
+        raise ValueError("website_ipv4_target_invalid") from exc
+    if address.version != 4 or not domain:
+        raise ValueError("website_ipv4_target_invalid")
+
+    outcomes: dict[str, str] = {}
+    for owner in (domain, "www." + domain):
+        records = cloudflare_dns.list_zone_records(zone_id, owner)
+        web_records = [
+            item for item in records
+            if str(item.get("type", "")).upper() in {"A", "AAAA", "CNAME"}
+        ]
+        if web_records:
+            exact = (
+                len(web_records) == 1
+                and str(web_records[0].get("type", "")).upper() == "A"
+                and str(web_records[0].get("content", "")).strip() == str(address)
+            )
+            outcomes[owner] = "already_configured" if exact else "conflict_requires_review"
+            continue
+        created = cloudflare_dns.create_zone_record(zone_id, {
+            "type": "A", "name": owner, "content": str(address),
+            "ttl": 1, "proxied": True,
+        })
+        outcomes[owner] = "created" if created.get("created") else "already_configured"
+    return outcomes
 
 
 def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -> dict[str, Any] | None:
@@ -247,39 +282,39 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
                     (uuid4(), str(activated["tenant_id"]), str(activated["id"]),
                      "picho-domain-setup:" + str(activated["id"]), encoded),
                 )
-    # DNS creation is deliberately opt-in at deployment level. When enabled,
-    # only an absent apex web-routing record is added; customer records are never
-    # replaced, edited, or deleted. Conflicts remain visible for operator review.
+    # Website DNS is additive: create only missing apex/www A records.
+    # Existing customer records are never changed or deleted.
     routing_status = "not_attempted"
+    routing_records: dict[str, str] = {}
     if (status == "active" and hosting_status == "ready"
             and os.getenv("PICHO_AUTO_WEBSITE_DNS_ENABLED", "").strip().lower() == "true"):
-        base_url = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
+        public_ipv4 = os.getenv("PICHO_PUBLIC_IPV4", "").strip()
         try:
-            parsed = urlsplit(base_url)
-            target = (parsed.hostname or "").rstrip(".").lower()
-            if parsed.scheme != "https" or not target or parsed.username or parsed.password or parsed.query or parsed.fragment or target == domain["hostname"]:
+            if not public_ipv4:
                 routing_status = "target_unavailable"
             else:
-                records = cloudflare_dns.list_zone_records(str(domain["provider_zone_id"]), domain["hostname"])
-                web_records = [r for r in records if str(r.get("type", "")).upper() in {"A", "AAAA", "CNAME"}]
-                exact = [r for r in web_records if str(r.get("type", "")).upper() == "CNAME"
-                         and str(r.get("content", "")).rstrip(".").lower() == target]
-                if exact:
-                    routing_status = "already_configured"
-                elif web_records:
-                    routing_status = "conflict_requires_review"
+                routing_records = provision_website_dns_records(
+                    str(domain["provider_zone_id"]), domain["hostname"], public_ipv4
+                )
+                values = list(routing_records.values())
+                if all(value in {"created", "already_configured"} for value in values):
+                    routing_status = "created" if "created" in values else "already_configured"
+                elif any(value in {"created", "already_configured"} for value in values):
+                    routing_status = "partial_conflict"
                 else:
-                    cloudflare_dns.create_zone_record(str(domain["provider_zone_id"]), {
-                        "type": "CNAME", "name": domain["hostname"], "content": target,
-                        "ttl": 1, "proxied": True,
-                    })
-                    routing_status = "created"
-        except cloudflare_dns.CloudflareError:
-            routing_status = "provider_error"
+                    routing_status = "conflict_requires_review"
+        except ValueError:
+            routing_status = "target_unavailable"
+        except cloudflare_dns.CloudflareError as exc:
+            routing_status = (
+                "conflict_requires_review" if "conflict" in str(exc)
+                else "provider_error"
+            )
     return {
         "id": str(connection_id),
         "hostname": domain["hostname"],
         "website_routing_status": routing_status,
+        "website_dns_records": routing_records,
         "status": status,
         "provider_status": (zone.get("status") if "zone" in locals() else None),
         "assigned_nameservers": assigned,
