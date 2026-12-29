@@ -356,6 +356,8 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
                 existing_type == record_type == "CNAME"
                 and str(item.get("content", "")).strip().rstrip(".").lower()
                     == content.rstrip(".").lower()
+                and int(item.get("ttl", 1)) == ttl
+                and bool(item.get("proxied", False)) == proxied
             )
             if same_cname:
                 return {"created": False, "record": item}
@@ -363,6 +365,11 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
         if existing_type != record_type:
             continue
         same = (item.get("data") == record.get("data")) if is_srv else str(item.get("content", "")).strip() == content
+        same = (
+            same
+            and int(item.get("ttl", 1)) == ttl
+            and bool(item.get("proxied", False)) == proxied
+        )
         if same and (record_type != "MX" or item.get("priority") == record["priority"]):
             return {"created": False, "record": item}
         raise CloudflareError("dns_record_conflict_requires_manual_review")
