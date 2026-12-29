@@ -19,3 +19,6 @@ Read-only post-deploy HTTP 502 diagnosis: inspect Nginx-to-API reachability, loo
 
 
 Post-deployment acceptance verification for deployed release 7dd8cdd7f14184d43c5ebc9de90fa436bacf3bc6: read-only inspect AXRA connection activation, Cloudflare zone and public DNS, verified picho_domains mapping, selected/published site release, and HTTPS apex/www response body. Confirm whether actual sarab-v1.0.0.zip website content is served. No mutations to DNS, provider, database, customer records, or services. Do not process or act on the SMTP test email.
+
+
+Read-only verification requested 2026-12-29: diagnose www.axra.co.in ERR_CONNECTION_TIMED_OUT. Inspect VM firewall TCP 80/443 listeners and Caddy logs, OCI public ingress if available from VM metadata/config; test external HTTPS apex/www and DNS. Do not mutate DNS, provider, database, customer records, firewall, or services. Do not send or process email.
