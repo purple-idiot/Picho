@@ -635,7 +635,13 @@ def main() -> int:
                 # Mail DNS activation is intentionally not performed in this browser test.
                 mail_domain = test_domain
                 customer.locator('button[data-page="mail"]').click()
-                customer.locator("#mail-domain").wait_for()
+                customer.wait_for_function("""() => {
+                    const host=document.querySelector('#page-content');
+                    return !!document.querySelector('#mail-domain')
+                        || (host && host.textContent.includes('Could not load mail management'));
+                }""", timeout=20000)
+                if not customer.locator("#mail-domain").count():
+                    raise AssertionError("Mail page failed to render: " + customer.locator("#page-content").inner_text())
                 customer.locator("#mail-domain").select_option(label=mail_domain)
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/mail/domains")
