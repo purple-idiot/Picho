@@ -665,6 +665,10 @@ def main() -> int:
                 if mail_create["status"] != 201 or mail_create["body"].get("domain_name") != mail_domain:
                     raise AssertionError("Explicit mail-domain opt-in failed: " + str(mail_create))
 
+                customer.locator('button[data-page="mail"]').click()
+                customer.locator("#mail-domain").wait_for(timeout=15000)
+                customer.locator("#mail-domain").select_option(label=mail_domain)
+                customer.locator("#page-content").get_by_text(mail_domain, exact=True).wait_for()
                 customer.locator('button[data-page="deployments"]').click()
                 customer.locator("#picho-deployment-form").wait_for()
 
