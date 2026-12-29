@@ -286,8 +286,7 @@ def check_domain_activation(connection_id: UUID, tenant_id: str | None = None) -
     # Existing customer records are never changed or deleted.
     routing_status = "not_attempted"
     routing_records: dict[str, str] = {}
-    if (status == "active" and hosting_status == "ready"
-            and os.getenv("PICHO_AUTO_WEBSITE_DNS_ENABLED", "").strip().lower() == "true"):
+    if status == "active" and hosting_status == "ready":
         public_ipv4 = os.getenv("PICHO_PUBLIC_IPV4", "").strip()
         try:
             if not public_ipv4:
