@@ -1,4 +1,4 @@
-name: Picho — Axra state verification
+name: Picho — Axra ZIP inspection
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  inspect:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -36,7 +36,7 @@ jobs:
           printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Read-only Axra verification
+      - name: Read-only inspect published Axra archive
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -53,304 +53,106 @@ jobs:
           env_file="$deploy/.env"
           test -f "$env_file" && test ! -L "$env_file"
           test "$(stat -c '%a' "$env_file")" = "600"
-          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
-          test -n "$db_id"
-          echo "AXRA_STATE_CHECK=connected"
-          docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
-          BEGIN READ ONLY;
-          SELECT 'AXRA_CONNECTION_ROWS=' || count(*) FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
-          SELECT 'AXRA_CONNECTION_DETAIL=' || coalesce(json_agg(json_build_object(
-            'id',id,'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,
-            'connection_type',connection_type,'status',status,'provider_name',provider_name,
-            'provider_zone_id',provider_zone_id,'nameservers',nameservers,
-            'activation_error',activation_error,'activation_checked_at',activation_checked_at,'activation_attempts',activation_attempts,
-            'provisioned_at',provisioned_at,'provisioning_attempts',provisioning_attempts,
-            'created_at',created_at,'updated_at',updated_at
-          ))::text,'[]') FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
-          SELECT 'AXRA_CONNECTION_FK_MAP=' || coalesce(json_agg(json_build_object(
-            'table',tc.table_name,'column',kcu.column_name
-          ))::text,'[]')
-          FROM information_schema.table_constraints tc
-          JOIN information_schema.key_column_usage kcu
-            ON tc.constraint_name=kcu.constraint_name AND tc.constraint_schema=kcu.constraint_schema
-          JOIN information_schema.constraint_column_usage ccu
-            ON ccu.constraint_name=tc.constraint_name AND ccu.constraint_schema=tc.constraint_schema
-          WHERE tc.constraint_type='FOREIGN KEY'
-            AND ccu.table_schema='public' AND ccu.table_name='picho_domain_connections';
-          SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(hostname)='axra.co.in';
-          SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
-          SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
-          SELECT 'AXRA_CUSTOMER_ROWS=' || count(*) FROM picho_customers WHERE lower(email)='axra-mail-test@picho.invalid';
-          SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
-          SELECT 'AXRA_TENANT_AND_SITES=' || coalesce(json_agg(json_build_object(
-            'tenant_id',t.id,'tenant_name',t.name,'tenant_slug',t.slug,
-            'site_id',s.id,'site_name',s.name,'site_slug',s.slug,'site_status',s.status,
-            'selected_release_id',s.selected_release_id,'published_release_id',s.published_release_id,
-            'release_id',r.id,'original_filename',r.original_filename,'storage_key',r.storage_key,
-            'sha256',r.sha256,'size_bytes',r.size_bytes,'release_status',r.status,
-            'publish_status',r.publish_status,'published_at',r.published_at
-          ))::text,'[]')
-          FROM picho_domain_connections dc
-          JOIN picho_tenants t ON t.id=dc.tenant_id
-          LEFT JOIN picho_sites s ON s.tenant_id=t.id
-          LEFT JOIN picho_site_releases r ON r.site_id=s.id
-          WHERE lower(dc.hostname)='axra.co.in';
-          SELECT 'AXRA_VERIFIED_DOMAIN_MAPPING=' || coalesce(json_agg(json_build_object(
-            'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,'status',status,'verified_at',verified_at
-          ))::text,'[]') FROM picho_domains WHERE lower(hostname)='axra.co.in';
-          ROLLBACK;
-          SQL
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
-          import os, json, urllib.parse, urllib.request, urllib.error
-          domain = "axra.co.in"
-          token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
-          account = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
-          anchor = os.getenv("PICHO_CLOUDFLARE_ZONE_ID", "").strip()
-          if not token:
-              print("AXRA_CLOUDFLARE_INVENTORY=not_configured")
-          else:
-              headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
-              def get(path):
-                  req = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, headers=headers)
-                  with urllib.request.urlopen(req, timeout=20) as response:
-                      payload = json.loads(response.read())
-                  if not payload.get("success"):
-                      raise RuntimeError("cloudflare_api_rejected")
-                  return payload.get("result") or []
-              if not account and anchor:
-                  anchor_result = get("/zones/" + urllib.parse.quote(anchor, safe=""))
-                  account = str((anchor_result.get("account") or {}).get("id") or "")
-              if not account:
-                  print("AXRA_CLOUDFLARE_INVENTORY=account_unresolved")
-              else:
-                  query = urllib.parse.urlencode({"name": domain, "account.id": account, "per_page": 50})
-                  matches = [z for z in get("/zones?" + query) if str(z.get("name", "")).lower() == domain]
-                  print("AXRA_CLOUDFLARE_ZONE_COUNT=" + str(len(matches)))
-                  print("AXRA_CLOUDFLARE_ZONE_DETAIL=" + json.dumps([
-                      {"id": z.get("id"), "name": z.get("name"), "status": z.get("status"),
-                       "account_match": str((z.get("account") or {}).get("id") or "") == account}
-                      for z in matches
-                  ], sort_keys=True))
-          PY
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
-          import json, urllib.parse, urllib.request
-          domain = "axra.co.in"
-          expected = {"maciej.ns.cloudflare.com", "wren.ns.cloudflare.com"}
-          resolvers = {
-              "google": "https://dns.google/resolve",
-              "cloudflare": "https://cloudflare-dns.com/dns-query",
-          }
-          all_ok = True
-          for name, endpoint in resolvers.items():
-              query = urllib.parse.urlencode({"name": domain, "type": "NS"})
-              request = urllib.request.Request(
-                  endpoint + "?" + query,
-                  headers={"Accept": "application/dns-json"},
-              )
-              try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      payload = json.loads(response.read())
-                  answers = {
-                      str(item.get("data", "")).rstrip(".").lower()
-                      for item in payload.get("Answer", [])
-                      if item.get("type") == 2
-                  }
-                  status = payload.get("Status")
-                  matched = status == 0 and answers == expected
-                  all_ok = all_ok and matched
-                  print("AXRA_PUBLIC_NS_" + name.upper() + "=" + json.dumps({
-                      "dns_status": status,
-                      "nameservers": sorted(answers),
-                      "matches_cloudflare_assignment": matched,
-                  }, sort_keys=True))
-              except Exception as error:
-                  all_ok = False
-                  print("AXRA_PUBLIC_NS_" + name.upper() + "_ERROR=" + type(error).__name__)
-          print("AXRA_PUBLIC_NS_VERIFIED=" + ("yes" if all_ok else "no"))
-          PY
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
-          import json, urllib.request
-          domain = "axra.co.in"
-          expected = {"maciej.ns.cloudflare.com", "wren.ns.cloudflare.com"}
-          url = "https://rdap.nixiregistry.in/rdap/domain/" + domain
-          request = urllib.request.Request(url, headers={"Accept": "application/rdap+json"})
-          try:
-              with urllib.request.urlopen(request, timeout=20) as response:
-                  payload = json.loads(response.read())
-              nameservers = {
-                  str(item.get("ldhName", "")).rstrip(".").lower()
-                  for item in payload.get("nameservers", [])
-                  if item.get("ldhName")
-              }
-              matched = nameservers == expected
-              print("AXRA_PARENT_RDAP=" + json.dumps({
-                  "registry": "NIXI",
-                  "nameservers": sorted(nameservers),
-                  "matches_cloudflare_assignment": matched,
-              }, sort_keys=True))
-              print("AXRA_PARENT_DELEGATION_VERIFIED=" + ("yes" if matched else "no"))
-          except Exception as error:
-              print("AXRA_PARENT_RDAP_ERROR=" + type(error).__name__)
-              print("AXRA_PARENT_DELEGATION_VERIFIED=no")
-          PY
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
-          import json, os, urllib.parse, urllib.request
-          domain = "axra.co.in"
-          token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
-          account = os.getenv("PICHO_CLOUDFLARE_ACCOUNT_ID", "").strip()
-          expected = {"axra.co.in", "www.axra.co.in"}
-          if token:
-              headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
-              def get(path):
-                  req = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, headers=headers)
-                  with urllib.request.urlopen(req, timeout=20) as response:
-                      data = json.loads(response.read())
-                  if not data.get("success"):
-                      raise RuntimeError("cloudflare_api_rejected")
-                  return data.get("result") or []
-              query = urllib.parse.urlencode({"name": domain, "account.id": account, "per_page": 50})
-              zones = [z for z in get("/zones?" + query) if z.get("name", "").lower() == domain]
-              for zone in zones:
-                  q = urllib.parse.urlencode({"per_page": 100})
-                  records = get("/zones/" + urllib.parse.quote(zone["id"], safe="") + "/dns_records?" + q)
-                  print("AXRA_CLOUDFLARE_A_RECORDS=" + json.dumps([
-                      {"name": r.get("name"), "content": r.get("content"), "proxied": r.get("proxied"), "ttl": r.get("ttl")}
-                      for r in records if r.get("name", "").lower() in expected and str(r.get("type", "")).upper() in {"A", "AAAA", "CNAME"}
-                  ], sort_keys=True))
-              if not zones:
-                  print("AXRA_CLOUDFLARE_A_RECORDS=[]")
-          else:
-              print("AXRA_CLOUDFLARE_A_RECORDS=not_configured")
-          resolvers = {"google": "https://dns.google/resolve", "cloudflare": "https://cloudflare-dns.com/dns-query"}
-          for host in sorted(expected):
-              for resolver, endpoint in resolvers.items():
-                  query = urllib.parse.urlencode({"name": host, "type": "A"})
-                  req = urllib.request.Request(endpoint + "?" + query, headers={"Accept": "application/dns-json"})
-                  try:
-                      with urllib.request.urlopen(req, timeout=20) as response:
-                          data = json.loads(response.read())
-                      addresses = sorted({str(a.get("data")) for a in data.get("Answer", []) if a.get("type") == 1})
-                      print("AXRA_PUBLIC_A_" + resolver.upper() + "_" + host.upper().replace(".", "_") + "=" + json.dumps({
-                          "dns_status": data.get("Status"), "addresses": addresses
-                      }, sort_keys=True))
-                  except Exception as error:
-                      print("AXRA_PUBLIC_A_" + resolver.upper() + "_" + host.upper().replace(".", "_") + "_ERROR=" + type(error).__name__)
-          PY
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
-          import json, os, socket
-          from urllib.parse import urlsplit
-          value = os.getenv("PICHO_PUBLIC_BASE_URL", "").strip()
-          parsed = urlsplit(value)
-          host = parsed.hostname or ""
-          print("PICHO_PUBLIC_BASE_URL_SCHEME=" + (parsed.scheme or "missing"))
-          print("PICHO_PUBLIC_BASE_URL_HOST=" + (host or "missing"))
-          print("PICHO_AUTO_WEBSITE_DNS_ENABLED=" + os.getenv("PICHO_AUTO_WEBSITE_DNS_ENABLED", "false").strip().lower())
-          if host:
-              try:
-                  addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
-                  print("PICHO_PUBLIC_BASE_URL_ADDRESSES=" + json.dumps(addresses))
-              except Exception as error:
-                  print("PICHO_PUBLIC_BASE_URL_DNS_ERROR=" + type(error).__name__)
-          PY
-          python3 - <<'PY'
-          import json, urllib.request
-          for host in ("axra.co.in", "www.axra.co.in"):
-              request = urllib.request.Request("https://" + host + "/", headers={"User-Agent": "Picho-Axra-ReadOnly-Verification/1.0"})
-              try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      body = response.read(4096)
-                      print("AXRA_HTTPS_" + host.upper().replace('.', '_') + "=" + json.dumps({
-                          "status": response.status,
-                          "final_url": response.geturl(),
-                          "content_type": response.headers.get("Content-Type"),
-                          "body_prefix": body.decode("utf-8", "replace")[:500],
-                      }, sort_keys=True))
-              except Exception as error:
-                  print("AXRA_HTTPS_" + host.upper().replace('.', '_') + "_ERROR=" + type(error).__name__ + ":" + str(error)[:180])
-          PY
-          echo "AXRA_HTTP_DIAGNOSTICS_BEGIN"
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
-          echo "AXRA_NGINX_TO_API_DIRECT:"
-          "${compose[@]}" exec -T nginx sh -lc 'wget -S -O /dev/null -T 5 http://api:8000/health/live 2>&1 || true'
-          echo "AXRA_NGINX_LOOPBACK_HEALTH:"
-          curl -sS -i --max-time 8 http://127.0.0.1:8080/health/live 2>&1 | head -n 25 || true
-          echo "AXRA_API_LOOPBACK_HEALTH:"
-          "${compose[@]}" exec -T api python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8000/health/live",timeout=5); print("status="+str(r.status)); print(r.read(500).decode("utf-8","replace"))' 2>&1 || true
-          echo "AXRA_NGINX_RECENT_ERRORS:"
-          "${compose[@]}" logs --no-color --tail=100 nginx 2>&1 | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' | tail -n 100
-          echo "AXRA_API_RECENT_ERRORS:"
-          "${compose[@]}" logs --no-color --tail=100 api 2>&1 | sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' | tail -n 100
-          echo "AXRA_HTTP_DIAGNOSTICS_END"
-          echo "AXRA_RELEASE_FILES_BEGIN"
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T publisher python - <<'PY'
-          import os, zipfile
+          publisher_id="$("${compose[@]}" ps -q publisher | head -n 1)"
+          test -n "$publisher_id"
+          echo "AXRA_ZIP_INSPECTION=START"
+          docker exec -i "$publisher_id" python - <<'PY'
+          import os, zipfile, hashlib
           from pathlib import Path
           import psycopg
           from psycopg.rows import dict_row
 
+          tenant_slug, site_slug = "axra", "axr"
           conn = psycopg.connect(
-              host=os.getenv("PGHOST", "db"), port=int(os.getenv("PGPORT", "5432")),
-              dbname=os.getenv("PGDATABASE", "picho"), user=os.getenv("PGUSER", "picho"),
-              password=os.getenv("PGPASSWORD", ""), connect_timeout=5, row_factory=dict_row,
+              host=os.getenv("PGHOST", "db"),
+              port=int(os.getenv("PGPORT", "5432")),
+              dbname=os.getenv("PGDATABASE", "picho"),
+              user=os.getenv("PGUSER", "picho"),
+              password=os.getenv("PGPASSWORD", ""),
+              connect_timeout=8,
+              row_factory=dict_row,
           )
-          with conn:
+          try:
               with conn.cursor() as cur:
                   cur.execute("""
-                      SELECT COALESCE(d.hostname,'axra.co.in') AS hostname,
-                             s.tenant_id,s.id AS site_id,s.published_release_id,
-                             s.selected_release_id,r.id AS release_id,r.original_filename,
-                             r.storage_key,r.sha256,r.status,r.publish_status,r.publish_error_code
+                      SELECT t.id AS tenant_id, s.id AS site_id,
+                             s.selected_release_id, s.published_release_id,
+                             r.id AS release_id, r.original_filename,
+                             r.storage_key, r.sha256, r.size_bytes,
+                             r.status, r.publish_status
                       FROM picho_tenants t
                       JOIN picho_sites s ON s.tenant_id=t.id
-                      LEFT JOIN picho_domains d
-                        ON d.site_id=s.id AND d.tenant_id=s.tenant_id
-                       AND lower(d.hostname)='axra.co.in'
                       LEFT JOIN picho_site_releases r
                         ON r.id=COALESCE(s.published_release_id,s.selected_release_id)
                        AND r.site_id=s.id AND r.tenant_id=s.tenant_id
-                      WHERE lower(t.slug)='axra' AND lower(s.slug)='axr'
+                      WHERE lower(t.slug)=%s AND lower(s.slug)=%s
                       ORDER BY r.created_at DESC NULLS LAST
-                      LIMIT 5
-                  """)
-                  rows = cur.fetchall()
-          artifact_root = Path(os.getenv("PICHO_ARTIFACT_ROOT", "/var/lib/picho/artifacts"))
-          site_root = Path(os.getenv("PICHO_SITE_ROOT", "/var/lib/picho/sites"))
-          if not rows:
-              print("AXRA_RELEASE_MAPPING=missing")
-          for row in rows:
-              print("AXRA_RELEASE_RECORD=" + repr({
-                  key: str(value) if value is not None else None
-                  for key, value in row.items()
-              }))
-              if not row.get("storage_key") or not row.get("tenant_id") or not row.get("site_id") or not row.get("release_id"):
-                  print("AXRA_RELEASE_PATHS=missing-identifiers")
-                  continue
-              archive = artifact_root / row["storage_key"]
-              extracted = site_root / str(row["tenant_id"]) / str(row["site_id"]) / str(row["release_id"])
-              print("AXRA_ARCHIVE_EXISTS=" + str(archive.is_file()).lower())
-              if archive.is_file():
-                  print("AXRA_ARCHIVE_BYTES=" + str(archive.stat().st_size))
-                  try:
-                      with zipfile.ZipFile(archive) as zf:
-                          names = zf.namelist()
-                          indexes = [name for name in names if Path(name).name.lower() == "index.html"]
-                          print("AXRA_ARCHIVE_INDEX_ENTRIES=" + repr(indexes[:30]))
-                          print("AXRA_ARCHIVE_ROOT_INDEX=" + str(any(name.lower() == "index.html" for name in names)).lower())
-                  except Exception as error:
-                      print("AXRA_ARCHIVE_READ_ERROR=" + type(error).__name__)
-              print("AXRA_EXTRACTED_DIR_EXISTS=" + str(extracted.is_dir()).lower())
-              index = extracted / "index.html"
-              print("AXRA_EXTRACTED_ROOT_INDEX_EXISTS=" + str(index.is_file()).lower())
-              if extracted.is_dir():
-                  indexes = [str(path.relative_to(extracted)) for path in extracted.rglob("*")
-                             if path.is_file() and path.name.lower() == "index.html"]
-                  print("AXRA_EXTRACTED_INDEX_FILES=" + repr(indexes[:50]))
-          conn.close()
+                      LIMIT 1
+                  """, (tenant_slug, site_slug))
+                  row = cur.fetchone()
+          finally:
+              conn.close()
+
+          if not row or not row.get("storage_key"):
+              raise SystemExit("AXRA_RELEASE_MAPPING_OR_STORAGE_KEY_MISSING")
+
+          artifact = Path(os.getenv("PICHO_ARTIFACT_ROOT", "/var/lib/picho/artifacts")) / row["storage_key"]
+          extracted = (Path(os.getenv("PICHO_SITE_ROOT", "/var/lib/picho/sites"))
+                       / str(row["tenant_id"]) / str(row["site_id"]) / str(row["release_id"]))
+
+          print("AXRA_RELEASE=" + repr({k: str(v) if v is not None else None for k, v in row.items()}))
+          print("AXRA_ARCHIVE_PATH=" + str(artifact))
+          print("AXRA_ARCHIVE_EXISTS=" + str(artifact.is_file()).lower())
+          if not artifact.is_file():
+              raise SystemExit("AXRA_ARCHIVE_MISSING")
+
+          actual_size = artifact.stat().st_size
+          print("AXRA_ARCHIVE_BYTES=" + str(actual_size))
+          print("AXRA_ARCHIVE_SHA256=" + hashlib.sha256(artifact.read_bytes()).hexdigest())
+          print("AXRA_DB_SIZE_MATCH=" + str(actual_size == int(row["size_bytes"])).lower())
+          print("AXRA_DB_SHA256_MATCH=" + str(hashlib.sha256(artifact.read_bytes()).hexdigest() == row["sha256"]).lower())
+
+          with zipfile.ZipFile(artifact, "r") as zf:
+              infos = zf.infolist()
+              bad_member = zf.testzip()
+              names = [i.filename for i in infos]
+              html_indexes = [n for n in names if Path(n).name.lower() == "index.html"]
+              root_index = next((i for i in infos if i.filename.lower() == "index.html"), None)
+              print("AXRA_ZIP_INTEGRITY=" + ("PASS" if bad_member is None else "FAIL:" + bad_member))
+              print("AXRA_ZIP_ENTRY_COUNT=" + str(len(infos)))
+              print("AXRA_ZIP_ROOT_INDEX=" + str(root_index is not None).lower())
+              print("AXRA_ZIP_INDEX_HTML_PATHS=" + repr(html_indexes))
+              print("AXRA_ZIP_FILE_LIST_BEGIN")
+              for info in infos:
+                  if not info.is_dir():
+                      print("ZIP_FILE " + info.filename + " | " + str(info.file_size) + " bytes")
+              print("AXRA_ZIP_FILE_LIST_END")
+              if root_index is not None:
+                  body = zf.read(root_index).decode("utf-8", "replace")
+                  print("AXRA_ZIP_ROOT_INDEX_BYTES=" + str(len(body.encode("utf-8"))))
+                  print("AXRA_ZIP_ROOT_INDEX_HEAD_BEGIN")
+                  print(body[:5000])
+                  print("AXRA_ZIP_ROOT_INDEX_HEAD_END")
+              else:
+                  for name in html_indexes[:5]:
+                      body = zf.read(name).decode("utf-8", "replace")
+                      print("AXRA_ZIP_NESTED_INDEX_HEAD " + name + " " + repr(body[:1200]))
+
+          print("AXRA_EXTRACTED_PATH=" + str(extracted))
+          print("AXRA_EXTRACTED_DIR_EXISTS=" + str(extracted.is_dir()).lower())
+          extracted_index = extracted / "index.html"
+          print("AXRA_EXTRACTED_ROOT_INDEX_EXISTS=" + str(extracted_index.is_file()).lower())
+          if extracted.is_dir():
+              print("AXRA_EXTRACTED_FILES_BEGIN")
+              for path in sorted(extracted.rglob("*")):
+                  if path.is_file():
+                      print("EXTRACTED_FILE " + str(path.relative_to(extracted)) + " | " + str(path.stat().st_size) + " bytes")
+              print("AXRA_EXTRACTED_FILES_END")
+              if extracted_index.is_file():
+                  print("AXRA_EXTRACTED_ROOT_INDEX_HEAD_BEGIN")
+                  print(extracted_index.read_text(errors="replace")[:5000])
+                  print("AXRA_EXTRACTED_ROOT_INDEX_HEAD_END")
           PY
-          echo "AXRA_RELEASE_FILES_END"
-          echo "AXRA_FILESYSTEM_DIRECT_BEGIN"
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T publisher sh -lc 'echo "PUBLISHER_EXEC_OK"; find /var/lib/picho/artifacts -maxdepth 1 -type f -printf "ARCHIVE %f %s bytes\\n" | sort; find /var/lib/picho/sites/4ce12a14-fa08-404f-b6f6-58b171aac852/2e7a5ab7-762e-4341-9452-166760dd74ff -maxdepth 4 -type f -printf "EXTRACTED %P %s bytes\\n" 2>/dev/null | sort'
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T publisher python -c 'import glob,os,zipfile; fs=glob.glob("/var/lib/picho/artifacts/*.zip"); print("ZIP_COUNT="+str(len(fs))); [(lambda z: (print("ZIP_FILE="+os.path.basename(z)), print("ZIP_BYTES="+str(os.path.getsize(z))), print("ZIP_INDEX_ENTRIES="+repr([n for n in zipfile.ZipFile(z).namelist() if n.lower().endswith("index.html")][:50]))))(z) for z in fs if os.path.getsize(z)>7000000]'
-          echo "AXRA_FILESYSTEM_DIRECT_END"
-          echo "AXRA_STATE_CHECK=complete"
+          echo "AXRA_ZIP_INSPECTION=COMPLETE"
           REMOTE
