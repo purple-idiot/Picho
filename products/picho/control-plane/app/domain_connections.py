@@ -171,7 +171,11 @@ def project_verified_domain_connection(
                 """INSERT INTO picho_domains
                    (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
                    VALUES(%s,%s,%s,%s,%s,'verified',NOW())
-                   ON CONFLICT(hostname) DO NOTHING""",
+                   ON CONFLICT(hostname) DO UPDATE
+                   SET status='verified',verified_at=COALESCE(picho_domains.verified_at,EXCLUDED.verified_at)
+                   WHERE picho_domains.tenant_id=EXCLUDED.tenant_id
+                     AND picho_domains.site_id=EXCLUDED.site_id
+                     AND picho_domains.status='pending'""",
                 (str(uuid4()), tenant_id, str(domain["site_id"]), domain["hostname"],
                  "picho-" + str(domain["connection_type"]) + "-verified:" + str(domain["id"])),
             )
@@ -243,7 +247,11 @@ def assign_domain_connection_site(
                         """INSERT INTO picho_domains
                            (id,tenant_id,site_id,hostname,verification_token,status,verified_at)
                            VALUES(%s,%s,%s,%s,%s,'verified',NOW())
-                           ON CONFLICT(hostname) DO NOTHING""",
+                           ON CONFLICT(hostname) DO UPDATE
+                   SET status='verified',verified_at=COALESCE(picho_domains.verified_at,EXCLUDED.verified_at)
+                   WHERE picho_domains.tenant_id=EXCLUDED.tenant_id
+                     AND picho_domains.site_id=EXCLUDED.site_id
+                     AND picho_domains.status='pending'""",
                         (str(uuid4()), tenant_id, str(site_id), domain["hostname"],
                          "picho-" + str(domain["connection_type"]) + "-verified:" + str(domain["id"])),
                     )
