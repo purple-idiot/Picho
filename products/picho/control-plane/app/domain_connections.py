@@ -268,6 +268,11 @@ def reconcile_txt_hosting(tenant_id: str, connection_id: UUID) -> dict[str, Any]
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
+                """UPDATE picho_domain_connections SET activation_checked_at=NOW()
+                   WHERE tenant_id=%s AND id=%s AND connection_type='txt' AND status='active'""",
+                (tenant_id, str(connection_id)),
+            )
+            cursor.execute(
                 """SELECT id,hostname,site_id,status
                    FROM picho_domain_connections
                    WHERE tenant_id=%s AND id=%s AND connection_type='txt'""",
