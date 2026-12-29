@@ -287,12 +287,22 @@ def main() -> int:
                 if customer.locator("#dc-site").get_attribute("required") is not None:
                     raise AssertionError("Website association must remain optional")
                 customer.locator('input[name="dc-type"][value="txt"]').check()
-                with customer.expect_response(
-                    lambda response: response.url.endswith("/api/v1/customer/domain-connections")
-                    and response.request.method == "POST",
-                    timeout=15000,
-                ) as create_info:
-                    customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
+                try:
+                    with customer.expect_response(
+                        lambda response: response.url.endswith("/api/v1/customer/domain-connections")
+                        and response.request.method == "POST",
+                        timeout=15000,
+                    ) as create_info:
+                        customer.locator("#domain-connection-form").evaluate("(form) => form.requestSubmit()")
+                except Exception as exc:
+                    raise AssertionError(
+                        "Domain form did not issue its registration request; feedback="
+                        + customer.locator("#dc-feedback").inner_text()
+                        + "; page_errors=" + str(browser_page_errors[-5:])
+                        + "; console_errors=" + str(browser_console_errors[-5:])
+                        + "; failed_requests=" + str(browser_failed_requests[-5:])
+                        + "; recent_requests=" + str(browser_requests[-10:])
+                    ) from exc
                 create_response = create_info.value
                 create_body = create_response.json()
                 if create_response.status != 201:
