@@ -111,5 +111,35 @@ class CloudflareDnsTests(unittest.TestCase):
         urlopen.assert_called_once()
 
 
+    @patch("app.cloudflare_dns._zone_request")
+    @patch("app.cloudflare_dns.list_zone_records")
+    def test_create_zone_record_allows_independent_txt_values(self, list_records, zone_request):
+        list_records.return_value = [
+            {"id": "verification", "type": "TXT", "content": "google-site-verification=abc"},
+            {"id": "brevo", "type": "TXT", "content": "brevo-code=xyz"},
+        ]
+        zone_request.return_value = {"result": {"id": "spf-record", "type": "TXT",
+            "name": "customer.example", "content": "v=spf1 include:example.net -all"}}
+
+        result = cloudflare_dns.create_zone_record("zone-id", {
+            "type": "TXT", "name": "customer.example",
+            "content": "v=spf1 include:example.net -all",
+        })
+
+        self.assertTrue(result["created"])
+        self.assertEqual(zone_request.call_args.args[0], "POST")
+
+    @patch("app.cloudflare_dns.list_zone_records")
+    def test_create_zone_record_rejects_second_spf_policy(self, list_records):
+        list_records.return_value = [
+            {"id": "spf-record", "type": "TXT", "content": "v=spf1 include:old.example -all"},
+        ]
+
+        with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "conflict"):
+            cloudflare_dns.create_zone_record("zone-id", {
+                "type": "TXT", "name": "customer.example",
+                "content": "v=spf1 include:new.example -all",
+            })
+
 if __name__ == "__main__":
     unittest.main()
