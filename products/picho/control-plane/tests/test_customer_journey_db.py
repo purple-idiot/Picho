@@ -142,78 +142,45 @@ class CustomerJourneyPostgresTests(unittest.TestCase):
         self.assertEqual(updated_site.status_code, 200, updated_site.text)
         self.assertEqual(updated_site.json()["name"], "Journey Website Updated")
 
-        # Exercise domain reassignment and safe verified-domain disable/delete against PostgreSQL.
-        second_site = self.client.post("/api/v1/customer/sites", headers=customer_headers, json={
-            "name": "Journey Secondary Website", "slug": "journey-secondary", "plan": "shared",
-        })
-        self.assertEqual(second_site.status_code, 201, second_site.text)
-        domain_created = self.client.post("/api/v1/customer/domains", headers=customer_headers, json={
-            "site_id": site_id, "hostname": "www-" + slug + ".example.test",
-        })
+        # Exercise the current tenant-scoped domain-connections lifecycle.
+        # TXT mode keeps this integration test independent of Cloudflare and
+        # never writes to customer DNS.
+        domain_created = self.client.post(
+            "/api/v1/customer/domain-connections",
+            headers=customer_headers,
+            json={
+                "site_id": site_id,
+                "hostname": "www-" + slug + ".example.test",
+                "connection_type": "txt",
+            },
+        )
         self.assertEqual(domain_created.status_code, 201, domain_created.text)
-        domain_id = domain_created.json()["id"]
-        reassigned = self.client.patch(f"/api/v1/customer/domains/{domain_id}",
-            headers=customer_headers, json={"site_id": second_site.json()["id"]})
-        self.assertEqual(reassigned.status_code, 200, reassigned.text)
-        self.assertEqual(reassigned.json()["site_id"], second_site.json()["id"])
-        # Exercise the real PostgreSQL-backed TXT token rotation, persistence and audit trail.
-        original_verification_token = domain_created.json()["verification_token"]
-        rotated_token_response = self.client.post(
-            f"/api/v1/customer/domains/{domain_id}/regenerate-token",
+        domain_connection_id = domain_created.json()["id"]
+        self.assertEqual(domain_created.json()["status"], "pending_txt_verification")
+        instructions = self.client.get(
+            f"/api/v1/customer/domain-connections/{domain_connection_id}/dns-instructions",
             headers=customer_headers,
         )
-        self.assertEqual(rotated_token_response.status_code, 200, rotated_token_response.text)
-        verification_token = rotated_token_response.json()["verification_token"]
-        self.assertNotEqual(verification_token, original_verification_token)
-        listed_domains = self.client.get("/api/v1/customer/domains", headers=customer_headers)
-        self.assertEqual(listed_domains.status_code, 200, listed_domains.text)
-        persisted_domain = next(item for item in listed_domains.json() if item["id"] == domain_id)
-        self.assertEqual(persisted_domain["verification_token"], verification_token)
-        with psycopg.connect(
-            host=os.getenv("PGHOST", "127.0.0.1"),
-            port=int(os.getenv("PGPORT", "5432")),
-            dbname=os.getenv("PGDATABASE", "picho"),
-            user=os.getenv("PGUSER", "picho"),
-            password=os.getenv("PGPASSWORD", ""),
-        ) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT action FROM picho_domain_audit WHERE domain_id=%s ORDER BY created_at DESC LIMIT 1",
-                    (domain_id,),
-                )
-                self.assertEqual(cursor.fetchone()[0], "verification_token_regenerated")
-
-        # A token rotation during DNS lookup must invalidate the stale answer.
-        # The resolver returns the token observed before the concurrent rotation.
-        stale_token = verification_token
-        with patch("app.domains.dns.resolver.Resolver") as resolver_type:
-            def rotate_while_resolving(*_args, **_kwargs):
-                from app.domains import regenerate_domain_token
-                regenerate_domain_token(self.tenant_id, UUID(domain_id), "journey-race-test")
-                return [SimpleNamespace(strings=[stale_token.encode("utf-8")])]
-            resolver_type.return_value.resolve.side_effect = rotate_while_resolving
-            stale_verification = self.client.post(
-                f"/api/v1/customer/domains/{domain_id}/verify", headers=customer_headers,
-            )
-        self.assertEqual(stale_verification.status_code, 200, stale_verification.text)
-        self.assertEqual(stale_verification.json()["status"], "pending")
-        listed_after_race = self.client.get(
-            "/api/v1/customer/domains", headers=customer_headers,
+        self.assertEqual(instructions.status_code, 200, instructions.text)
+        self.assertEqual(instructions.json()["record_type"], "TXT")
+        self.assertEqual(instructions.json()["record_name"],
+                         "_picho-verification." + domain_created.json()["hostname"])
+        verification_token = instructions.json()["record_value"]
+        listed_connections = self.client.get(
+            "/api/v1/customer/domain-connections", headers=customer_headers,
         )
-        current_domain = next(item for item in listed_after_race.json() if item["id"] == domain_id)
-        verification_token = current_domain["verification_token"]
-        self.assertNotEqual(verification_token, stale_token)
-
-        # The newly issued TXT value can then verify the domain successfully.
-        with patch("app.domains.dns.resolver.Resolver") as resolver_type:
-            resolver_type.return_value.resolve.return_value = [
-                SimpleNamespace(strings=[verification_token.encode("utf-8")])
-            ]
-            verified_domain = self.client.post(
-                f"/api/v1/customer/domains/{domain_id}/verify", headers=customer_headers,
+        self.assertEqual(listed_connections.status_code, 200, listed_connections.text)
+        self.assertTrue(any(item["id"] == domain_connection_id
+                            for item in listed_connections.json()))
+        with patch("app.domain_connections._resolve_txt_values",
+                   return_value=[verification_token]):
+            verified_connection = self.client.post(
+                f"/api/v1/customer/domain-connections/{domain_connection_id}/verify",
+                headers=customer_headers,
             )
-        self.assertEqual(verified_domain.status_code, 200, verified_domain.text)
-        self.assertEqual(verified_domain.json()["status"], "verified")
+        self.assertEqual(verified_connection.status_code, 200, verified_connection.text)
+        self.assertEqual(verified_connection.json()["status"], "active")
+        self.assertTrue(verified_connection.json()["verified"])
 
         release_ids = []
         publication_jobs = []
