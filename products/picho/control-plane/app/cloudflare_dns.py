@@ -359,10 +359,7 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
             requested_family = next((p for p in policy_prefixes if requested_content.startswith(p)), None)
             if requested_family and existing_family == requested_family:
                 raise CloudflareError("dns_record_conflict_requires_manual_review")
-            if requested_family is None and existing_family is None:
-                continue
-            if requested_family is None or existing_family is None:
-                continue
+            continue
         raise CloudflareError("dns_record_conflict_requires_manual_review")
     payload: dict[str, Any] = {
         "type": record_type, "name": name, "ttl": ttl,
