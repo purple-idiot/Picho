@@ -215,7 +215,8 @@ class DomainActivationHostingBridgeTests(unittest.TestCase):
         provision_website.assert_called_once_with(connection_id)
         hosting_insert = write_cursor.execute.call_args_list[1]
         self.assertIn("INSERT INTO picho_domains", hosting_insert.args[0])
-        self.assertIn("ON CONFLICT(hostname) DO NOTHING", hosting_insert.args[0])
+        self.assertIn("ON CONFLICT(hostname) DO UPDATE", hosting_insert.args[0])
+        self.assertIn("picho_domains.site_id IS NULL OR picho_domains.site_id=EXCLUDED.site_id", hosting_insert.args[0])
         self.assertEqual(hosting_insert.args[1][2], str(site_id))
 
     def test_active_ns_domain_auto_associates_only_single_eligible_site(self):
