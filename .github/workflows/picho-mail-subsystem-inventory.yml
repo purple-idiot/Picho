@@ -56,9 +56,8 @@ jobs:
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
           echo "PICHO_MAIL_INVENTORY_BEGIN"
-          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At <<'"'"'SQL'"'"'
+          docker exec -i "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN READ ONLY;
-          SELECT 'MAIL_TABLE_COUNTS';
           SELECT 'picho_mail_domains=' || count(*) FROM picho_mail_domains;
           SELECT 'picho_mailboxes=' || count(*) FROM picho_mailboxes;
           SELECT 'picho_mail_aliases=' || count(*) FROM picho_mail_aliases;
@@ -73,7 +72,7 @@ jobs:
           SELECT 'BREVO_ROWS=' || (SELECT count(*) FROM picho_brevo_sender_domains);
           SELECT 'MAIL_TENANT_IDS=' || coalesce((SELECT json_agg(DISTINCT tenant_id)::text FROM picho_mail_domains),'[]');
           ROLLBACK;
-          SQL'
+          SQL
           echo "PICHO_MAIL_VOLUME_INVENTORY:"
           "${compose[@]}" config --volumes | sort -u
           for service in mail-adapter postfix dovecot rspamd mail-ingress mail-provisioner-worker; do
