@@ -64,7 +64,7 @@ jobs:
           if [[ -n "$caddy_id" ]]; then
             docker inspect --format 'state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}} ports={{json .NetworkSettings.Ports}}' "$caddy_id" 2>&1 || true
             echo "PICHO_CADDY_CONFIG:"
-            "${compose[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile 2>&1 || true
+            "${compose[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile </dev/null 2>&1 || true
           fi
           echo "PICHO_LOCAL_HTTP_AXRA:"
           curl -sS -D - -o /dev/null --max-time 3 -H 'Host: axra.co.in' http://127.0.0.1/ 2>&1 | head -n 12 || true
@@ -258,7 +258,7 @@ jobs:
           echo "AXRA_HTTP_DIAGNOSTICS_BEGIN"
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
           echo "AXRA_NGINX_TO_API_DIRECT:"
-          "${compose[@]}" exec -T nginx sh -lc 'wget -S -O /dev/null -T 5 http://api:8000/health/live 2>&1 || true'
+          "${compose[@]}" exec -T nginx sh -lc 'wget -S -O /dev/null -T 5 http://api:8000/health/live 2>&1 || true' </dev/null
           echo "AXRA_NGINX_LOOPBACK_HEALTH:"
           curl -sS -i --max-time 8 http://127.0.0.1:8080/health/live 2>&1 | head -n 25 || true
           echo "AXRA_API_LOOPBACK_HEALTH:"
