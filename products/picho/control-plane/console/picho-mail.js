@@ -114,13 +114,17 @@
       const activated=await api("/api/v1/customer/mail/domains",{method:"POST",body:JSON.stringify({domain_name:domainName})});
       const domainId=encodeURIComponent(activated.id);
       const dkim=await api("/api/v1/customer/mail/domains/"+domainId+"/dkim",{method:"POST"});
-      let brevo=null;
+      let baseline=null,baselineError=null;
+      try{baseline=await api("/api/v1/customer/mail/domains/"+domainId+"/dns/propagate",{method:"POST"});}
+      catch(err){baselineError=err.message;}
+      let brevo=null,brevoError=null;
       try{brevo=await api("/api/v1/customer/mail/domains/"+domainId+"/brevo/register",{method:"POST"});}
-      catch(err){notify("Domain activated; DKIM prepared. Brevo/DNS setup needs attention: "+err.message,true);renderMail();return;}
-      const published=brevo.dns_publication_status==="prepared";
-      const dmarc=Array.isArray(brevo.records?.publication)?brevo.records.publication.find(x=>x.name==="_dmarc."+domainName):null;
-      const details="Domain activated. DKIM key "+(dkim.status||"prepared")+". Brevo registered; provider TXT and DMARC publication: "+brevo.dns_publication_status+"."+(published?"":" Review DNS conflicts before proceeding.")+(dmarc?.publication_status?" DMARC: "+dmarc.publication_status+".":"");
-      notify(details,brevo.dns_publication_status==="conflict");
+      catch(err){brevoError=err.message;}
+      const brevoStatus=brevo?.dns_publication_status||"not_completed";
+      const baselineStatus=baseline?.status||"pending";
+      const dmarc=Array.isArray(brevo?.records?.publication)?brevo.records.publication.find(x=>x.name==="_dmarc."+domainName):null;
+      const details="Domain activated. DKIM key "+(dkim.status||"prepared")+". Cloudflare mail baseline: "+baselineStatus+(baselineError?" ("+baselineError+")":"")+". Brevo sender records: "+brevoStatus+(brevoError?" ("+brevoError+")":"")+(dmarc?.publication_status?" DMARC: "+dmarc.publication_status+".":"")+". Existing/conflicting customer DNS records are not overwritten; review any reported conflicts.";
+      notify(details,Boolean(baselineError||brevoError||brevoStatus==="conflict"));
       renderMail();
     }catch(err){notify(err.message,true);activate.disabled=false;activate.textContent="Activate";}
   });
