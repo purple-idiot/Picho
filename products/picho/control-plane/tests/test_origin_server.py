@@ -46,6 +46,18 @@ class WebmailCertificateAuthorizationTests(unittest.TestCase):
             with self.subTest(url=url), patch.dict(os.environ,{**base,"PICHO_WEBMAIL_URL":url}):
                 response=self.client.get("/internal/tls/authorize",params={"domain":"webmail.example.test"})
                 self.assertEqual(response.status_code,404)
+
+    def test_ip_literals_are_denied_without_database_access(self):
+        for address in ("172.21.0.3", "127.0.0.1", "::1", "[2001:db8::1]"):
+            with self.subTest(address=address):
+                with patch("app.origin_server.resolve_site") as resolve:
+                    response = self.client.get(
+                        "/internal/tls/authorize", params={"domain": address}
+                    )
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.json()["detail"], "domain_not_authorized")
+                resolve.assert_not_called()
+
     def test_non_webmail_domains_keep_existing_site_authorization(self):
         with patch.dict(os.environ, {"PICHO_MAIL_SERVICE_ENABLED":"true",
                 "PICHO_WEBMAIL_HOSTNAME":"webmail.example.test",
