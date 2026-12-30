@@ -134,6 +134,9 @@ jobs:
             -c "SELECT count(*) FROM picho_schema_migrations" | grep -qx 48
           docker exec -e PGPASSWORD=picho-ci-validation-only "$container_id" psql -v ON_ERROR_STOP=1 -U picho -d picho \
             -c "SELECT 1 WHERE has_table_privilege('picho_origin','picho_sites','SELECT') AND NOT has_table_privilege('picho_origin','picho_sites','UPDATE') AND NOT has_table_privilege('picho_origin','picho_customers','SELECT')" | grep -q 1
+      - name: Install runtime DB driver for origin login test
+        working-directory: products/picho/control-plane
+        run: python -m pip install -r requirements.txt
       - name: Test origin DB authentication using the least-privilege role
         working-directory: products/picho/control-plane
         env:
