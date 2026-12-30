@@ -672,7 +672,8 @@ def main() -> int:
                 customer.locator('button[data-page="mail"]').click()
                 customer.locator("#mail-domain").wait_for()
                 ns_option = customer.locator("#mail-domain option").filter(has_text=mail_domain)
-                ns_option.wait_for()
+                if ns_option.count() != 1:
+                    raise AssertionError("Active NS-managed domain was not present exactly once in the Mail activation dropdown")
                 if customer.locator("#mail-domain option").filter(has_text=txt_connection_domain).count():
                     raise AssertionError("TXT-managed domain was incorrectly offered for Mail activation")
                 if customer.locator("#mail-domain option").filter(has_text=test_domain).count():
