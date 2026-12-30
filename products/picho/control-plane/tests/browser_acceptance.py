@@ -660,11 +660,23 @@ def main() -> int:
                 txt_operator_row.locator("[data-admin-diagnostics]").click()
                 operator.locator("#admin-domain-detail").get_by_text("DNS change audit", exact=True).wait_for(timeout=15000)
 
-                # Create a tenant mail domain from the verified hosting-domain selector.
-                # Mail DNS activation is intentionally not performed in this browser test.
-                mail_domain = test_domain
+                # Mail activation selector must include only active NS-managed hosting domains.
+                # TXT-managed and merely website-verified domains must not appear.
+                mail_domain = ns_connection_domain
+                with psycopg.connect(row_factory=dict_row) as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "UPDATE picho_domain_connections SET status='active' WHERE id=%s",
+                            (ns_connection_response.json()["id"],),
+                        )
                 customer.locator('button[data-page="mail"]').click()
                 customer.locator("#mail-domain").wait_for()
+                ns_option = customer.locator("#mail-domain option").filter(has_text=mail_domain)
+                ns_option.wait_for()
+                if customer.locator("#mail-domain option").filter(has_text=txt_connection_domain).count():
+                    raise AssertionError("TXT-managed domain was incorrectly offered for Mail activation")
+                if customer.locator("#mail-domain option").filter(has_text=test_domain).count():
+                    raise AssertionError("Website-verified domain without NS management was incorrectly offered for Mail activation")
                 customer.locator("#mail-domain").select_option(label=mail_domain)
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/mail/domains")
@@ -672,7 +684,7 @@ def main() -> int:
                     timeout=10000,
                 ) as delayed_mail_refresh:
                     customer.locator("#mail-domain-form button[type=submit]").click()
-                    customer.locator("#toast").get_by_text("Verified hosting domain added to Mail.", exact=False).wait_for(timeout=15000)
+                    customer.locator("#toast").get_by_text("Mail domain activation requested.", exact=False).wait_for(timeout=15000)
                     customer.locator('button[data-page="deployments"]').click()
                     customer.locator("#picho-deployment-form").wait_for()
                     customer.locator("#picho-project-name").wait_for()
