@@ -24,6 +24,15 @@
         reverse_proxy nginx:8080
     }
 
+    # The VPS IP is the operator/customer control-plane entry point.
+    # Route every non-customer-host path (including / and /login) to the
+    # private control-plane listener. Customer domains continue to the
+    # host-aware origin through nginx:80 below.
+    @control_panel host 140.245.193.123
+    handle @control_panel {
+        reverse_proxy nginx:8080
+    }
+
     @webmail host {$PICHO_WEBMAIL_HOSTNAME}
     handle @webmail {
         redir https://{host}{uri} 308
