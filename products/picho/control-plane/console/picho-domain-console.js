@@ -89,12 +89,26 @@
     }catch(e){host.innerHTML='<div class="notice api-error">'+esc(e.message)+'</div>';}
   }
   async function adminDiagnostics(id){
-    const out=document.getElementById("admin-domain-detail");out.innerHTML='<div class="panel">Loading diagnostics…</div>';
-    try{const [d,h,a]=await Promise.all([api("/api/v1/admin/domain-connections/"+encodeURIComponent(id)+"/dns-diagnostics"),api("/api/v1/admin/domain-connections/"+encodeURIComponent(id)+"/dns-diagnostics/history?limit=20"),api("/api/v1/admin/domain-connections/"+encodeURIComponent(id)+"/dns-audit?limit=50")]);
-      out.innerHTML=panel("Operator DNS diagnostics","Read-only checks and timestamped history.",'<p><b>'+esc(d.domain)+'</b> · '+esc(d.status)+'</p><div class="table-wrap"><table><thead><tr><th>CHECK</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody>'+(d.checks||[]).map(c=>'<tr><td>'+esc(c.name||c.record_name||c.check)+'</td><td>'+esc(c.status)+'</td><td>'+esc(c.detail||c.message||"")+'</td></tr>').join("")+'</tbody></table></div>')+
-        panel("Diagnostic history","Previous checks.",'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>STATUS</th></tr></thead><tbody>'+h.map(x=>'<tr><td>'+esc(date(x.checked_at))+'</td><td>'+esc(x.overall_status)+'</td></tr>').join("")+'</tbody></table></div>')+
-        panel("DNS change audit","Customer DNS operations, outcomes and provider failure codes.",'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>TENANT</th><th>ACTOR</th><th>ACTION</th><th>RECORD</th><th>RESULT</th><th>ERROR</th></tr></thead><tbody>'+a.map(x=>'<tr><td>'+esc(date(x.created_at))+'</td><td>'+esc(x.tenant_name||x.tenant_id)+'</td><td>'+esc(x.actor_identifier)+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.record_name||"—")+'</td><td>'+esc(x.outcome)+'</td><td>'+esc(x.error_code||"—")+'</td></tr>').join("")+'</tbody></table></div>');
-    }catch(e){out.innerHTML='<div class="notice api-error">'+esc(e.message)+'</div>';}
+    const out=document.getElementById("admin-domain-detail");
+    out.innerHTML='<div class="panel">Loading diagnostics…</div>';
+    const base="/api/v1/admin/domain-connections/"+encodeURIComponent(id);
+    const results=await Promise.allSettled([
+      api(base+"/dns-diagnostics"),
+      api(base+"/dns-diagnostics/history?limit=20"),
+      api(base+"/dns-audit?limit=50")
+    ]);
+    const value=(index,fallback)=>results[index].status==="fulfilled"?results[index].value:fallback;
+    const failure=index=>results[index].status==="rejected"?String(results[index].reason?.message||results[index].reason):"";
+    const d=value(0,null), h=value(1,[]), a=value(2,[]);
+    let html="";
+    if(d){
+      html+=panel("Operator DNS diagnostics","Read-only checks and timestamped history.",'<p><b>'+esc(d.domain)+'</b> · '+esc(d.status)+'</p><div class="table-wrap"><table><thead><tr><th>CHECK</th><th>STATUS</th><th>DETAIL</th></tr></thead><tbody>'+(d.checks||[]).map(c=>'<tr><td>'+esc(c.name||c.record_name||c.check)+'</td><td>'+esc(c.status)+'</td><td>'+esc(c.detail||c.message||"")+'</td></tr>').join("")+'</tbody></table></div>');
+    }else{
+      html+=panel("Operator DNS diagnostics","Diagnostics could not be loaded.",'<div class="notice api-error">'+esc(failure(0))+'</div>');
+    }
+    html+=panel("Diagnostic history","Previous checks.",results[1].status==="fulfilled"?'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>STATUS</th></tr></thead><tbody>'+h.map(x=>'<tr><td>'+esc(date(x.checked_at))+'</td><td>'+esc(x.overall_status)+'</td></tr>').join("")+'</tbody></table></div>':'<div class="notice api-error">'+esc(failure(1))+'</div>');
+    html+=panel("DNS change audit","Customer DNS operations, outcomes and provider failure codes.",results[2].status==="fulfilled"?'<div class="table-wrap"><table><thead><tr><th>TIME</th><th>TENANT</th><th>ACTOR</th><th>ACTION</th><th>RECORD</th><th>RESULT</th><th>ERROR</th></tr></thead><tbody>'+a.map(x=>'<tr><td>'+esc(date(x.created_at))+'</td><td>'+esc(x.tenant_name||x.tenant_id)+'</td><td>'+esc(x.actor_identifier)+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.record_name||"—")+'</td><td>'+esc(x.outcome)+'</td><td>'+esc(x.error_code||"—")+'</td></tr>').join("")+'</tbody></table></div>':'<div class="notice api-error">'+esc(failure(2))+'</div>');
+    out.innerHTML=html;
   }
   const originalRender=window.renderPage;
   window.renderPage=function(){
