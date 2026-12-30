@@ -1,1 +1,2 @@
 Clear all rows from picho.picho_mail_domains only. User explicitly authorized no backup.
+Retry after permanent SSH known_hosts newline fix.
