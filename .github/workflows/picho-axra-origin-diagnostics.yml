@@ -1,0 +1,159 @@
+name: Picho — read-only Origin and TLS diagnostics
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-ORIGIN-DIAGNOSTIC-REQUEST"
+      - ".github/workflows/picho-axra-origin-diagnostics.yml"
+
+concurrency:
+  group: picho-axra-origin-diagnostics
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Inspect Origin DB authentication and TLS authorization without changes
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+
+          echo "ORIGIN_DIAGNOSTICS_BEGIN"
+          echo "VM_BRANCH=$(git branch --show-current)"
+          echo "VM_HEAD=$(git rev-parse HEAD)"
+          echo "CONTAINERS:"
+          "${compose[@]}" ps -a db origin caddy 2>&1 || true
+
+          origin_id="$("${compose[@]}" ps -q origin | head -n 1)"
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          test -n "$origin_id" && test -n "$db_id"
+
+          echo "ORIGIN_CONTAINER_CONFIG (credential values omitted):"
+          docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$origin_id" |
+            sed -E 's/^(PGPASSWORD|PICHO_ORIGIN_DB_PASSWORD)=.*/\\1=[redacted]/; s/^(.*PASSWORD)=.*/\\1=[redacted]/' |
+            grep -E '^(PGHOST|PGPORT|PGDATABASE|PGUSER|PGPASSWORD|PICHO_ORIGIN_DB_PASSWORD)=' || true
+          echo "ORIGIN_CONTAINER_IMAGE:"
+          docker inspect --format '{{.Config.Image}}' "$origin_id"
+          echo "ORIGIN_IMAGE_ID:"
+          docker inspect --format '{{.Image}}' "$origin_id"
+
+          echo "MIGRATION_STATE:"
+          docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT 'ORIGIN_ROLE=' || coalesce(json_build_object(
+            'rolname',rolname,'rolcanlogin',rolcanlogin,'rolsuper',rolsuper,'rolcreatedb',rolcreatedb,'rolcreaterole',rolcreaterole
+          )::text,'null') FROM pg_roles WHERE rolname='picho_origin';
+          SELECT 'MIGRATION_007=' || coalesce(checksum,'missing') FROM picho_schema_migrations WHERE version='007_origin_readonly_role.sql';
+          SELECT 'ORIGIN_TABLE_PRIVILEGES=' || coalesce(json_agg(json_build_object(
+            'table_name',table_name,'privilege_type',privilege_type
+          ))::text,'[]') FROM information_schema.role_table_grants
+          WHERE grantee='picho_origin' AND table_schema='public'
+            AND table_name IN ('picho_domains','picho_sites','picho_site_releases');
+          ROLLBACK;
+          SQL
+
+          echo "ORIGIN_AUTH_CONNECTION_TEST:"
+          docker exec "$origin_id" python - <<'PY'
+          import os
+          import psycopg
+          from psycopg.rows import dict_row
+          cfg = {
+              "host": os.getenv("PGHOST"),
+              "port": int(os.getenv("PGPORT", "5432")),
+              "dbname": os.getenv("PGDATABASE"),
+              "user": os.getenv("PGUSER"),
+              "password": os.getenv("PGPASSWORD", ""),
+              "connect_timeout": 4,
+              "row_factory": dict_row,
+          }
+          print("ORIGIN_DB_CONFIG=" + str({k:v for k,v in cfg.items() if k != "password"}))
+          try:
+              with psycopg.connect(**cfg) as conn:
+                  with conn.cursor() as cur:
+                      cur.execute("SELECT current_user, current_database(), inet_server_addr()::text")
+                      print("ORIGIN_DB_LOGIN=ok " + str(cur.fetchone()))
+                      cur.execute("""SELECT count(*) FROM picho_domains d
+                          JOIN picho_sites s ON s.id=d.site_id
+                          JOIN picho_site_releases r ON r.id=s.published_release_id
+                          WHERE d.hostname='axra.co.in' AND d.status='verified'
+                            AND s.status='active' AND r.publish_status='published'
+                            AND d.tenant_id=s.tenant_id""")
+                      print("ORIGIN_AXRA_RESOLUTION_QUERY=ok count=" + str(cur.fetchone()["count"]))
+          except Exception as exc:
+              print("ORIGIN_DB_LOGIN=failed")
+              print("ORIGIN_DB_ERROR_TYPE=" + type(exc).__name__)
+              print("ORIGIN_DB_SQLSTATE=" + str(getattr(exc, "sqlstate", None)))
+              print("ORIGIN_DB_ERROR=" + str(exc).splitlines()[0][:300])
+          PY
+
+          echo "ORIGIN_HTTP_HOST_TEST:"
+          docker exec "$origin_id" python - <<'PY'
+          import urllib.request, urllib.error
+          for host in ("axra.co.in", "172.21.0.3"):
+              req=urllib.request.Request("http://127.0.0.1:8081/internal/tls/authorize?domain="+host)
+              try:
+                  with urllib.request.urlopen(req,timeout=5) as r:
+                      print("AUTHZ_"+host+"="+str(r.status))
+              except urllib.error.HTTPError as e:
+                  print("AUTHZ_"+host+"="+str(e.code)+" "+e.read(300).decode("utf-8","replace"))
+              except Exception as e:
+                  print("AUTHZ_"+host+"_ERROR="+type(e).__name__+":"+str(e)[:180])
+          PY
+
+          echo "CADDY_TLS_REQUESTS:"
+          "${compose[@]}" logs --no-color --tail=100 caddy 2>&1 |
+            sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g' |
+            grep -E 'tls|certificate|on_demand|authorization|ask|axra|172\\.21\\.' | tail -n 80 || true
+
+          echo "ORIGIN_RECENT_LOGS:"
+          "${compose[@]}" logs --no-color --tail=100 origin 2>&1 |
+            sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g' |
+            tail -n 100
+
+          echo "LIVE_HTTPS_AXRA:"
+          curl -k -sS -o /dev/null -w 'status=%{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\\n' --max-time 12 --resolve axra.co.in:443:127.0.0.1 https://axra.co.in/ 2>&1 || true
+          echo "LIVE_HTTPS_IP_TLS_HANDSHAKE_ONLY:"
+          ip="$(hostname -I | awk '{print $1}')"
+          if [[ -n "$ip" ]]; then
+            timeout 8 openssl s_client -connect "127.0.0.1:443" -noservername </dev/null 2>&1 |
+              grep -E 'CONNECTED|Protocol|Cipher|alert|error|Verify return code' | head -n 12 || true
+          fi
+          echo "ORIGIN_DIAGNOSTICS_END"
+          REMOTE
