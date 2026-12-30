@@ -693,7 +693,7 @@ def main() -> int:
                 customer.locator("#picho-project-name").wait_for()
                 customer.locator("#mail-domain-form").wait_for(state="detached")
                 customer.locator('button[data-page="domains"]').click()
-                customer.locator("#picho-domain-list").get_by_text(mail_domain, exact=True).wait_for()
+                customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
                 customer.locator("[data-disable-domain]").click()
                 customer.locator("#toast").get_by_text("Domain routing disabled.").wait_for()
