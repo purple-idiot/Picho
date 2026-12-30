@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Scan lifecycle states across the whole database (read-only)
