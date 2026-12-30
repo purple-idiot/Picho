@@ -8,3 +8,5 @@ Retry after replacing temp-table SQL with read-only SELECT scan.
 Retry after correcting YAML heredoc indentation.
 
 Read-only detail lookup for mail lifecycle rows.
+
+Focused mail-table inspection: output safe identifying and lifecycle columns from picho.picho_mail_domains, picho.picho_mail_provisioning_jobs, and picho.picho_mail_ops_alerts. Read-only only. No cleanup, retries, or mutations until exact rows and dependencies are verified.
