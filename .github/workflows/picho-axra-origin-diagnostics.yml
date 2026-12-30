@@ -144,7 +144,7 @@ jobs:
 
           echo "ORIGIN_RECENT_LOGS:"
           "${compose[@]}" logs --no-color --tail=100 origin 2>&1 |
-            sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g' |
+            sed -E 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g; s/([0-9]{1,3}\\.){3}[0-9]{1,3}/[redacted-ip]/g' |
             tail -n 100
 
           echo "LIVE_HTTPS_AXRA:"
