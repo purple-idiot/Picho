@@ -73,7 +73,7 @@ jobs:
 
           SELECT 'VERIFIED_HOSTING_DOMAINS' AS section;
           SELECT d.id, d.hostname, d.status, d.tenant_id, t.name AS tenant_name,
-                 d.created_at, d.updated_at
+                 d.created_at
           FROM picho.picho_domains d
           LEFT JOIN picho.picho_tenants t ON t.id=d.tenant_id
           WHERE d.status='verified'
