@@ -114,6 +114,26 @@ jobs:
           ))::text,'[]') FROM information_schema.role_table_grants
           WHERE grantee='picho_origin' AND table_schema='public'
             AND table_name IN ('picho_domains','picho_sites','picho_site_releases');
+          SELECT 'PICHО_SCHEMA_ACCESS=' || coalesce(json_build_object(
+            'schema_usage',has_schema_privilege('picho_origin','picho','USAGE'),
+            'domains_select',has_table_privilege('picho_origin','picho.picho_domains','SELECT'),
+            'sites_select',has_table_privilege('picho_origin','picho.picho_sites','SELECT'),
+            'releases_select',has_table_privilege('picho_origin','picho.picho_site_releases','SELECT')
+          )::text,'null');
+          SELECT 'OWNER_AXRA_DOMAIN_SITE_ROWS=' || coalesce(json_agg(json_build_object(
+            'domain_id',d.id,'hostname',d.hostname,'domain_status',d.status,
+            'verified_at',d.verified_at,'tenant_id',d.tenant_id,'site_id',d.site_id,
+            'site_found',(s.id IS NOT NULL),'site_name',s.name,'site_status',s.status,
+            'site_tenant_id',s.tenant_id,'published_release_id',s.published_release_id,
+            'release_found',(r.id IS NOT NULL),'publish_status',r.publish_status,
+            'release_status',r.status,'published_at',r.published_at
+          ))::text,'[]')
+          FROM picho.picho_domains d
+          LEFT JOIN picho.picho_sites s ON s.id=d.site_id
+          LEFT JOIN picho.picho_site_releases r ON r.id=s.published_release_id
+          WHERE lower(d.hostname)='axra.co.in';
+          SELECT 'OWNER_AXRA_DOMAIN_ROW_COUNT=' || count(*)
+          FROM picho.picho_domains WHERE lower(hostname)='axra.co.in';
           ROLLBACK;
           SQL
 
