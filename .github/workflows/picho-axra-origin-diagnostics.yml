@@ -22,19 +22,37 @@ jobs:
       name: picho-vm
     steps:
       - name: Configure SSH
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
-
-      - name: Install pinned VM host key
         env:
-          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+          PICHO_VM_SSH_KEY: \${{ secrets.PICHO_VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: \${{ secrets.PICHO_VM_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          ssh_dir = Path.home() / ".ssh"
+          private_key = os.environ["PICHO_VM_SSH_KEY"].replace("\\n", "\n").replace("\r\n", "\n").strip() + "\n"
+          known_hosts = os.environ["VM_KNOWN_HOSTS"].replace("\\n", "\n").replace("\r\n", "\n").strip() + "\n"
+          if "-----BEGIN OPENSSH PRIVATE KEY-----" not in private_key and "-----BEGIN RSA PRIVATE KEY-----" not in private_key:
+              raise SystemExit("PICHO_VM_SSH_KEY is not a recognized multiline private-key value")
+          if not known_hosts.strip():
+              raise SystemExit("PICHO_VM_KNOWN_HOSTS is empty")
+          key_path = ssh_dir / "id_vm"
+          key_path.write_text(private_key)
+          key_path.chmod(0o600)
+          known_path = ssh_dir / "known_hosts"
+          known_path.write_text(known_hosts)
+          known_path.chmod(0o600)
+          print("SSH_KEY_FORMAT=normalized")
+          print("KNOWN_HOSTS_LINES=" + str(len(known_hosts.splitlines())))
+          PY
+          eval "$(ssh-agent -s)"
+          ssh-add ~/.ssh/id_vm
+          {
+            echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
+            echo "SSH_AGENT_PID=$SSH_AGENT_PID"
+          } >> "$GITHUB_ENV"
 
       - name: Inspect Origin DB authentication and TLS authorization without changes
         env:
