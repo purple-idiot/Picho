@@ -131,6 +131,52 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                 return record(row)
     except psycopg.errors.UniqueViolation as e: raise HTTPException(409,"mail_domain_already_registered") from e
 
+@router.delete("/api/v1/customer/mail/domains/{domain_id}",status_code=202)
+def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
+    """Delete only this tenant's mail domain and its dependent mail resources."""
+    with connect() as db:
+        with db.cursor() as c:
+            c.execute(
+                """SELECT id,domain_name,status FROM picho_mail_domains
+                   WHERE id=%s AND tenant_id=%s FOR UPDATE""",
+                (domain_id, who["tenant_id"]),
+            )
+            domain = c.fetchone()
+            if not domain:
+                raise HTTPException(404, "mail_domain_not_found")
+            if domain["status"] == "deleting":
+                return {"status": "deleting", "domain_name": domain["domain_name"]}
+            c.execute(
+                """UPDATE picho_mail_domains SET status='deleting',updated_at=NOW()
+                   WHERE id=%s AND tenant_id=%s""",
+                (domain_id, who["tenant_id"]),
+            )
+            c.execute(
+                """SELECT id FROM picho_mailboxes
+                   WHERE domain_id=%s AND tenant_id=%s
+                     AND status NOT IN ('deleted','deleting') FOR UPDATE""",
+                (domain_id, who["tenant_id"]),
+            )
+            mailbox_ids = [row["id"] for row in c.fetchall()]
+            for mailbox_id in mailbox_ids:
+                c.execute(
+                    """UPDATE picho_mailboxes SET status='deleting',updated_at=NOW()
+                       WHERE id=%s AND tenant_id=%s""",
+                    (mailbox_id, who["tenant_id"]),
+                )
+                audit(c, who, "mailbox_deleted", mailbox_id, {"reason": "mail_domain_deleted"})
+                enqueue_provisioning(c, who["tenant_id"], "mailbox_delete", mailbox_id, {})
+            c.execute(
+                "DELETE FROM picho_mail_aliases WHERE domain_id=%s AND tenant_id=%s",
+                (domain_id, who["tenant_id"]),
+            )
+            audit(c, who, "mail_domain_deletion_requested", domain_id,
+                  {"domain_name": domain["domain_name"], "mailboxes_queued": len(mailbox_ids)})
+            enqueue_provisioning(c, who["tenant_id"], "domain_delete", domain_id,
+                                 {"domain_name": domain["domain_name"]})
+    return {"status": "deleting", "domain_name": domain["domain_name"],
+            "mailboxes_queued": len(mailbox_ids)}
+
 @router.get("/api/v1/customer/mail/domains")
 def domains(who=Depends(customer)):
     with connect() as db:
