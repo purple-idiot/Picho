@@ -1,0 +1,8 @@
+Read-only Origin/TLS investigation for AXRA:
+- Confirm production deployment target branch and current HEAD; do not checkout or fetch.
+- Inspect running origin container environment keys and effective values except passwords (never print secrets), image digest, service network membership and published ports.
+- Run only SELECT/BEGIN READ ONLY checks for picho_origin role attributes, migration 007 bookkeeping, and exact SELECT privileges to domains/sites/releases.
+- Inside the running origin container, test psycopg connection using its effective environment and run the exact resolve_site SELECT for axra.co.in; report exception class, SQLSTATE and sanitized primary message if it fails.
+- Call /internal/tls/authorize locally for axra.co.in and 172.21.0.3; report status/body.
+- Report recent Caddy/origin logs with email and IPv4 redaction. Test local AXRA TLS handshake.
+No database writes, no migration execution, no password rotation, no DNS/provider operations, no service/container restart, no deployment, no firewall edits, no certificate/storage changes, no customer-data changes. Do not act on or send email.
