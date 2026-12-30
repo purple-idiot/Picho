@@ -22,3 +22,4 @@ Read-only Brevo API key parser verification after adding support for optional sh
 
 
 Read-only Brevo API verification after operator added PICHO_BREVO_API_KEY to protected VM deploy/.env. GET only for existing apsire.co.in and axra.co.in sender-domain records. Never print credentials or provider response bodies. No registration, DNS, mail sending, infrastructure, database, volume, backup, or customer-data changes.
+Read-only mail runtime preflight after AXRA website fix. Inspect current VM mail configuration, secrets presence, DNS, firewall/listeners, existing mail DB records and Compose profile readiness. Do not start services, change DNS/firewall, enable mail, or modify customer data.
