@@ -23,8 +23,8 @@ jobs:
     steps:
       - name: Configure SSH
         env:
-          PICHO_VM_SSH_KEY: \${{ secrets.PICHO_VM_SSH_KEY }}
-          VM_KNOWN_HOSTS: \${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+          PICHO_VM_SSH_KEY: ${{ secrets.PICHO_VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
