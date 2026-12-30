@@ -118,6 +118,14 @@ echo "Starting website/control-plane services with the exact published image tag
 # after all upstream services have been started to refresh Docker DNS resolution.
 "${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nginx
 
+# Caddy's Caddyfile is bind-mounted. Compose does not reload a running Caddy
+# process when only the mounted file changes, so explicitly validate and reload
+# the active configuration before checking the operator console route.
+echo "Validating and reloading the mounted Caddy configuration."
+"${COMPOSE[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+"${COMPOSE[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+
+
 wait_for_health() {
   local service="$1" id status attempt
   id="$("${COMPOSE[@]}" ps -q "$service")"
@@ -150,6 +158,13 @@ wait_for_health origin
 wait_for_health nginx
 wait_for_health caddy
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/live >/dev/null
+PANEL_STATUS="$(curl --location --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/panel)"
+if [[ "$PANEL_STATUS" != "200" ]]; then
+  echo "FAIL: canonical /panel returned HTTP $PANEL_STATUS after Caddy reload." >&2
+  "${COMPOSE[@]}" logs --tail=80 caddy api nginx >&2 || true
+  exit 1
+fi
+echo "PASS: canonical /panel returned HTTP 200."
 
 echo "Deployment succeeded."
 echo "Commit: $TARGET_COMMIT"
