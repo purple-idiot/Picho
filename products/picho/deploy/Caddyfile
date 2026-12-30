@@ -8,11 +8,19 @@
 # Customer HTTP is the first protocol acceptance gate.
 # Do not redirect customer traffic to HTTPS until HTTP publication is verified.
 :80 {
+    # Keep /panel as the public canonical URL. StaticFiles(html=True) serves
+    # its index at /panel/; rewrite internally so the browser never changes URL.
     @panel_slash path /panel/
     redir @panel_slash /panel 308
 
-    @panel path /panel /panel/*
-    handle @panel {
+    @panel_root path /panel
+    handle @panel_root {
+        rewrite * /panel/
+        reverse_proxy api:8000
+    }
+
+    @panel_assets path /panel/*
+    handle @panel_assets {
         reverse_proxy api:8000
     }
 
@@ -42,8 +50,14 @@ https:// {
     @panel_slash path /panel/
     redir @panel_slash /panel 308
 
-    @panel path /panel /panel/*
-    handle @panel {
+    @panel_root path /panel
+    handle @panel_root {
+        rewrite * /panel/
+        reverse_proxy api:8000
+    }
+
+    @panel_assets path /panel/*
+    handle @panel_assets {
         reverse_proxy api:8000
     }
 
