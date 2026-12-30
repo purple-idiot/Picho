@@ -1,0 +1,93 @@
+name: Picho — scoped Axra mail cleanup
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - ".github/workflows/picho-axra-mail-clean.yml"
+      - "products/picho/deploy/AXRA-MAIL-CLEAN-REQUEST"
+
+permissions:
+  contents: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Remove only axra.co.in mail database state
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          test -n "$db_id"
+          SQL=$(cat <<'SQL_EOF'
+          BEGIN;
+          DO $$
+          DECLARE
+            target_id uuid := '6801f280-015a-4664-bf7e-cbc63c27f67c';
+            target_tenant uuid;
+            target_name text;
+          BEGIN
+            SELECT tenant_id, domain_name INTO target_tenant, target_name
+            FROM picho_mail_domains WHERE id = target_id FOR UPDATE;
+            IF NOT FOUND THEN
+              RAISE NOTICE 'AXRA_MAIL_DOMAIN_ALREADY_ABSENT';
+              RETURN;
+            END IF;
+            IF lower(target_name) <> 'axra.co.in' THEN
+              RAISE EXCEPTION 'target_domain_identity_mismatch';
+            END IF;
+            DELETE FROM picho_mail_provisioning_jobs
+            WHERE tenant_id = target_tenant
+              AND (resource_id = target_id OR resource_id IN
+                   (SELECT id FROM picho_mailboxes WHERE domain_id = target_id AND tenant_id = target_tenant));
+            DELETE FROM picho_mail_domains
+            WHERE id = target_id AND tenant_id = target_tenant AND domain_name = 'axra.co.in';
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'target_mail_domain_delete_failed';
+            END IF;
+          END $$;
+          SELECT 'AXRA_MAIL_CLEAN_RESULT=' || json_build_object(
+            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
+            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
+            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
+            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
+            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='6801f280-015a-4664-bf7e-cbc63c27f67c'
+              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'))
+          )::text;
+          COMMIT;
+          SQL_EOF
+          )
+          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$SQL"
+          REMOTE
