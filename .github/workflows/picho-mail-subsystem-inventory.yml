@@ -56,22 +56,24 @@ jobs:
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
           echo "PICHO_MAIL_INVENTORY_BEGIN"
-          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At <<'"'"'SQL'"'"'
           BEGIN READ ONLY;
-          SELECT '''MAIL_TABLE_COUNTS''';
-          SELECT t.table_name || '''=''' || CASE WHEN to_regclass('''public.''' || quote_ident(t.table_name)) IS NULL THEN '''missing''' ELSE (SELECT count(*)::text FROM public.picho_mail_domains WHERE false) END
-          FROM (VALUES
-            ('''picho_mail_domains'''),('''picho_mailboxes'''),('''picho_mail_aliases'''),
-            ('''picho_mail_audit_events'''),('''picho_mail_provisioning_jobs'''),
-            ('''picho_mail_abuse_reports'''),('''picho_mail_ops_alerts'''),
-            ('''picho_brevo_sender_domains'''),('''picho_brevo_sender_domain_events'''),
-            ('''picho_mail_setup_outbox''')
-          ) AS t(table_name);
-          SELECT '''DOMAIN_ROWS=''' || coalesce(json_agg(json_build_object('''id''',id,'''tenant_id''',tenant_id,'''domain_name''',domain_name,'''status''',status,'''dns_status''',dns_status,'''dkim_status''',dkim_status))::text,'''[]''') FROM picho_mail_domains;
-          SELECT '''MAIL_JOB_STATES=''' || coalesce(json_agg(json_build_object('''action''',action,'''status''',status,'''count''',n) ORDER BY action,status)::text,'''[]''') FROM (SELECT action,status,count(*) n FROM picho_mail_provisioning_jobs GROUP BY action,status) s;
-          SELECT '''BREVO_ROWS=''' || (SELECT count(*) FROM picho_brevo_sender_domains);
-          SELECT '''MAIL_TENANT_IDS=''' || coalesce((SELECT json_agg(DISTINCT tenant_id)::text FROM picho_mail_domains),'''[]''');
-          ROLLBACK;"'
+          SELECT 'MAIL_TABLE_COUNTS';
+          SELECT 'picho_mail_domains=' || count(*) FROM picho_mail_domains;
+          SELECT 'picho_mailboxes=' || count(*) FROM picho_mailboxes;
+          SELECT 'picho_mail_aliases=' || count(*) FROM picho_mail_aliases;
+          SELECT 'picho_mail_audit_events=' || count(*) FROM picho_mail_audit_events;
+          SELECT 'picho_mail_provisioning_jobs=' || count(*) FROM picho_mail_provisioning_jobs;
+          SELECT 'picho_mail_abuse_reports=' || count(*) FROM picho_mail_abuse_reports;
+          SELECT 'picho_mail_ops_alerts=' || count(*) FROM picho_mail_ops_alerts;
+          SELECT 'picho_brevo_sender_domains=' || count(*) FROM picho_brevo_sender_domains;
+          SELECT 'picho_brevo_sender_domain_events=' || count(*) FROM picho_brevo_sender_domain_events;
+          SELECT 'DOMAIN_ROWS=' || coalesce(json_agg(json_build_object('id',id,'tenant_id',tenant_id,'domain_name',domain_name,'status',status,'dns_status',dns_status,'dkim_status',dkim_status))::text,'[]') FROM picho_mail_domains;
+          SELECT 'MAIL_JOB_STATES=' || coalesce(json_agg(json_build_object('action',action,'status',status,'count',n) ORDER BY action,status)::text,'[]') FROM (SELECT action,status,count(*) n FROM picho_mail_provisioning_jobs GROUP BY action,status) s;
+          SELECT 'BREVO_ROWS=' || (SELECT count(*) FROM picho_brevo_sender_domains);
+          SELECT 'MAIL_TENANT_IDS=' || coalesce((SELECT json_agg(DISTINCT tenant_id)::text FROM picho_mail_domains),'[]');
+          ROLLBACK;
+          SQL'
           echo "PICHO_MAIL_VOLUME_INVENTORY:"
           "${compose[@]}" config --volumes | sort -u
           for service in mail-adapter postfix dovecot rspamd mail-ingress mail-provisioner-worker; do
