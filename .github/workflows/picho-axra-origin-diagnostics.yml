@@ -137,19 +137,23 @@ jobs:
                   with conn.cursor() as cur:
                       cur.execute("SELECT current_user, current_database(), inet_server_addr()::text")
                       print("ORIGIN_DB_LOGIN=ok " + str(cur.fetchone()))
-                      cur.execute("""SELECT table_schema, table_name
-                          FROM information_schema.tables
-                          WHERE table_type='BASE TABLE'
-                            AND table_schema NOT IN ('pg_catalog','information_schema')
-                          ORDER BY table_schema, table_name""")
-                      print("ORIGIN_DB_TABLES=" + str(cur.fetchall()))
-                      cur.execute("""SELECT table_schema, table_name, column_name, data_type
-                          FROM information_schema.columns
-                          WHERE table_schema NOT IN ('pg_catalog','information_schema')
-                            AND (table_name ILIKE '%domain%' OR table_name ILIKE '%site%')
-                          ORDER BY table_schema, table_name, ordinal_position""")
-                      print("ORIGIN_DOMAIN_SITE_COLUMNS=" + str(cur.fetchall()))
-                      print("ORIGIN_AXRA_RESOLUTION_QUERY=not_run_schema_discovery_only")
+                      cur.execute("""SELECT
+                          d.id AS domain_id, d.hostname, d.status AS domain_status,
+                          d.verified_at, d.tenant_id AS domain_tenant_id, d.site_id,
+                          (s.id IS NOT NULL) AS site_found, s.name AS site_name,
+                          s.status AS site_status, s.tenant_id AS site_tenant_id,
+                          s.published_release_id,
+                          (r.id IS NOT NULL) AS release_found,
+                          r.publish_status, r.status AS release_status, r.published_at
+                        FROM picho.picho_domains d
+                        LEFT JOIN picho.picho_sites s ON s.id=d.site_id
+                        LEFT JOIN picho.picho_site_releases r ON r.id=s.published_release_id
+                        WHERE lower(d.hostname)='axra.co.in'
+                        ORDER BY d.created_at""")
+                      print("ORIGIN_AXRA_DOMAIN_SITE_ROWS=" + str(cur.fetchall()))
+                      cur.execute("""SELECT count(*) AS axra_domain_rows
+                        FROM picho.picho_domains WHERE lower(hostname)='axra.co.in'""")
+                      print("ORIGIN_AXRA_DOMAIN_ROW_COUNT=" + str(cur.fetchone()["axra_domain_rows"]))
           except Exception as exc:
               print("ORIGIN_DB_LOGIN=failed")
               print("ORIGIN_DB_ERROR_TYPE=" + type(exc).__name__)
