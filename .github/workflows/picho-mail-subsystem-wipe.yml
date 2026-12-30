@@ -1,0 +1,136 @@
+name: Picho — mail subsystem wipe (no backup)
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/MAIL-SUBSYSTEM-WIPE-REQUEST"
+      - ".github/workflows/picho-mail-subsystem-wipe.yml"
+
+concurrency:
+  group: picho-mail-subsystem-wipe
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  wipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Remove mail-only records, services and storage
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          test -n "$db_id"
+
+          # Stop and remove only mail-profile services. Never stop the API,
+          # database, origin, publisher, Caddy, or website-serving services.
+          mail_services=(mail-provisioner-worker rspamd postfix mail-ingress mail-adapter dovecot mail-operations-worker roundcube)
+          "${compose[@]}" stop "${mail_services[@]}" || true
+          "${compose[@]}" rm -f "${mail_services[@]}" || true
+
+          # Delete only mail-owned records. Tenant records, customer domains,
+          # domain_connections, website data and shared PostgreSQL volume remain.
+          docker exec "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          BEGIN;
+          DELETE FROM picho_brevo_sender_domain_events;
+          DELETE FROM picho_brevo_sender_domains;
+          DELETE FROM picho_mail_abuse_reports;
+          DELETE FROM picho_mailboxes;
+          DELETE FROM picho_mail_aliases;
+          DELETE FROM picho_mail_provisioning_jobs;
+          DELETE FROM picho_mail_audit_events;
+          DELETE FROM picho_mail_domains;
+          DELETE FROM picho_mail_ops_alerts;
+          COMMIT;
+          SQL
+
+          # Remove the dedicated read-only Dovecot database role.
+          docker exec "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          DO $$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'picho_mail_auth') THEN
+              REASSIGN OWNED BY picho_mail_auth TO picho;
+              DROP OWNED BY picho_mail_auth;
+              DROP ROLE picho_mail_auth;
+            END IF;
+          END
+          $$;
+          SQL
+
+          # Remove exact mail-only named volumes; shared and website volumes are excluded.
+          mail_volumes=(deploy_picho_mail_queue deploy_picho_mail_maps deploy_picho_mail_vmail deploy_picho_mail_data deploy_picho_mail_adapter_state deploy_picho_mail_auth_socket deploy_picho_mail_dkim deploy_picho_roundcube_db deploy_picho_mail_ingress_state)
+          for volume in "${mail_volumes[@]}"; do
+            if docker volume inspect "$volume" >/dev/null 2>&1; then
+              docker volume rm "$volume"
+            fi
+          done
+
+          # Remove only dedicated mail TLS material directories, if present.
+          for dir in "$deploy/mail-tls" "$deploy/mail-adapter-tls"; do
+            if [ -d "$dir" ] && [ ! -L "$dir" ]; then
+              find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
+          done
+
+          # Verify database rows are all zero and mail volumes are absent.
+          docker exec "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          SELECT 'picho_mail_domains=' || count(*) FROM picho_mail_domains;
+          SELECT 'picho_mailboxes=' || count(*) FROM picho_mailboxes;
+          SELECT 'picho_mail_aliases=' || count(*) FROM picho_mail_aliases;
+          SELECT 'picho_mail_audit_events=' || count(*) FROM picho_mail_audit_events;
+          SELECT 'picho_mail_provisioning_jobs=' || count(*) FROM picho_mail_provisioning_jobs;
+          SELECT 'picho_mail_abuse_reports=' || count(*) FROM picho_mail_abuse_reports;
+          SELECT 'picho_mail_ops_alerts=' || count(*) FROM picho_mail_ops_alerts;
+          SELECT 'picho_brevo_sender_domains=' || count(*) FROM picho_brevo_sender_domains;
+          SELECT 'picho_brevo_sender_domain_events=' || count(*) FROM picho_brevo_sender_domain_events;
+          SQL
+
+          for volume in "${mail_volumes[@]}"; do
+            if docker volume inspect "$volume" >/dev/null 2>&1; then
+              echo "ERROR: mail volume remains: $volume" >&2
+              exit 1
+            fi
+          done
+
+          for service in "${mail_services[@]}"; do
+            if [ -n "$("${compose[@]}" ps -q "$service")" ]; then
+              echo "ERROR: mail service container remains: $service" >&2
+              exit 1
+            fi
+          done
+          echo "PICHO_MAIL_WIPE_VERIFIED"
+          REMOTE
