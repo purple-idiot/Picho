@@ -4,3 +4,5 @@ Retry after correcting pinned known_hosts installation. Same read-only scope; no
 Retry 2: corrected printf format to emit actual newline and append pinned host keys. Read-only scan unchanged.
 
 Retry after replacing temp-table SQL with read-only SELECT scan.
+
+Retry after correcting YAML heredoc indentation.
