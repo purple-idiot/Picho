@@ -2,3 +2,5 @@ Read-only whole-database lifecycle scan. Inspect every application table and eve
 Retry after correcting pinned known_hosts installation. Same read-only scope; no data mutations.
 
 Retry 2: corrected printf format to emit actual newline and append pinned host keys. Read-only scan unchanged.
+
+Retry after replacing temp-table SQL with read-only SELECT scan.
