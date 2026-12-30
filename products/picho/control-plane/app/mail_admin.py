@@ -90,12 +90,27 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                 c.execute(
                     """INSERT INTO picho_mail_domains(id,tenant_id,domain_name,status)
                        VALUES(%s,%s,%s,%s)
+                       ON CONFLICT (tenant_id,domain_name) DO NOTHING
                        RETURNING id,domain_name,status,created_at""",
                     (uuid4(), who["tenant_id"], name, initial_status),
                 )
                 row=c.fetchone()
-                audit(c,who,"domain_created",row["id"],
-                      {"ownership_source":"verified_hosting_domain" if ownership_verified else "mail_dns_challenge"})
+                if row:
+                    audit(c,who,"domain_created",row["id"],
+                          {"ownership_source":"verified_hosting_domain" if ownership_verified else "mail_dns_challenge"})
+                else:
+                    # The Mail inventory GET may already have reconciled this
+                    # active NS-managed hosting domain. Activation is idempotent:
+                    # return its existing record without resetting DNS/DKIM state.
+                    c.execute(
+                        """SELECT id,domain_name,status,created_at
+                           FROM picho_mail_domains
+                           WHERE tenant_id=%s AND domain_name=%s""",
+                        (who["tenant_id"], name),
+                    )
+                    row=c.fetchone()
+                    if not row:
+                        raise HTTPException(409, "mail_domain_activation_conflict")
                 return record(row)
     except psycopg.errors.UniqueViolation as e: raise HTTPException(409,"mail_domain_already_registered") from e
 
