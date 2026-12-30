@@ -1,0 +1,86 @@
+name: Picho — mail subsystem inventory (read only)
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/MAIL-SUBSYSTEM-INVENTORY-REQUEST"
+      - ".github/workflows/picho-mail-subsystem-inventory.yml"
+
+concurrency:
+  group: picho-mail-subsystem-inventory
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Read-only inventory of mail database and volumes
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          test -n "$db_id"
+          echo "PICHO_MAIL_INVENTORY_BEGIN"
+          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+          BEGIN READ ONLY;
+          SELECT '''MAIL_TABLE_COUNTS''';
+          SELECT t.table_name || '''=''' || CASE WHEN to_regclass('''public.''' || quote_ident(t.table_name)) IS NULL THEN '''missing''' ELSE (SELECT count(*)::text FROM public.picho_mail_domains WHERE false) END
+          FROM (VALUES
+            ('''picho_mail_domains'''),('''picho_mailboxes'''),('''picho_mail_aliases'''),
+            ('''picho_mail_audit_events'''),('''picho_mail_provisioning_jobs'''),
+            ('''picho_mail_abuse_reports'''),('''picho_mail_ops_alerts'''),
+            ('''picho_brevo_sender_domains'''),('''picho_brevo_sender_domain_events'''),
+            ('''picho_mail_setup_outbox''')
+          ) AS t(table_name);
+          SELECT '''DOMAIN_ROWS=''' || coalesce(json_agg(json_build_object('''id''',id,'''tenant_id''',tenant_id,'''domain_name''',domain_name,'''status''',status,'''dns_status''',dns_status,'''dkim_status''',dkim_status))::text,'''[]''') FROM picho_mail_domains;
+          SELECT '''MAIL_JOB_STATES=''' || coalesce(json_agg(json_build_object('''action''',action,'''status''',status,'''count''',n) ORDER BY action,status)::text,'''[]''') FROM (SELECT action,status,count(*) n FROM picho_mail_provisioning_jobs GROUP BY action,status) s;
+          SELECT '''BREVO_ROWS=''' || (SELECT count(*) FROM picho_brevo_sender_domains);
+          SELECT '''MAIL_TENANT_IDS=''' || coalesce((SELECT json_agg(DISTINCT tenant_id)::text FROM picho_mail_domains),'''[]''');
+          ROLLBACK;"'
+          echo "PICHO_MAIL_VOLUME_INVENTORY:"
+          "${compose[@]}" config --volumes | sort -u
+          for service in mail-adapter postfix dovecot rspamd mail-ingress mail-provisioner-worker; do
+            echo "SERVICE_$service:"
+            "${compose[@]}" ps -a "$service" 2>&1 || true
+          done
+          echo "MAIL_VOLUME_USAGE:"
+          docker volume ls --format '{{.Name}}' | grep -E 'picho.*(mail|dkim|vmail)' | while read -r volume; do
+            docker run --rm -v "$volume:/inspect:ro" alpine:3.20 sh -c 'du -sh /inspect 2>/dev/null' 2>/dev/null | sed "s#^#$volume #"
+          done || true
+          echo "PICHO_MAIL_INVENTORY_END"
+          REMOTE
