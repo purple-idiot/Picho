@@ -118,12 +118,15 @@ echo "Starting website/control-plane services with the exact published image tag
 # after all upstream services have been started to refresh Docker DNS resolution.
 "${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nginx
 
-# Caddy's Caddyfile is bind-mounted. Compose does not reload a running Caddy
-# process when only the mounted file changes, so explicitly validate and reload
-# the active configuration before checking the operator console route.
-echo "Validating and reloading the mounted Caddy configuration."
+# Caddy's Caddyfile is a single-file bind mount. A git checkout replaces
+# the host file inode, while an existing container can remain attached to the
+# previous inode. Recreate only Caddy so it receives the current checked-out
+# Caddyfile; customer traffic continues through the same nginx/origin config.
+echo "Recreating Caddy to refresh its Caddyfile bind mount."
+"${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate caddy
+
+echo "Validating the Caddy configuration loaded from the refreshed mount."
 "${COMPOSE[@]}" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-"${COMPOSE[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 
 
 wait_for_health() {
