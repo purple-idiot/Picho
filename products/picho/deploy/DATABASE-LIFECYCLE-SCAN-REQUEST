@@ -6,3 +6,5 @@ Retry 2: corrected printf format to emit actual newline and append pinned host k
 Retry after replacing temp-table SQL with read-only SELECT scan.
 
 Retry after correcting YAML heredoc indentation.
+
+Read-only detail lookup for mail lifecycle rows.
