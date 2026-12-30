@@ -421,8 +421,11 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
             provider_records = cloudflare_dns.list_zone_records(zone_id)
         except cloudflare_dns.CloudflareError as exc:
             provider_error = str(exc)
-    else:
+    elif domain.get("connection_type") == "ns":
+        # NS-managed domains must have the exact Cloudflare zone assigned.
         provider_error = "cloudflare_zone_not_assigned_to_domain"
+    # TXT-managed domains deliberately keep DNS at the customer's provider.
+    # A missing Cloudflare zone is expected and must not fail mail readiness.
 
     def provider_values(record_type: str, owner: str) -> list[str]:
         return [
@@ -459,7 +462,6 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
     }
 
     checks = {
-        "cloudflare": cloudflare_view,
         "ownership": {
             "ok": domain["status"] in ("verified", "active"),
             "detail": "Domain ownership TXT challenge",
@@ -485,6 +487,10 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
             "detail": "Exactly one DMARC policy with p=none, quarantine or reject is required.",
         },
     }
+    # Cloudflare is a required provider-side check only for NS-managed zones.
+    # TXT-managed domains are evaluated exclusively from their public DNS.
+    if domain.get("connection_type") == "ns":
+        checks["cloudflare"] = cloudflare_view
     ready = all(check["ok"] for check in checks.values())
     with connect() as db:
         with db.cursor() as cur:
