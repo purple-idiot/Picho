@@ -16,12 +16,12 @@
     @panel_root path /panel
     handle @panel_root {
         rewrite * /panel/
-        reverse_proxy api:8000
+        reverse_proxy nginx:8080
     }
 
     @panel_assets path /panel/*
     handle @panel_assets {
-        reverse_proxy api:8000
+        reverse_proxy nginx:8080
     }
 
     @webmail host {$PICHO_WEBMAIL_HOSTNAME}
@@ -53,12 +53,12 @@ https:// {
     @panel_root path /panel
     handle @panel_root {
         rewrite * /panel/
-        reverse_proxy api:8000
+        reverse_proxy nginx:8080
     }
 
     @panel_assets path /panel/*
     handle @panel_assets {
-        reverse_proxy api:8000
+        reverse_proxy nginx:8080
     }
 
     @webmail host {$PICHO_WEBMAIL_HOSTNAME}
