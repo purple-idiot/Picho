@@ -72,12 +72,13 @@ if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$TARGET_COMMIT" ]]; then
 fi
 
 export PICHO_IMAGE_TAG="$TARGET_COMMIT"
-# This release is website-protocol only. Do not enable the Mail profile or
-# alter mail-service configuration; Mail remains a separate later phase.
+# Start only the mail provisioning queue worker alongside website services.
+# Do not enable the full Mail profile or alter mail-service configuration.
+# This refreshes worker code without starting Postfix/Dovecot/Rspamd services.
 "${COMPOSE[@]}" config --quiet
 
 echo "Pulling commit-pinned Picho website/control-plane images."
-"${COMPOSE[@]}" pull api publisher notification-worker sla-worker domain-activation-worker domain-dns-diagnostics-worker origin nginx caddy
+"${COMPOSE[@]}" pull api publisher notification-worker sla-worker domain-activation-worker domain-dns-diagnostics-worker origin nginx caddy mail-provisioner-worker
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -110,7 +111,7 @@ echo "Applying checksum-verified database migrations."
 "${COMPOSE[@]}" exec -T db sh /usr/local/bin/picho-migrate
 
 echo "Starting website/control-plane services with the exact published image tag."
-"${COMPOSE[@]}" up -d --no-build db api publisher notification-worker sla-worker domain-activation-worker domain-dns-diagnostics-worker origin nginx caddy
+"${COMPOSE[@]}" up -d --no-build db api publisher notification-worker sla-worker domain-activation-worker domain-dns-diagnostics-worker origin nginx caddy mail-provisioner-worker
 
 # Nginx resolves the API and origin service names when its worker starts.
 # Compose may keep nginx running while recreating an upstream container, leaving
@@ -160,6 +161,7 @@ wait_for_health api
 wait_for_health origin
 wait_for_health nginx
 wait_for_health caddy
+wait_for_health mail-provisioner-worker
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/live >/dev/null
 PANEL_STATUS="$(curl --location --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/panel)"
 if [[ "$PANEL_STATUS" != "200" ]]; then
