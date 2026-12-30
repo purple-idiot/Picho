@@ -13,7 +13,6 @@
 
     @panel path /panel /panel/*
     handle @panel {
-        uri strip_prefix /panel
         reverse_proxy api:8000
     }
 
@@ -45,7 +44,6 @@ https:// {
 
     @panel path /panel /panel/*
     handle @panel {
-        uri strip_prefix /panel
         reverse_proxy api:8000
     }
 
