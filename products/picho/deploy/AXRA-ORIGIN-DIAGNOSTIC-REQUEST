@@ -6,3 +6,5 @@ Read-only Origin/TLS investigation for AXRA:
 - Call /internal/tls/authorize locally for axra.co.in and 172.21.0.3; report status/body.
 - Report recent Caddy/origin logs with email and IPv4 redaction. Test local AXRA TLS handshake.
 No database writes, no migration execution, no password rotation, no DNS/provider operations, no service/container restart, no deployment, no firewall edits, no certificate/storage changes, no customer-data changes. Do not act on or send email.
+
+Post-deployment read-only acceptance check after release 0f55753c137a3e2ba3a638832a64d887d8e16933. Confirm Origin DB authorization, local TLS authorization and HTTPS response. No writes or restarts.
