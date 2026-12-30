@@ -1,0 +1,1 @@
+Explicitly authorized: back up picho.picho_mail_ops_alerts, delete rows from that table only, and verify it is empty. Do not touch any other table, customer data, domain state, DNS, or services.
