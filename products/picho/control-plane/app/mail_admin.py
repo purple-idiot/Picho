@@ -179,37 +179,17 @@ def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
 
 @router.get("/api/v1/customer/mail/domains")
 def domains(who=Depends(customer)):
+    """List explicitly enrolled mail domains without mutating mail or hosting state."""
     with connect() as db:
         with db.cursor() as c:
-            # Reconcile active hosting-domain connections into the mail-domain
-            # inventory. This is metadata-only: DNS records and existing mail
-            # configuration are never changed. ON CONFLICT preserves all existing
-            # mail readiness, DKIM and verification state.
             c.execute(
-                """INSERT INTO picho_mail_domains(id,tenant_id,domain_name,status)
-                   SELECT gen_random_uuid(),dc.tenant_id,dc.hostname,'verified'
-                   FROM picho_domain_connections dc
-                   WHERE dc.tenant_id=%s AND dc.status='active'
-                   ON CONFLICT (tenant_id,domain_name) DO NOTHING""",
+                """SELECT id,domain_name,status,dns_status,dns_checked_at,
+                          dkim_status,created_at,updated_at
+                   FROM picho_mail_domains
+                   WHERE tenant_id=%s
+                   ORDER BY created_at DESC""",
                 (who["tenant_id"],),
             )
-            # Reconciliation must also promote a pre-existing pending row.
-            # This updates ownership status only; DNS/DKIM configuration and
-            # readiness fields remain untouched.
-            c.execute(
-                """UPDATE picho_mail_domains md
-                   SET status='verified',updated_at=NOW()
-                   WHERE md.tenant_id=%s
-                     AND md.status='pending'
-                     AND EXISTS (
-                         SELECT 1 FROM picho_domain_connections dc
-                         WHERE dc.tenant_id=md.tenant_id
-                           AND dc.hostname=md.domain_name
-                           AND dc.status='active'
-                     )""",
-                (who["tenant_id"],),
-            )
-            c.execute("SELECT id,domain_name,status,dns_status,dns_checked_at,dkim_status,created_at,updated_at FROM picho_mail_domains WHERE tenant_id=%s ORDER BY created_at DESC",(who["tenant_id"],))
             return [record(x) for x in c.fetchall()]
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/mailboxes",status_code=201)
