@@ -140,5 +140,37 @@ class MailApiBoundaryTests(unittest.TestCase):
         self.assertIn("picho_domain_connections", connection.cursor_value.queries[0])
         self.assertIn("picho_mail_domains", connection.cursor_value.queries[1])
 
+    @patch("app.mail_admin.connect")
+    def test_mail_domain_list_is_read_only_and_does_not_enroll_hosting_domains(self, connect):
+        class Cursor:
+            def __init__(self):
+                self.queries = []
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params):
+                self.queries.append(query)
+            def fetchall(self): return []
+        class Connection:
+            def __init__(self): self.cursor_value = Cursor()
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return self.cursor_value
+
+        connection = Connection()
+        connect.return_value = connection
+        response = self.client.get(
+            "/api/v1/customer/mail/domains",
+            headers=self.customer_headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+        self.assertEqual(len(connection.cursor_value.queries), 1)
+        query = connection.cursor_value.queries[0].upper()
+        self.assertIn("SELECT", query)
+        self.assertIn("Picho_MAIL_DOMAINS".upper(), query)
+        self.assertNotIn("INSERT", query)
+        self.assertNotIn("UPDATE", query)
+        self.assertNotIn("Picho_DOMAIN_CONNECTIONS".upper(), query)
+
 if __name__ == "__main__":
     unittest.main()
