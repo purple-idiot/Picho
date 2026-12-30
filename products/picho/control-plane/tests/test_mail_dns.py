@@ -221,5 +221,59 @@ class MailDnsBoundaryTests(unittest.TestCase):
         self.assertEqual(response.json()["ownership_source"], "existing_picho_domain_verification")
         self.assertNotIn("record_value", response.json())
 
+
+    def test_txt_managed_mail_dns_does_not_require_a_cloudflare_zone(self):
+        from types import SimpleNamespace
+        from app.mail_dns import mail_dns_status
+
+        domain = {
+            "domain_name": "customer.example",
+            "status": "verified",
+            "dkim_selector": "picho",
+            "dkim_public_key": "PUBLICKEY",
+            "provider_zone_id": None,
+            "provider_name": None,
+            "connection_hostname": "customer.example",
+            "connection_type": "txt",
+            "connection_status": "active",
+        }
+
+        class Cursor:
+            def __init__(self):
+                self.read_domain = True
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): pass
+            def fetchone(self):
+                if self.read_domain:
+                    self.read_domain = False
+                    return domain
+                return None
+
+        class Connection:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        def txt(name):
+            records = {
+                "customer.example": ["v=spf1 mx -all"],
+                "_dmarc.customer.example": ["v=DMARC1; p=none"],
+                "picho._domainkey.customer.example": ["v=DKIM1; k=rsa; p=PUBLICKEY"],
+            }
+            return records.get(name, [])
+
+        with patch("app.mail_dns.connect", side_effect=[Connection(), Connection()]), \\
+             patch("app.mail_dns.dns.resolver.resolve", return_value=[
+                 SimpleNamespace(exchange="mx.picho.example.")
+             ]), \\
+             patch("app.mail_dns.txt_values", side_effect=txt), \\
+             patch.dict(os.environ, {"PICHO_MAIL_HOSTNAME": "mx.picho.example"}):
+            result = mail_dns_status(uuid4(), {"tenant_id": self.tenant_id})
+
+        self.assertTrue(result["verified"])
+        self.assertNotIn("cloudflare", result["checks"])
+        self.assertTrue(all(check["ok"] for check in result["checks"].values()))
+
 if __name__ == "__main__":
     unittest.main()
