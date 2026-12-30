@@ -45,7 +45,17 @@ jobs:
           set -euo pipefail
           test -n "$VM_HOST" && test -n "$VM_USER"
           port="${VM_PORT:-22}"
-          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          echo "SSH_HOSTKEY_PIN_CHECK:"
+          if ssh-keygen -F "$VM_HOST" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "PIN_MATCH=default-host"
+          elif ssh-keygen -F "[$VM_HOST]:$port" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "PIN_MATCH=nondefault-port"
+          else
+            echo "PIN_MATCH=none"
+          fi
+          echo "PINNED_KEY_FINGERPRINTS:"
+          ssh-keygen -lf ~/.ssh/known_hosts | awk '{print $2, $NF}'
+          ssh -vv -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
           cd "$HOME/Picho"
           test "$(git branch --show-current)" = "feature/picho-hosting"
