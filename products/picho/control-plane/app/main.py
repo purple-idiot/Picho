@@ -1328,6 +1328,7 @@ app.include_router(brevo_domains_router)
 app.include_router(mail_router)
 app.include_router(mail_dns_router)
 
+app.mount("/panel", StaticFiles(directory=Path(__file__).resolve().parent.parent / "console", html=True), name="picho-panel")
 app.mount("/", StaticFiles(directory=Path(__file__).resolve().parent.parent / "console", html=True), name="picho-console")
 
 
