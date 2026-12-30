@@ -74,71 +74,19 @@ jobs:
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
           echo "AXRA_STATE_CHECK=connected"
-          docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          echo "AXRA_MAIL_STATE_BEGIN"
+          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
           BEGIN READ ONLY;
-          SELECT 'AXRA_CONNECTION_ROWS=' || count(*) FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
-          SELECT 'AXRA_CONNECTION_DETAIL=' || coalesce(json_agg(json_build_object(
-            'id',id,'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,
-            'connection_type',connection_type,'status',status,'provider_name',provider_name,
-            'provider_zone_id',provider_zone_id,'nameservers',nameservers,
-            'activation_error',activation_error,'activation_checked_at',activation_checked_at,'activation_attempts',activation_attempts,
-            'provisioned_at',provisioned_at,'provisioning_attempts',provisioning_attempts,
-            'created_at',created_at,'updated_at',updated_at
-          ))::text,'[]') FROM picho_domain_connections WHERE lower(hostname)='axra.co.in';
-          SELECT 'AXRA_CONNECTION_FK_MAP=' || coalesce(json_agg(json_build_object(
-            'table',tc.table_name,'column',kcu.column_name
-          ))::text,'[]')
-          FROM information_schema.table_constraints tc
-          JOIN information_schema.key_column_usage kcu
-            ON tc.constraint_name=kcu.constraint_name AND tc.constraint_schema=kcu.constraint_schema
-          JOIN information_schema.constraint_column_usage ccu
-            ON ccu.constraint_name=tc.constraint_name AND ccu.constraint_schema=tc.constraint_schema
-          WHERE tc.constraint_type='FOREIGN KEY'
-            AND ccu.table_schema='public' AND ccu.table_name='picho_domain_connections';
-          SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(hostname)='axra.co.in';
-          SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
-          SELECT 'TARGET_MAIL_DOMAIN=' || coalesce(json_agg(json_build_object(
-            'id',id,'domain_name',domain_name,'status',status,'updated_at',updated_at
-          ))::text,'[]')
-          FROM picho_mail_domains
-          WHERE id='6801f280-015a-4664-bf7e-cbc63c27f67c';
-          SELECT 'TARGET_MAILBOXES=' || coalesce(json_agg(json_build_object(
-            'id',id,'domain_id',domain_id,'local_part',local_part,'status',status,'updated_at',updated_at
-          ))::text,'[]')
-          FROM picho_mailboxes
-          WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c';
-          SELECT 'TARGET_MAIL_PROVISIONING_JOBS=' || coalesce(json_agg(json_build_object(
-            'id',id,'action',action,'resource_id',resource_id,'status',status,
-            'attempts',attempts,'last_error_code',last_error_code,
-            'created_at',created_at,'updated_at',updated_at,'completed_at',completed_at
-          ) ORDER BY created_at)::text,'[]')
+          SELECT '\''TARGET_MAIL_DOMAIN='\'' || coalesce(json_agg(json_build_object('\''id'\'',id,'\''domain_name'\'',domain_name,'\''status'\'',status,'\''updated_at'\'',updated_at))::text,'\''[]'\'')
+          FROM picho_mail_domains WHERE id='\''6801f280-015a-4664-bf7e-cbc63c27f67c'\'';
+          SELECT '\''TARGET_MAILBOXES='\'' || coalesce(json_agg(json_build_object('\''id'\'',id,'\''domain_id'\'',domain_id,'\''local_part'\'',local_part,'\''status'\'',status,'\''updated_at'\'',updated_at))::text,'\''[]'\'')
+          FROM picho_mailboxes WHERE domain_id='\''6801f280-015a-4664-bf7e-cbc63c27f67c'\'';
+          SELECT '\''TARGET_MAIL_PROVISIONING_JOBS='\'' || coalesce(json_agg(json_build_object('\''id'\'',id,'\''action'\'',action,'\''resource_id'\'',resource_id,'\''status'\'',status,'\''attempts'\'',attempts,'\''last_error_code'\'',last_error_code,'\''created_at'\'',created_at,'\''updated_at'\'',updated_at,'\''completed_at'\'',completed_at) ORDER BY created_at)::text,'\''[]'\'')
           FROM picho_mail_provisioning_jobs
-          WHERE resource_id='6801f280-015a-4664-bf7e-cbc63c'
-             OR resource_id IN (
-               SELECT id FROM picho_mailboxes
-               WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c'
-             );
-          SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
-          SELECT 'AXRA_CUSTOMER_ROWS=' || count(*) FROM picho_customers WHERE lower(email)='axra-mail-test@picho.invalid';
-          SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
-          SELECT 'AXRA_TENANT_AND_SITES=' || coalesce(json_agg(json_build_object(
-            'tenant_id',t.id,'tenant_name',t.name,'tenant_slug',t.slug,
-            'site_id',s.id,'site_name',s.name,'site_slug',s.slug,'site_status',s.status,
-            'selected_release_id',s.selected_release_id,'published_release_id',s.published_release_id,
-            'release_id',r.id,'original_filename',r.original_filename,'storage_key',r.storage_key,
-            'sha256',r.sha256,'size_bytes',r.size_bytes,'release_status',r.status,
-            'publish_status',r.publish_status,'published_at',r.published_at
-          ))::text,'[]')
-          FROM picho_domain_connections dc
-          JOIN picho_tenants t ON t.id=dc.tenant_id
-          LEFT JOIN picho_sites s ON s.tenant_id=t.id
-          LEFT JOIN picho_site_releases r ON r.site_id=s.id
-          WHERE lower(dc.hostname)='axra.co.in';
-          SELECT 'AXRA_VERIFIED_DOMAIN_MAPPING=' || coalesce(json_agg(json_build_object(
-            'tenant_id',tenant_id,'site_id',site_id,'hostname',hostname,'status',status,'verified_at',verified_at
-          ))::text,'[]') FROM picho_domains WHERE lower(hostname)='axra.co.in';
-          ROLLBACK;
-          SQL
+          WHERE resource_id='\''6801f280-015a-4664-bf7e-cbc63c27f67c'\''
+             OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='\''6801f280-015a-4664-bf7e-cbc63c27f67c'\'');
+          ROLLBACK;"'
+          echo "AXRA_MAIL_STATE_END"
           docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" exec -T api python - <<'PY'
           import os, json, urllib.parse, urllib.request, urllib.error
           domain = "axra.co.in"
