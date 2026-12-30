@@ -1,1 +1,1 @@
-Read-only inventory request for all Picho mail database tables and mail-specific persistent volumes. Do not modify data.
+Post-wipe read-only verification: confirm mail database tables are empty, mail-only volumes and containers absent, and shared website/tenant resources remain intact. Do not modify data.
