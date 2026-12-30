@@ -721,12 +721,6 @@ def main() -> int:
                 delayed_mail_refresh.value
                 customer.locator("#picho-project-name").wait_for()
                 customer.locator("#mail-workspace-domain").wait_for(state="detached")
-                customer.locator('button[data-page="deployments"]').click()
-                    customer.locator("#picho-deployment-form").wait_for()
-                    customer.locator("#picho-project-name").wait_for()
-                delayed_mail_refresh.value
-                customer.locator("#picho-project-name").wait_for()
-                customer.locator("#mail-domain-form").wait_for(state="detached")
                 customer.locator('button[data-page="domains"]').click()
                 customer.locator("#picho-domain-list").get_by_text(test_domain, exact=True).wait_for()
                 customer.once("dialog", lambda dialog: dialog.accept())
