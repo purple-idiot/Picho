@@ -374,6 +374,57 @@ def _save_registration(
     }
 
 
+
+
+def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> None:
+    """Remove Brevo and only Cloudflare records this mail integration created."""
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT m.domain_name,d.provider_name,d.provider_zone_id,
+                          b.provider_domain_name,b.dns_records
+                   FROM picho_mail_domains m
+                   LEFT JOIN picho_domain_connections d
+                     ON d.tenant_id=m.tenant_id AND d.hostname=m.domain_name AND d.status='active'
+                   LEFT JOIN picho_brevo_sender_domains b
+                     ON b.tenant_id=m.tenant_id AND b.mail_domain_id=m.id
+                   WHERE m.id=%s AND m.tenant_id=%s""", (domain_id,tenant_id))
+            row=cur.fetchone()
+    if not row:
+        return
+    zone_id=row.get("provider_zone_id")
+    if row.get("provider_name")=="cloudflare" and zone_id:
+        zone_id=str(zone_id)
+        domain_name=str(row["domain_name"]).rstrip(".").lower()
+        zone=cloudflare_dns._zone_request("GET",zone_id).get("result") or {}
+        if (str(zone.get("id") or "")!=zone_id
+            or str(zone.get("name") or "").rstrip(".").lower()!=domain_name
+            or zone.get("status")!="active"):
+            raise RuntimeError("mail_delete_cloudflare_zone_identity_mismatch")
+        saved=row.get("dns_records") if isinstance(row.get("dns_records"),dict) else {}
+        for item in saved.get("publication") or []:
+            if item.get("publication_status")!="created" or not item.get("provider_record_id"):
+                continue
+            record_id=str(item["provider_record_id"])
+            records=cloudflare_dns.list_zone_records(zone_id)
+            current=next((r for r in records if str(r.get("id"))==record_id),None)
+            if not current:
+                continue
+            if (str(current.get("name") or "").rstrip(".").lower()!=str(item.get("name") or "").rstrip(".").lower()
+                or str(current.get("type") or "").upper()!=str(item.get("type") or "").upper()
+                or str(current.get("content") or "").strip()!=str(item.get("value") or "").strip()):
+                raise RuntimeError("mail_delete_dns_record_changed_requires_review")
+            cloudflare_dns.delete_zone_record(zone_id,record_id)
+    # Brevo documents DELETE /v3/senders/domains/{domainName}; 404 is retry-safe.
+    if row.get("provider_domain_name"):
+        name=str(row["provider_domain_name"]).strip().rstrip(".").lower()
+        try:
+            _brevo_request("DELETE","/senders/domains/"+urllib.parse.quote(name,safe=""))
+        except BrevoError as exc:
+            if exc.status_code!=404:
+                raise
+
+
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
     _require_ns_managed(context)
