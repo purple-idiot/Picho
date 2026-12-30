@@ -29,14 +29,31 @@ def _connect():
 
 
 def resolve_site(hostname: str) -> dict | None:
+    """Resolve an explicitly verified hostname, or its www alias to the verified apex.
+
+    An explicitly registered www hostname always takes precedence. If that
+    registration is pending, disabled, or otherwise not publishable, do not
+    fall back to another tenant's apex domain.
+    """
+    parent = hostname[4:] if hostname.startswith("www.") else hostname
     with _connect() as connection:
         with connection.cursor() as cursor:
-            cursor.execute("""SELECT d.hostname,d.tenant_id,d.site_id,s.published_release_id
-                FROM picho.picho_domains d JOIN picho.picho_sites s ON s.id=d.site_id
-                JOIN picho.picho_site_releases r ON r.id=s.published_release_id
-                WHERE d.hostname=%s AND d.status='verified' AND s.status='active'
-                  AND r.publish_status='published' AND d.tenant_id=s.tenant_id""",
-                (hostname,))
+            cursor.execute(
+                """SELECT d.hostname,d.tenant_id,d.site_id,s.published_release_id
+                   FROM picho.picho_domains d
+                   JOIN picho.picho_sites s ON s.id=d.site_id
+                   JOIN picho.picho_site_releases r ON r.id=s.published_release_id
+                   WHERE (d.hostname=%s OR
+                         (d.hostname=%s AND NOT EXISTS (
+                             SELECT 1 FROM picho.picho_domains exact
+                             WHERE exact.hostname=%s
+                         )))
+                     AND d.status='verified' AND s.status='active'
+                     AND r.publish_status='published' AND d.tenant_id=s.tenant_id
+                   ORDER BY CASE WHEN d.hostname=%s THEN 0 ELSE 1 END
+                   LIMIT 1""",
+                (hostname, parent, hostname, hostname),
+            )
             return cursor.fetchone()
 
 
