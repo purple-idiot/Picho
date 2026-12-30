@@ -234,10 +234,43 @@ def process_one(worker_id):
                         (job["resource_id"], job["tenant_id"]),
                     )
                     if cur.fetchone():
-                        cur.execute(
-                            "DELETE FROM picho_mail_domains WHERE id=%s AND tenant_id=%s",
-                            (job["resource_id"], job["tenant_id"]),
-                        )
+                        from app.brevo_domains import delete_brevo_sender_domain_and_owned_dns
+                        delete_brevo_sender_domain_and_owned_dns(str(job["resource_id"]),str(job["tenant_id"]))
+                        with connect() as cleanup_db:
+                            with cleanup_db.cursor() as cleanup_cur:
+                                cleanup_cur.execute(
+                                    "SELECT domain_name,dns_publication_records FROM picho_mail_domains WHERE id=%s AND tenant_id=%s",
+                                    (job["resource_id"],job["tenant_id"]))
+                                domain_row=cleanup_cur.fetchone()
+                        if domain_row:
+                            with connect() as cleanup_db:
+                                with cleanup_db.cursor() as cleanup_cur:
+                                    cleanup_cur.execute(
+                                        """SELECT provider_name,provider_zone_id FROM picho_domain_connections
+                                           WHERE tenant_id=%s AND hostname=%s AND status='active'
+                                             AND connection_type='ns'""",
+                                        (job["tenant_id"],domain_row["domain_name"]))
+                                    zone_row=cleanup_cur.fetchone()
+                            if zone_row and zone_row["provider_name"]=="cloudflare" and zone_row["provider_zone_id"]:
+                                from app import cloudflare_dns
+                                zone_id=str(zone_row["provider_zone_id"])
+                                zone=cloudflare_dns._zone_request("GET",zone_id).get("result") or {}
+                                if (str(zone.get("id") or "")!=zone_id or
+                                    str(zone.get("name") or "").rstrip(".").lower()!=str(domain_row["domain_name"]).lower() or
+                                    zone.get("status")!="active"):
+                                    raise RuntimeError("mail_delete_cloudflare_zone_identity_mismatch")
+                                for owned in domain_row["dns_publication_records"] or []:
+                                    if not owned.get("id"): continue
+                                    current=next((r for r in cloudflare_dns.list_zone_records(zone_id) if str(r.get("id"))==str(owned["id"])),None)
+                                    if not current: continue
+                                    if (str(current.get("name") or "").rstrip(".").lower()!=str(owned.get("name") or "").rstrip(".").lower()
+                                        or str(current.get("type") or "").upper()!=str(owned.get("type") or "").upper()
+                                        or str(current.get("content") or "").strip()!=str(owned.get("content") or "").strip()):
+                                        raise RuntimeError("mail_delete_dns_record_changed_requires_review")
+                                    cloudflare_dns.delete_zone_record(zone_id,str(owned["id"]))
+                        with connect() as cleanup_db:
+                            with cleanup_db.cursor() as cleanup_cur:
+                                cleanup_cur.execute("DELETE FROM picho_mail_domains WHERE id=%s AND tenant_id=%s",(job["resource_id"],job["tenant_id"]))
             finish_job(job,worker_id)
         else:
             adapter_request(job)
