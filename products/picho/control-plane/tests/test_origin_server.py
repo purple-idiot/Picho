@@ -20,6 +20,38 @@ class SiteSuspensionOriginTests(unittest.TestCase):
         self.assertIn("d.status='verified'", query)
 
 
+
+class WwwAliasResolutionTests(unittest.TestCase):
+    def test_www_hostname_falls_back_to_verified_apex_only_when_no_exact_record_exists(self):
+        from app.origin_server import resolve_site
+        expected = {
+            "hostname": "axra.co.in",
+            "tenant_id": "00000000-0000-0000-0000-000000000001",
+            "site_id": "00000000-0000-0000-0000-000000000002",
+            "published_release_id": "00000000-0000-0000-0000-000000000003",
+        }
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = expected
+        with patch("app.origin_server._connect", return_value=connection):
+            self.assertEqual(resolve_site("www.axra.co.in"), expected)
+        query, params = cursor.execute.call_args.args
+        self.assertIn("NOT EXISTS", query)
+        self.assertIn("exact.hostname=%s", query)
+        self.assertEqual(params, ("www.axra.co.in", "axra.co.in", "www.axra.co.in", "www.axra.co.in"))
+
+    def test_non_www_hostname_does_not_alias_another_domain(self):
+        from app.origin_server import resolve_site
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = None
+        with patch("app.origin_server._connect", return_value=connection):
+            self.assertIsNone(resolve_site("axra.co.in"))
+        query, params = cursor.execute.call_args.args
+        self.assertIn("NOT EXISTS", query)
+        self.assertEqual(params, ("axra.co.in", "axra.co.in", "axra.co.in", "axra.co.in"))
+
+
 class WebmailCertificateAuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
