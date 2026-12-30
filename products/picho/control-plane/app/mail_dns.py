@@ -287,9 +287,14 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
             cur.execute(
                 """UPDATE picho_mail_domains
                    SET dns_initial_propagated=TRUE, dns_initial_propagated_at=NOW(),
-                       updated_at=NOW()
+                       dns_publication_records=%s::jsonb, updated_at=NOW()
                    WHERE id=%s AND tenant_id=%s AND dns_initial_propagated=FALSE""",
-                (domain_id, who["tenant_id"]),
+                (json.dumps([
+                    {"id": item["record"].get("id"), "type": item["record"].get("type"),
+                     "name": item["record"].get("name"), "content": item["record"].get("content"),
+                     "priority": item["record"].get("priority")}
+                    for item in published if item.get("created") and item.get("record", {}).get("id")
+                ]), domain_id, who["tenant_id"]),
             )
             audit(cur, who, "mail_dns_initially_propagated", domain_id,
                   {"record_types": ["MX", "TXT", "TXT", "TXT"]})
