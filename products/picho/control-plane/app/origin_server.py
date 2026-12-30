@@ -1,6 +1,7 @@
 """Read-only static origin. It serves only verified domains with an active published release."""
 from __future__ import annotations
 
+import ipaddress
 import os
 from urllib.parse import urlsplit
 from pathlib import Path, PurePosixPath
@@ -69,6 +70,16 @@ def resolve_static_file(site: dict, request_path: str) -> Path:
 @app.get("/internal/tls/authorize", include_in_schema=False)
 def authorize_certificate(domain: str = Query(min_length=3, max_length=253)):
     """Allow Caddy to issue TLS only for a verified domain with a live publication."""
+    # Caddy may request on-demand certificates for arbitrary SNI values,
+    # including IPv4/IPv6 literals. They are never customer hostnames and
+    # must be rejected before opening a database connection.
+    candidate = domain.strip().strip("[]")
+    try:
+        ipaddress.ip_address(candidate)
+    except ValueError:
+        pass
+    else:
+        raise HTTPException(status_code=404, detail="domain_not_authorized")
     try:
         hostname = normalize_domain(domain)
     except (UnicodeError, ValueError):
