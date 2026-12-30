@@ -9,3 +9,5 @@ No database writes, no migration execution, no password rotation, no DNS/provide
 
 Post-deployment read-only acceptance check after release 0f55753c137a3e2ba3a638832a64d887d8e16933. Confirm Origin DB authorization, local TLS authorization and HTTPS response. No writes or restarts.
 Post-deployment read-only acceptance check after Origin schema fix 9dcc8e19f658062507ea4387fe8b48ed4e83f03a. Verify Origin DB query, TLS authorization and local HTTPS response. No writes or restarts.
+
+Current request: run read-only Caddy/AXRA diagnostics now. Capture current Caddy container state, effective Caddy config validation (validate only; do not reload), Caddy container networks and port bindings, recent Caddy TLS/certificate/on-demand authorization logs, Origin authorization response for axra.co.in, and local HTTPS handshake/response for axra.co.in. Do not restart or reconfigure anything.
