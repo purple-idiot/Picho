@@ -195,3 +195,5 @@ jobs:
           fi
           echo "ORIGIN_DIAGNOSTICS_END"
           REMOTE
+
+# Re-run read-only AXRA linkage query.
