@@ -41,6 +41,12 @@ def claim_job(worker_id: str):
                     SELECT 1 FROM picho_mail_provisioning_jobs prior
                     WHERE prior.tenant_id=j.tenant_id AND prior.resource_id=j.resource_id
                       AND prior.created_at<j.created_at AND prior.status<>'succeeded'
+                  ) AND NOT (
+                    j.action='domain_delete' AND EXISTS (
+                      SELECT 1 FROM picho_mailboxes mb
+                      WHERE mb.domain_id=j.resource_id AND mb.tenant_id=j.tenant_id
+                        AND mb.status<>'deleted'
+                    )
                   )
                 ORDER BY j.available_at,j.created_at
                 FOR UPDATE OF j SKIP LOCKED LIMIT 1
@@ -218,9 +224,25 @@ def process_one(worker_id):
     try:
         if job["action"] == "domain_setup":
             process_domain_setup(job)
+        elif job["action"] == "domain_delete":
+            with connect() as db:
+                with db.cursor() as cur:
+                    cur.execute(
+                        """SELECT id FROM picho_mail_domains
+                           WHERE id=%s AND tenant_id=%s AND status='deleting'
+                           FOR UPDATE""",
+                        (job["resource_id"], job["tenant_id"]),
+                    )
+                    if cur.fetchone():
+                        cur.execute(
+                            "DELETE FROM picho_mail_domains WHERE id=%s AND tenant_id=%s",
+                            (job["resource_id"], job["tenant_id"]),
+                        )
+            finish_job(job,worker_id)
         else:
             adapter_request(job)
-        finish_job(job,worker_id)
+        if job["action"] != "domain_delete":
+            finish_job(job,worker_id)
     except Exception as exc:
         code=str(exc).split()[0][:80] or "mail_provisioner_error"
         finish_job(job,worker_id,code)
