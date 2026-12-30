@@ -1,2 +1,3 @@
 Trigger read-only diagnosis of mail-domain reappearance.
 Retry after SSH host-key fix.
+Retry after correcting the known_hosts newline.
