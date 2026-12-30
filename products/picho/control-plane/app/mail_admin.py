@@ -111,6 +111,23 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                     row=c.fetchone()
                     if not row:
                         raise HTTPException(409, "mail_domain_activation_conflict")
+                    # A pre-existing pending mail record can predate NS
+                    # verification. Once the hosting connection is active,
+                    # promote only its ownership status; preserve DNS/DKIM
+                    # readiness and all existing mail configuration.
+                    if ownership_verified and row["status"] == "pending":
+                        c.execute(
+                            """UPDATE picho_mail_domains
+                               SET status='verified',updated_at=NOW()
+                               WHERE id=%s AND tenant_id=%s AND status='pending'
+                               RETURNING id,domain_name,status,created_at""",
+                            (row["id"], who["tenant_id"]),
+                        )
+                        promoted=c.fetchone()
+                        if promoted:
+                            row=promoted
+                            audit(c,who,"domain_ownership_verified",row["id"],
+                                  {"ownership_source":"verified_hosting_domain"})
                 return record(row)
     except psycopg.errors.UniqueViolation as e: raise HTTPException(409,"mail_domain_already_registered") from e
 
