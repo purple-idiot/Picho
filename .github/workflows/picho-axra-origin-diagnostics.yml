@@ -118,7 +118,7 @@ jobs:
           SQL
 
           echo "ORIGIN_AUTH_CONNECTION_TEST:"
-          docker exec "$origin_id" python - <<'PY'
+          docker exec -i "$origin_id" python - <<'PY'
           import os
           import psycopg
           from psycopg.rows import dict_row
@@ -152,7 +152,7 @@ jobs:
           PY
 
           echo "ORIGIN_HTTP_HOST_TEST:"
-          docker exec "$origin_id" python - <<'PY'
+          docker exec -i "$origin_id" python - <<'PY'
           import urllib.request, urllib.error
           for host in ("axra.co.in", "172.21.0.3"):
               req=urllib.request.Request("http://127.0.0.1:8081/internal/tls/authorize?domain="+host)
