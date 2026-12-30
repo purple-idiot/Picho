@@ -59,51 +59,41 @@ jobs:
           echo "DATABASE_LIFECYCLE_SCAN_BEGIN"
           docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN READ ONLY;
-          CREATE TEMP TABLE lifecycle_scan_results (
-            schema_name text, table_name text, column_name text,
-            state_value text, row_count bigint
-          ) ON COMMIT DROP;
-          DO $scan$
-          DECLARE c record;
-          DECLARE v record;
-          BEGIN
-            FOR c IN
-              SELECT table_schema, table_name, column_name
-              FROM information_schema.columns
-              WHERE table_schema NOT IN ('pg_catalog','information_schema')
-                AND (column_name ILIKE '%status%' OR column_name ILIKE '%state%')
-                AND data_type IN ('text','character varying','character','USER-DEFINED')
-              ORDER BY table_schema, table_name, ordinal_position
-            LOOP
-              BEGIN
-                FOR v IN EXECUTE format(
-                  'SELECT %I::text AS state_value, count(*)::bigint AS row_count FROM %I.%I WHERE %I IS NOT NULL AND lower(%I::text) ~ %L GROUP BY %I::text ORDER BY %I::text',
-                  c.column_name, c.table_schema, c.table_name, c.column_name,
-                  c.column_name,
-                  '(pending|delet|process|fail|dead|queue|retry|suspend|provision|cancel|remov|archive|expir|terminat|disable|inactive|stale|error)',
-                  c.column_name, c.column_name
-                )
-                LOOP
-                  INSERT INTO lifecycle_scan_results VALUES
-                    (c.table_schema,c.table_name,c.column_name,v.state_value,v.row_count);
-                END LOOP;
-              EXCEPTION WHEN OTHERS THEN
-                RAISE NOTICE 'SCAN_COLUMN_ERROR %.%.% %', c.table_schema,c.table_name,c.column_name,SQLSTATE;
-              END;
-            END LOOP;
-          END
-          $scan$;
-          SELECT 'LIFECYCLE_STATE_COUNTS=' || coalesce(json_agg(json_build_object(
-            'schema',schema_name,'table',table_name,'column',column_name,
-            'value',state_value,'count',row_count
-          ) ORDER BY schema_name,table_name,column_name,state_value)::text,'[]')
-          FROM lifecycle_scan_results;
-          SELECT 'MAIL_STATUS_COUNTS=' || coalesce(json_agg(json_build_object(
-            'table',table_name,'column',column_name,'value',state_value,'count',row_count
-          ) ORDER BY table_name,column_name,state_value)::text,'[]')
-          FROM lifecycle_scan_results
-          WHERE table_name ILIKE '%mail%' OR table_name ILIKE '%smtp%' OR table_name ILIKE '%postfix%' OR table_name ILIKE '%dovecot%' OR table_name ILIKE '%roundcube%' OR table_name ILIKE '%rspamd%';
-          ROLLBACK;
+DO $scan$
+DECLARE c record;
+DECLARE v record;
+DECLARE mail_scope boolean;
+BEGIN
+  FOR c IN
+    SELECT table_schema, table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema NOT IN ('pg_catalog','information_schema')
+      AND (column_name ILIKE '%status%' OR column_name ILIKE '%state%')
+      AND data_type IN ('text','character varying','character','USER-DEFINED')
+    ORDER BY table_schema, table_name, ordinal_position
+  LOOP
+    mail_scope := c.table_name ILIKE '%mail%' OR c.table_name ILIKE '%smtp%'
+      OR c.table_name ILIKE '%postfix%' OR c.table_name ILIKE '%dovecot%'
+      OR c.table_name ILIKE '%roundcube%' OR c.table_name ILIKE '%rspamd%';
+    BEGIN
+      FOR v IN EXECUTE format(
+        'SELECT %I::text AS state_value, count(*)::bigint AS row_count FROM %I.%I WHERE %I IS NOT NULL AND lower(%I::text) ~ %L GROUP BY %I::text ORDER BY %I::text',
+        c.column_name, c.table_schema, c.table_name, c.column_name,
+        c.column_name,
+        '(pending|delet|process|fail|dead|queue|retry|suspend|provision|cancel|remov|archive|expir|terminat|disable|inactive|stale|error)',
+        c.column_name, c.column_name
+      )
+      LOOP
+        RAISE NOTICE 'LIFECYCLE_STATE|%|%.%.%|%|%', CASE WHEN mail_scope THEN 'MAIL' ELSE 'ALL' END,
+          c.table_schema,c.table_name,c.column_name,v.state_value,v.row_count;
+      END LOOP;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE NOTICE 'SCAN_COLUMN_ERROR|%.%.%|%', c.table_schema,c.table_name,c.column_name,SQLSTATE;
+    END;
+  END LOOP;
+END
+$scan$;
+ROLLBACK;
           SQL
           echo "DATABASE_LIFECYCLE_SCAN_END"
           REMOTE
