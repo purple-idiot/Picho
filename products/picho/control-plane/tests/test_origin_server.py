@@ -13,6 +13,9 @@ class SiteSuspensionOriginTests(unittest.TestCase):
         with patch("app.origin_server._connect", return_value=connection):
             self.assertIsNone(resolve_site("www.example.test"))
         query = cursor.execute.call_args.args[0]
+        self.assertIn("FROM picho.picho_domains d", query)
+        self.assertIn("JOIN picho.picho_sites s", query)
+        self.assertIn("JOIN picho.picho_site_releases r", query)
         self.assertIn("s.status='active'", query)
         self.assertIn("d.status='verified'", query)
 
