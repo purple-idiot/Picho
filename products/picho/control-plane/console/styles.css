@@ -84,3 +84,6 @@ body.picho-auth-screen{background:#0d1017;color:#edf1f8;min-height:100vh}
   .nav-item { padding:8px 9px; }
   .icon-btn { display:none; }
 }
+
+/* Keep long API feedback readable without covering page content. */
+.toast{max-width:min(680px,calc(100vw - 48px));white-space:normal;line-height:1.5;overflow-wrap:anywhere;z-index:1000}
