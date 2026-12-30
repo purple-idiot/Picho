@@ -97,6 +97,27 @@ jobs:
             AND ccu.table_schema='public' AND ccu.table_name='picho_domain_connections';
           SELECT 'AXRA_DOMAIN_ROWS=' || count(*) FROM picho_domains WHERE lower(hostname)='axra.co.in';
           SELECT 'AXRA_MAIL_DOMAIN_ROWS=' || count(*) FROM picho_mail_domains WHERE lower(domain_name)='axra.co.in';
+          SELECT 'TARGET_MAIL_DOMAIN=' || coalesce(json_agg(json_build_object(
+            'id',id,'domain_name',domain_name,'status',status,'updated_at',updated_at
+          ))::text,'[]')
+          FROM picho_mail_domains
+          WHERE id='6801f280-015a-4664-bf7e-cbc63c27f67c';
+          SELECT 'TARGET_MAILBOXES=' || coalesce(json_agg(json_build_object(
+            'id',id,'domain_id',domain_id,'local_part',local_part,'status',status,'updated_at',updated_at
+          ))::text,'[]')
+          FROM picho_mailboxes
+          WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c';
+          SELECT 'TARGET_MAIL_PROVISIONING_JOBS=' || coalesce(json_agg(json_build_object(
+            'id',id,'action',action,'resource_id',resource_id,'status',status,
+            'attempts',attempts,'last_error_code',last_error_code,
+            'created_at',created_at,'updated_at',updated_at,'completed_at',completed_at
+          ) ORDER BY created_at)::text,'[]')
+          FROM picho_mail_provisioning_jobs
+          WHERE resource_id='6801f280-015a-4664-bf7e-cbc63c'
+             OR resource_id IN (
+               SELECT id FROM picho_mailboxes
+               WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c'
+             );
           SELECT 'AXRA_BREVO_ROWS=' || count(*) FROM picho_brevo_sender_domains WHERE lower(provider_domain_name)='axra.co.in';
           SELECT 'AXRA_CUSTOMER_ROWS=' || count(*) FROM picho_customers WHERE lower(email)='axra-mail-test@picho.invalid';
           SELECT 'AXRA_TENANT_ROWS=' || count(*) FROM picho_tenants WHERE lower(slug)='axra-mail-test';
