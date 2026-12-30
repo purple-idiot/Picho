@@ -1,0 +1,88 @@
+name: Picho — Diagnose mail domain reappearance
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/DIAGNOSE-MAIL-DOMAIN-REAPPEARANCE"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-diagnose-mail-domain-reappearance
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Read live mail and hosting domain state
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          port="${VM_PORT:-22}"
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          test -n "$db_id"
+          docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off' <<'SQL'
+          SELECT 'MAIL_DOMAIN_ROWS' AS section;
+          SELECT md.id, md.domain_name, md.status, md.tenant_id, t.name AS tenant_name,
+                 md.dns_status, md.dkim_status, md.created_at, md.updated_at
+          FROM picho.picho_mail_domains md
+          LEFT JOIN picho.picho_tenants t ON t.id=md.tenant_id
+          ORDER BY md.created_at DESC;
+
+          SELECT 'ACTIVE_DOMAIN_CONNECTIONS' AS section;
+          SELECT dc.id, dc.hostname, dc.status, dc.tenant_id, t.name AS tenant_name,
+                 dc.created_at, dc.updated_at
+          FROM picho.picho_domain_connections dc
+          LEFT JOIN picho.picho_tenants t ON t.id=dc.tenant_id
+          WHERE dc.status='active'
+          ORDER BY dc.hostname;
+
+          SELECT 'VERIFIED_HOSTING_DOMAINS' AS section;
+          SELECT d.id, d.hostname, d.status, d.tenant_id, t.name AS tenant_name,
+                 d.created_at, d.updated_at
+          FROM picho.picho_domains d
+          LEFT JOIN picho.picho_tenants t ON t.id=d.tenant_id
+          WHERE d.status='verified'
+          ORDER BY d.hostname;
+
+          SELECT 'MAIL_TABLE_COUNTS' AS section;
+          SELECT
+            (SELECT count(*) FROM picho.picho_mail_domains) AS mail_domains,
+            (SELECT count(*) FROM picho.picho_mail_provisioning_jobs) AS provisioning_jobs,
+            (SELECT count(*) FROM picho.picho_mail_ops_alerts) AS mail_ops_alerts;
+          SQL
+          REMOTE
