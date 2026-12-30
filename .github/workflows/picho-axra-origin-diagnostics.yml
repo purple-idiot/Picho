@@ -137,13 +137,19 @@ jobs:
                   with conn.cursor() as cur:
                       cur.execute("SELECT current_user, current_database(), inet_server_addr()::text")
                       print("ORIGIN_DB_LOGIN=ok " + str(cur.fetchone()))
-                      cur.execute("""SELECT count(*) FROM picho_domains d
-                          JOIN picho_sites s ON s.id=d.site_id
-                          JOIN picho_site_releases r ON r.id=s.published_release_id
-                          WHERE d.hostname='axra.co.in' AND d.status='verified'
-                            AND s.status='active' AND r.publish_status='published'
-                            AND d.tenant_id=s.tenant_id""")
-                      print("ORIGIN_AXRA_RESOLUTION_QUERY=ok count=" + str(cur.fetchone()["count"]))
+                      cur.execute("""SELECT table_schema, table_name
+                          FROM information_schema.tables
+                          WHERE table_type='BASE TABLE'
+                            AND table_schema NOT IN ('pg_catalog','information_schema')
+                          ORDER BY table_schema, table_name""")
+                      print("ORIGIN_DB_TABLES=" + str(cur.fetchall()))
+                      cur.execute("""SELECT table_schema, table_name, column_name, data_type
+                          FROM information_schema.columns
+                          WHERE table_schema NOT IN ('pg_catalog','information_schema')
+                            AND (table_name ILIKE '%domain%' OR table_name ILIKE '%site%')
+                          ORDER BY table_schema, table_name, ordinal_position""")
+                      print("ORIGIN_DOMAIN_SITE_COLUMNS=" + str(cur.fetchall()))
+                      print("ORIGIN_AXRA_RESOLUTION_QUERY=not_run_schema_discovery_only")
           except Exception as exc:
               print("ORIGIN_DB_LOGIN=failed")
               print("ORIGIN_DB_ERROR_TYPE=" + type(exc).__name__)
