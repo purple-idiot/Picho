@@ -93,6 +93,36 @@ jobs:
             END LOOP;
           END
           $scan$;
+          DO $detail$
+          DECLARE c record;
+          DECLARE r record;
+          BEGIN
+            FOR c IN
+              SELECT table_schema, table_name, column_name
+              FROM information_schema.columns
+              WHERE table_schema NOT IN ('pg_catalog','information_schema')
+                AND table_name ILIKE ANY (ARRAY['%mail%','%smtp%','%postfix%','%dovecot%','%roundcube%','%rspamd%'])
+                AND (column_name ILIKE '%status%' OR column_name ILIKE '%state%')
+                AND data_type IN ('text','character varying','character','USER-DEFINED')
+              ORDER BY table_schema, table_name, ordinal_position
+            LOOP
+              FOR r IN EXECUTE format(
+                'SELECT jsonb_object_agg(j.key,j.value)::text AS row_data
+                 FROM %I.%I t
+                 CROSS JOIN LATERAL jsonb_each(to_jsonb(t)) j
+                 WHERE lower(t.%I::text) ~ %L
+                   AND j.key ~ %L
+                 GROUP BY t.ctid',
+                c.table_schema,c.table_name,c.column_name,
+                '(pending|delet|process|fail|dead|queue|retry|suspend|provision|cancel|remov|archive|expir|terminat|disable|inactive|stale|error)',
+                '(^id$|tenant|domain|status|state|created|updated|error|reason|attempt|job_type|operation|mailbox|provider|lease|next_run|completed|deleted)'
+              )
+              LOOP
+                RAISE NOTICE 'MAIL_ROW|%.%.%|%',c.table_schema,c.table_name,c.column_name,r.row_data;
+              END LOOP;
+            END LOOP;
+          END
+          $detail$;
           ROLLBACK;
           SQL
           echo "DATABASE_LIFECYCLE_SCAN_END"
