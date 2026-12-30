@@ -670,22 +670,26 @@ def main() -> int:
                             (ns_connection_response.json()["id"],),
                         )
                 customer.locator('button[data-page="mail"]').click()
-                customer.locator("#mail-domain").wait_for()
-                ns_option = customer.locator("#mail-domain option").filter(has_text=mail_domain)
+                customer.locator("#mail-workspace-domain").wait_for()
+                ns_option = customer.locator("#mail-workspace-domain option").filter(has_text=mail_domain)
                 if ns_option.count() != 1:
                     raise AssertionError("Active NS-managed domain was not present exactly once in the Mail activation dropdown")
-                if customer.locator("#mail-domain option").filter(has_text=txt_connection_domain).count():
+                if customer.locator("#mail-workspace-domain option").filter(has_text=txt_connection_domain).count():
                     raise AssertionError("TXT-managed domain was incorrectly offered for Mail activation")
-                if customer.locator("#mail-domain option").filter(has_text=test_domain).count():
+                if customer.locator("#mail-workspace-domain option").filter(has_text=test_domain).count():
                     raise AssertionError("Website-verified domain without NS management was incorrectly offered for Mail activation")
-                # Keep provider integrations isolated in browser acceptance: the domain
-                # activation POST remains real, while DKIM/Brevo provider calls are
-                # deterministic and cannot write to external DNS or Brevo accounts.
+                # Keep provider integrations isolated in browser acceptance: all provider
+                # and Cloudflare DNS publication calls are deterministic and cannot write
+                # to external customer DNS or Brevo accounts.
                 dkim_calls = []
+                dns_calls = []
                 brevo_calls = []
                 def mock_dkim(route):
                     dkim_calls.append(route.request.method)
                     route.fulfill(status=200, json={"status": "prepared"})
+                def mock_dns(route):
+                    dns_calls.append(route.request.method)
+                    route.fulfill(status=200, json={"status": "published"})
                 def mock_brevo(route):
                     brevo_calls.append(route.request.method)
                     route.fulfill(status=200, json={
@@ -693,24 +697,31 @@ def main() -> int:
                         "records": {"publication": []},
                     })
                 customer.route("**/api/v1/customer/mail/domains/*/dkim", mock_dkim)
+                customer.route("**/api/v1/customer/mail/domains/*/dns/propagate", mock_dns)
                 customer.route("**/api/v1/customer/mail/domains/*/brevo/register", mock_brevo)
-                customer.locator("#mail-domain").select_option(label=mail_domain)
+                customer.locator("#mail-workspace-domain").select_option(label=mail_domain)
                 with customer.expect_response(
                     lambda response: response.url.endswith("/api/v1/customer/mail/domains")
                     and response.request.method == "GET",
                     timeout=10000,
                 ) as delayed_mail_refresh:
-                    customer.locator("#mail-domain-form button[type=submit]").click()
+                    customer.locator("#mail-workspace-activate").click()
                     customer.locator("#toast").get_by_text(
-                        "Brevo registered; provider TXT and DMARC publication: prepared.",
+                        "Domain activated. DKIM key prepared. Cloudflare mail baseline: published. Brevo sender records: prepared.",
                         exact=False,
                     ).wait_for(timeout=15000)
-                    if dkim_calls != ["POST"] or brevo_calls != ["POST"]:
+                    if dkim_calls != ["POST"] or dns_calls != ["POST"] or brevo_calls != ["POST"]:
                         raise AssertionError(
-                            "Mail activation did not call DKIM and Brevo exactly once: "
-                            f"dkim={dkim_calls!r}, brevo={brevo_calls!r}"
+                            "Mail activation did not call DKIM, Cloudflare DNS publication and Brevo exactly once: "
+                            f"dkim={dkim_calls!r}, dns={dns_calls!r}, brevo={brevo_calls!r}"
                         )
                     customer.locator('button[data-page="deployments"]').click()
+                    customer.locator("#picho-deployment-form").wait_for()
+                    customer.locator("#picho-project-name").wait_for()
+                delayed_mail_refresh.value
+                customer.locator("#picho-project-name").wait_for()
+                customer.locator("#mail-workspace-domain").wait_for(state="detached")
+                customer.locator('button[data-page="deployments"]').click()
                     customer.locator("#picho-deployment-form").wait_for()
                     customer.locator("#picho-project-name").wait_for()
                 delayed_mail_refresh.value
