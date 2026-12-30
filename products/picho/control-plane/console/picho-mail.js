@@ -41,13 +41,13 @@
         boxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"": "pending")+'">'+esc(b.status)+'</span></td><td><button class="btn" data-mail-password="'+esc(b.id)+'">Password</button> <button class="btn" data-mail-quota="'+esc(b.id)+'">Quota</button> '+(b.status==="active"?'<button class="btn" data-mail-suspend="'+esc(b.id)+'">Suspend</button>':b.status==="suspended"?'<button class="btn" data-mail-reactivate="'+esc(b.id)+'">Reactivate</button>':'')+' <button class="btn" data-mail-delete="'+esc(b.id)+'">Delete</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No mailboxes</h3><p>Once a domain is verified and mail provisioning is available, create your first mailbox.</p></div>';
       const aliasRows=aliases.length?'<div class="table-wrap"><table><thead><tr><th>ALIAS</th><th>DESTINATION</th><th>STATUS</th></tr></thead><tbody>'+aliases.map(a=>'<tr><td>'+esc(a.local_part+"@"+a.domain_name)+'</td><td>'+esc(a.destination)+'</td><td>'+esc(a.status)+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No aliases created.</p></div>';
       const domainPicker=verifiedHostingDomains.length
-        ? '<div class="panel mail-domain-picker"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">Select the domain you want to manage in Email.</div></div></div><div class="field" style="padding:0 18px 18px"><label for="mail-workspace-domain">Verified domain</label><select id="mail-workspace-domain" required><option value="">Select a verified domain</option>'+hostingDomainOptions+'</select></div></div>'
+        ? '<div class="panel mail-domain-picker"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">Select the domain you want to activate for Email.</div></div></div><div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="mail-workspace-domain">Verified domain</label><select id="mail-workspace-domain" required><option value="">Select a verified domain</option>'+hostingDomainOptions+'</select></div><button class="btn primary" id="mail-workspace-activate" type="button">Activate</button></div></div>'
         : '<div class="panel mail-domain-picker"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">No verified NS-managed domains are available yet.</div></div></div><div class="notice">Verify a domain in Hosting → Domains. It will appear here automatically.</div></div>';
       host.innerHTML=
         domainPicker+
         '<div class="notice"><b>Picho Mail setup:</b> Domain verification and mailbox records are available. Actual SMTP/IMAP service activation depends on the platform mail-server adapter being configured.</div>'+
-        panel("Activate mail domain","Choose a hosting domain verified through Picho nameserver (NS) management, then activate it for Mail.",
-          '<form id="mail-domain-form" class="form-row"><div class="field"><label for="mail-domain">Verified NS domain</label><select id="mail-domain" required><option value="">Choose a verified NS domain</option>'+hostingDomainOptions+'</select></div><button class="btn primary" type="submit" style="align-self:end" '+(verifiedHostingDomains.length?"":"disabled")+'>Activate</button></form>'+(verifiedHostingDomains.length?"":'<div class="notice">No active NS-verified hosting domains are available. Complete NS verification in Hosting → Domains first.</div>')+domainRows+'<div id="mail-dns-output" class="notice" hidden></div>')+
+        panel("Mail domains","Domains already activated for Email.",
+          domainRows+'<div id="mail-dns-output" class="notice" hidden></div>')+
         panel("Mailboxes","Create and manage tenant mailboxes.",
           '<form id="mailbox-form" class="form-row" style="flex-wrap:wrap"><div class="field"><label for="mailbox-domain">Verified domain</label><select id="mailbox-domain" required><option value="">Choose domain</option>'+domainOptions+'</select></div>'+field("Mailbox name","mailbox-local","text","info")+field("Initial password","mailbox-password","password","14+ characters")+'<div class="field"><label for="mailbox-quota">Quota</label><select id="mailbox-quota"><option value="1073741824">1 GB</option><option value="5368709120">5 GB</option><option value="10737418240">10 GB</option></select></div><button class="btn primary" type="submit" style="align-self:end">Create mailbox</button></form>'+boxRows)+
         panel("Email aliases","Forward an address on your domain to an existing destination.",
@@ -102,6 +102,28 @@
   meta.mail=["Email","Manage hosted mail domains, mailboxes and aliases."];
   const prior=window.renderPage;
   window.renderPage=function(){prior();if(state.page==="mail")renderMail();else mailRenderSequence+=1;};
+  document.addEventListener("click",async e=>{
+    const activate=e.target.closest("#mail-workspace-activate");
+    if(!activate)return;
+    const picker=document.getElementById("mail-workspace-domain");
+    const domainName=picker?.value;
+    if(!domainName){notify("Choose a verified domain first.",true);return;}
+    activate.disabled=true;
+    activate.textContent="Activating…";
+    try{
+      const activated=await api("/api/v1/customer/mail/domains",{method:"POST",body:JSON.stringify({domain_name:domainName})});
+      const domainId=encodeURIComponent(activated.id);
+      const dkim=await api("/api/v1/customer/mail/domains/"+domainId+"/dkim",{method:"POST"});
+      let brevo=null;
+      try{brevo=await api("/api/v1/customer/mail/domains/"+domainId+"/brevo/register",{method:"POST"});}
+      catch(err){notify("Domain activated; DKIM prepared. Brevo/DNS setup needs attention: "+err.message,true);renderMail();return;}
+      const published=brevo.dns_publication_status==="prepared";
+      const dmarc=Array.isArray(brevo.records?.publication)?brevo.records.publication.find(x=>x.name==="_dmarc."+domainName):null;
+      const details="Domain activated. DKIM key "+(dkim.status||"prepared")+". Brevo registered; provider TXT and DMARC publication: "+brevo.dns_publication_status+"."+(published?"":" Review DNS conflicts before proceeding.")+(dmarc?.publication_status?" DMARC: "+dmarc.publication_status+".":"");
+      notify(details,brevo.dns_publication_status==="conflict");
+      renderMail();
+    }catch(err){notify(err.message,true);activate.disabled=false;activate.textContent="Activate";}
+  });
   document.addEventListener("submit",async e=>{
     const f=e.target;
     try{
