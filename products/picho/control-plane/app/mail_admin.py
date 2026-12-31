@@ -183,11 +183,16 @@ def domains(who=Depends(customer)):
     with connect() as db:
         with db.cursor() as c:
             c.execute(
-                """SELECT id,domain_name,status,dns_status,dns_checked_at,
-                          dkim_status,created_at,updated_at
-                   FROM picho_mail_domains
-                   WHERE tenant_id=%s
-                   ORDER BY created_at DESC""",
+                """SELECT m.id,m.domain_name,m.status,m.dns_status,m.dns_checked_at,
+                          m.dkim_status,m.dns_initial_propagated,
+                          COALESCE(b.registration_status,'not_registered') AS registration_status,
+                          COALESCE(b.dns_publication_status,'not_started') AS dns_publication_status,
+                          m.created_at,m.updated_at
+                   FROM picho_mail_domains m
+                   LEFT JOIN picho_brevo_sender_domains b
+                     ON b.tenant_id=m.tenant_id AND b.mail_domain_id=m.id
+                   WHERE m.tenant_id=%s
+                   ORDER BY m.created_at DESC""",
                 (who["tenant_id"],),
             )
             return [record(x) for x in c.fetchall()]
@@ -198,11 +203,22 @@ def add_mailbox(domain_id:UUID,req:MailboxIn,who=Depends(customer)):
     if not LOCAL.fullmatch(local): raise HTTPException(422,"invalid_mailbox_local_part")
     with connect() as db:
         with db.cursor() as c:
-            c.execute("SELECT id,status,dns_status FROM picho_mail_domains WHERE id=%s AND tenant_id=%s FOR UPDATE",(domain_id,who["tenant_id"]))
+            c.execute(
+                """SELECT m.id,m.status,m.dns_status,
+                          COALESCE(b.registration_status,'not_registered') AS registration_status,
+                          COALESCE(b.dns_publication_status,'not_started') AS dns_publication_status
+                   FROM picho_mail_domains m
+                   LEFT JOIN picho_brevo_sender_domains b
+                     ON b.tenant_id=m.tenant_id AND b.mail_domain_id=m.id
+                   WHERE m.id=%s AND m.tenant_id=%s FOR UPDATE OF m""",
+                (domain_id,who["tenant_id"]),
+            )
             domain=c.fetchone()
             if not domain: raise HTTPException(404,"mail_domain_not_found")
             if domain["status"] not in ("verified","active"): raise HTTPException(409,"mail_domain_not_ready")
             if domain["dns_status"]!="verified": raise HTTPException(409,"mail_domain_dns_not_ready")
+            if domain["registration_status"]!="registered": raise HTTPException(409,"mail_domain_brevo_not_registered")
+            if domain["dns_publication_status"]!="prepared": raise HTTPException(409,"mail_domain_brevo_dns_not_published")
             c.execute("SELECT 1 FROM picho_mail_aliases WHERE domain_id=%s AND local_part=%s",(domain_id,local))
             if c.fetchone(): raise HTTPException(409,"mail_address_already_exists")
             try:
