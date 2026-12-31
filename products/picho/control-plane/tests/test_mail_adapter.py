@@ -125,6 +125,28 @@ class MailAdapterTests(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertNotIn("sales@example.test", (self.maps / "virtual_aliases").read_text())
 
+    def test_domain_delete_removes_only_that_domains_dkim_key_and_maps(self):
+        domain_id = "00000000-0000-0000-0000-000000000004"
+        for index, domain in enumerate(("alpha.example.test", "beta.example.test"), start=1):
+            result = self.request(
+                "POST",
+                f"/v1/domains/00000000-0000-0000-0000-{index:012d}/dkim",
+                {"domain_name": domain, "selector": "picho",
+                 "private_key_pem": "-----BEGIN PRIVATE KEY-----\\nkey-data\\n-----END PRIVATE KEY-----"},
+                f"picho-mail:test:dkim-clean-{index}",
+            )
+            self.assertEqual(result.status_code, 200, result.text)
+        deleted = self.request(
+            "DELETE", f"/v1/domains/{domain_id}",
+            {"domain_name": "alpha.example.test", "selector": "picho"},
+            "picho-mail:test:dkim-domain-delete",
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertFalse((self.dkim / "alpha.example.test.picho.key").exists())
+        self.assertTrue((self.dkim / "beta.example.test.picho.key").exists())
+        self.assertNotIn("alpha.example.test", (self.dkim / "selector.map").read_text())
+        self.assertIn("beta.example.test picho", (self.dkim / "selector.map").read_text())
+
     def test_dkim_maps_preserve_multiple_customer_domains(self):
         for index, domain in enumerate(("alpha.example.test", "beta.example.test"), start=1):
             result = self.request(
