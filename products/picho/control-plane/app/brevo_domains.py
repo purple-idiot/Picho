@@ -465,8 +465,11 @@ def publish_brevo_sender_domain_dns(domain_id: UUID, tenant_id: str, actor: str)
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT id,dns_records FROM picho_brevo_sender_domains
-                   WHERE tenant_id=%s AND mail_domain_id=%s FOR UPDATE""",
+                """SELECT b.id,b.dns_records,m.domain_name,m.dkim_selector,
+                          m.dkim_public_key,m.spf_record
+                   FROM picho_brevo_sender_domains b
+                   JOIN picho_mail_domains m ON m.id=b.mail_domain_id AND m.tenant_id=b.tenant_id
+                   WHERE b.tenant_id=%s AND b.mail_domain_id=%s FOR UPDATE OF b""",
                 (tenant_id, str(domain_id)),
             )
             saved = cur.fetchone()
@@ -478,6 +481,32 @@ def publish_brevo_sender_domain_dns(domain_id: UUID, tenant_id: str, actor: str)
                 raise HTTPException(409, "brevo_dns_records_not_available")
 
             status, publication = _prepare_dns_serialized(context, records)
+            domain_name = str(saved["domain_name"]).rstrip(".").lower()
+            mail_host = os.getenv("PICHO_MAIL_HOSTNAME", "").strip().rstrip(".").lower()
+            if not mail_host or not saved.get("spf_record") or not saved.get("dkim_selector") or not saved.get("dkim_public_key"):
+                raise HTTPException(409, "picho_mail_dns_baseline_not_ready")
+            # One complete JSON plan represents the Picho baseline plus Brevo
+            # records. Cloudflare's API applies records individually; baseline
+            # records were already published by the preceding activation step.
+            cloudflare_records = [
+                {"type": "MX", "name": domain_name, "content": mail_host + ".", "priority": 10, "proxied": False},
+                {"type": "TXT", "name": domain_name, "content": saved["spf_record"], "proxied": False},
+                {"type": "TXT", "name": saved["dkim_selector"] + "._domainkey." + domain_name,
+                 "content": "v=DKIM1; k=rsa; p=" + saved["dkim_public_key"], "proxied": False},
+            ]
+            cloudflare_records.extend(
+                {"type": item["type"], "name": item["name"], "content": item["value"], "proxied": False}
+                for item in records if item["name"] != "_dmarc." + domain_name
+            )
+            dmarc_publication = next(
+                (item for item in publication if item.get("name") == "_dmarc." + domain_name),
+                None,
+            )
+            if dmarc_publication and dmarc_publication.get("value"):
+                cloudflare_records.append({
+                    "type": "TXT", "name": dmarc_publication["name"],
+                    "content": dmarc_publication["value"], "proxied": False,
+                })
             cur.execute(
                 """UPDATE picho_brevo_sender_domains
                    SET dns_publication_status=%s,
@@ -503,11 +532,9 @@ def publish_brevo_sender_domain_dns(domain_id: UUID, tenant_id: str, actor: str)
         "domain": context["domain_name"],
         "dns_publication_status": updated["dns_publication_status"],
         "cloudflare_payload": {
+            "domain": context["domain_name"],
             "zone_id": context["provider_zone_id"],
-            "records": [
-                {"type": item["type"], "name": item["name"], "content": item["value"], "proxied": False}
-                for item in records
-            ],
+            "records": cloudflare_records,
         },
         "publication": publication,
         "message": "Brevo records were submitted additively. Existing or conflicting customer DNS records were not overwritten.",
