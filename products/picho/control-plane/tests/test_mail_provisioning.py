@@ -14,7 +14,7 @@ class MailProvisionerAdapterTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): return False
             def execute(self, query, params): self.query, self.params = query, params
-            def fetchone(self): return {"last_error_code": "mail_provisioner_not_configured"}
+            def fetchone(self): return {"id": "create-job-1", "status": "dead", "last_error_code": "mail_provisioner_not_configured"}
 
         class Database:
             def __enter__(self): return self
@@ -33,7 +33,7 @@ class MailProvisionerAdapterTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): return False
             def execute(self, query, params): self.query, self.params = query, params
-            def fetchone(self): return {"last_error_code": "mail_provisioner_http_503"}
+            def fetchone(self): return {"id": "create-job-1", "status": "dead", "last_error_code": "mail_provisioner_http_503"}
 
         class Database:
             def __enter__(self): return self
