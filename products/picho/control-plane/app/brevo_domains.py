@@ -134,6 +134,7 @@ def _domain_context(domain_id: UUID, tenant_id: str) -> dict[str, Any]:
         with db.cursor() as cur:
             cur.execute(
                 """SELECT m.id AS mail_domain_id,m.tenant_id,m.domain_name,m.status AS mail_status,
+                          m.dns_initial_propagated,
                           d.id AS connection_id,d.connection_type,d.status AS connection_status,
                           d.provider_name,d.provider_zone_id
                    FROM picho_mail_domains m
@@ -428,6 +429,8 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
     _require_ns_managed(context)
+    if context.get("dns_initial_propagated") is not True:
+        raise HTTPException(409, "mail_initial_dns_not_propagated")
     domain_name = context["domain_name"].strip().rstrip(".").lower()
     try:
         provider_response = _register_or_reuse(domain_name)
