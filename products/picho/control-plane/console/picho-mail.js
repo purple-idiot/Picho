@@ -234,17 +234,69 @@
   async function renderFMail(){
     if(state.page!=="f_mail"||state.mode!=="customer")return;
     const host=document.getElementById("f-mail-root");if(!host)return;
-    host.innerHTML='<div class="panel"><div class="empty">Loading verified NS domains…</div></div>';
+    host.innerHTML='<div class="panel"><div class="empty">Loading mail activation…</div></div>';
+    const current=()=>state.page==="f_mail"&&state.mode==="customer"&&document.getElementById("f-mail-root")===host;
     try{
-      const connections=await api("/api/v1/customer/domain-connections");
-      if(state.page!=="f_mail"||state.mode!=="customer")return;
+      const [connections,domains]=await Promise.all([
+        api("/api/v1/customer/domain-connections"),
+        api("/api/v1/customer/mail/domains")
+      ]);
+      if(!current())return;
       const verified=[...new Map(connections.filter(d=>d.status==="active"&&d.connection_type==="ns"&&d.hostname).map(d=>[String(d.hostname).toLowerCase(),String(d.hostname)])).values()].sort((a,b)=>a.localeCompare(b));
-      const options=verified.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
-      host.innerHTML='<div class="panel"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">Only domains verified through NS delegation are eligible for Mail activation.</div></div></div><div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="f-mail-domain">Verified NS domain</label><select id="f-mail-domain" required><option value="">Select a verified domain</option>'+options+'</select></div><button class="btn primary" id="f-mail-activate" type="button" disabled>Activate</button></div>'+(verified.length?'':'<div class="notice">No active NS-verified domains are available. Verify a domain using NS delegation in Hosting → Domains.</div>')+'</div>';
-      const select=document.getElementById("f-mail-domain"),button=document.getElementById("f-mail-activate");
-      select?.addEventListener("change",()=>{button.disabled=!select.value;});
-      button?.addEventListener("click",()=>{if(select.value)notify("Selected "+select.value+". Mail activation workflow is the next implementation step.");});
-    }catch(err){host.innerHTML='<div class="notice">Could not load verified NS domains: '+esc(err.message)+'</div>';}
+      const enrolled=new Set(domains.filter(d=>d.status!=="deleted").map(d=>String(d.domain_name).toLowerCase()));
+      const available=verified.filter(d=>!enrolled.has(d.toLowerCase()));
+      const options=available.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
+      const statusLabel=d=>{
+        if(d.status==="deleting")return "Deleting";
+        if(d.registration_status==="registered"&&d.verified&&d.authenticated)return "Active";
+        return "Pending";
+      };
+      const dnsLabel=d=>{
+        if(d.dns_publication_status==="prepared")return "Published · awaiting verification";
+        if(d.dns_publication_status==="conflict")return "Conflict · review required";
+        if(d.dns_publication_status==="unavailable")return "Unavailable";
+        return "Pending";
+      };
+      const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
+        domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+
+          (d.status==="deleting"?'Deletion in progress':'<button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
+          '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
+      host.innerHTML=
+        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will create its mail-domain records and prepare its Brevo sender-domain registration.</div></div></div>'+
+        '<div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="f-mail-domain">Verified NS domain</label><select id="f-mail-domain" required><option value="">Select a verified domain</option>'+options+'</select></div><button class="btn primary" id="f-mail-activate" type="button" disabled>Activate</button></div>'+
+        (verified.length?'': '<div class="notice">No active NS-verified domains are available. Verify a domain using NS delegation in Hosting → Domains.</div>')+
+        (available.length?'':'<div class="notice">All eligible NS-verified domains are already enrolled in Mail.</div>')+'</div>'+
+        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mail domains</div><div class="panel-sub">Mail and DNS readiness for each activated domain.</div></div></div>'+rows+'<div id="f-mail-feedback" class="notice" hidden></div></div>';
+      const select=document.getElementById("f-mail-domain"),activate=document.getElementById("f-mail-activate");
+      select?.addEventListener("change",()=>{activate.disabled=!select.value;});
+      activate?.addEventListener("click",async()=>{
+        const domain=select?.value;if(!domain)return;
+        activate.disabled=true;activate.textContent="Activating…";
+        try{
+          const created=await api("/api/v1/customer/mail/domains",{method:"POST",body:JSON.stringify({domain_name:domain})});
+          let message="Mail domain record created.";
+          try{
+            await api("/api/v1/customer/mail/domains/"+encodeURIComponent(created.id)+"/brevo/register",{method:"POST"});
+            message="Mail domain created and Brevo registration prepared. DNS is pending until its records are published and verified.";
+          }catch(err){message="Mail domain created. Brevo registration needs attention: "+err.message;}
+          notify(message);await renderFMail();
+        }catch(err){notify("Activation failed: "+err.message,true);activate.disabled=false;activate.textContent="Activate";}
+      });
+      host.querySelectorAll("[data-f-mail-refresh]").forEach(button=>button.addEventListener("click",async()=>{
+        const id=button.getAttribute("data-f-mail-refresh");button.disabled=true;button.textContent="Checking…";
+        try{
+          await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id)+"/brevo/refresh",{method:"POST"});
+          notify("Brevo status refreshed. DNS records were not changed.");await renderFMail();
+        }catch(err){notify("Status refresh failed: "+err.message,true);button.disabled=false;button.textContent="Refresh";}
+      }));
+      host.querySelectorAll("[data-f-mail-delete]").forEach(button=>button.addEventListener("click",async()=>{
+        const id=button.getAttribute("data-f-mail-delete");
+        if(!confirm("Delete this mail-domain setup? This queues removal of its mail resources and only DNS records Picho recorded as created."))return;
+        button.disabled=true;button.textContent="Deleting…";
+        try{await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id),{method:"DELETE"});notify("Mail-domain deletion queued.");await renderFMail();}
+        catch(err){notify("Delete request failed: "+err.message,true);button.disabled=false;button.textContent="Delete";}
+      }));
+    }catch(err){if(current())host.innerHTML='<div class="notice">Could not load mail activation: '+esc(err.message)+'</div>';}
   }
   window.renderFMail=renderFMail;
 })();
