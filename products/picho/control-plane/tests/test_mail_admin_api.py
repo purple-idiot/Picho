@@ -140,6 +140,48 @@ class MailApiBoundaryTests(unittest.TestCase):
         self.assertIn("picho_domain_connections", connection.cursor_value.queries[0])
         self.assertIn("picho_mail_domains", connection.cursor_value.queries[1])
 
+    @patch("app.mail_admin.enqueue_provisioning")
+    @patch("app.mail_admin.audit")
+    @patch("app.mail_admin.connect")
+    def test_repeated_domain_delete_requeues_already_deleting_mailboxes(self, connect, audit, enqueue):
+        domain_id = uuid4()
+        deleting_mailbox = uuid4()
+        pending_mailbox = uuid4()
+
+        class Cursor:
+            def __init__(self):
+                self.calls = []
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params):
+                self.calls.append((query, params))
+            def fetchone(self):
+                return {"id": domain_id, "domain_name": "axra.co.in", "status": "deleting"}
+            def fetchall(self):
+                return [{"id": deleting_mailbox}, {"id": pending_mailbox}]
+
+        class Connection:
+            def __init__(self): self.cursor_value = Cursor()
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return self.cursor_value
+
+        connection = Connection()
+        connect.return_value = connection
+        response = self.client.delete(
+            f"/api/v1/customer/mail/domains/{domain_id}", headers=self.customer_headers
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertTrue(response.json()["resumed"])
+        self.assertEqual(response.json()["mailboxes_queued"], 2)
+        queued = [(call.args[2], call.args[3], call.args[5]) for call in enqueue.call_args_list]
+        self.assertEqual([item[0] for item in queued], ["mailbox_delete", "mailbox_delete", "domain_delete"])
+        self.assertEqual([item[1] for item in queued[:2]], [deleting_mailbox, pending_mailbox])
+        self.assertTrue(all(call.kwargs.get("retry_dead") for call in enqueue.call_args_list))
+        self.assertEqual(audit.call_count, 0)
+        sql = "\\n".join(query for query, _ in connection.cursor_value.calls)
+        self.assertIn("status <> 'deleted'", sql)
+
     @patch("app.mail_admin.connect")
     def test_mail_domain_list_is_read_only_and_does_not_enroll_hosting_domains(self, connect):
         class Cursor:
