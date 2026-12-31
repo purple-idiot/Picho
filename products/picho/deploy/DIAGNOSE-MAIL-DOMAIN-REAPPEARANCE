@@ -12,3 +12,5 @@ Re-run after adding deletion-job detail to diagnostic workflow.
 Execute guarded direct deletion of only stale axra.co.in mail-domain row.
 
 Run guarded axra mail-only delete without database backup, as explicitly requested.
+
+Retry direct no-backup mail-only delete after SSH known_hosts newline fix.
