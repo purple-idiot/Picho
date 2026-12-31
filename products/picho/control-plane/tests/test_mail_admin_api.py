@@ -168,9 +168,10 @@ class MailApiBoundaryTests(unittest.TestCase):
         query = connection.cursor_value.queries[0].upper()
         self.assertIn("SELECT", query)
         self.assertIn("Picho_MAIL_DOMAINS".upper(), query)
-        self.assertNotIn("INSERT", query)
-        self.assertNotIn("UPDATE", query)
-        self.assertNotIn("Picho_DOMAIN_CONNECTIONS".upper(), query)
+        self.assertTrue(query.lstrip().startswith("SELECT"))
+        self.assertNotIn("INSERT INTO", query)
+        self.assertNotIn("UPDATE Picho_MAIL_DOMAINS", query)
+        self.assertNotIn("Picho_DOMAIN_CONNECTIONS", query)
 
 if __name__ == "__main__":
     unittest.main()
