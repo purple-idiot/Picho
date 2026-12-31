@@ -269,7 +269,7 @@
         '<div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="f-mail-domain">Verified NS domain</label><select id="f-mail-domain" required><option value="">Select a verified domain</option>'+options+'</select></div><button class="btn primary" id="f-mail-activate" type="button" disabled>Activate</button></div>'+
         (verified.length?'': '<div class="notice">No active NS-verified domains are available. Verify a domain using NS delegation in Hosting → Domains.</div>')+
         (available.length?'':'<div class="notice">All eligible NS-verified domains are already enrolled in Mail.</div>')+'</div>'+
-        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mail domains</div><div class="panel-sub">Mail and DNS readiness for each activated domain.</div></div></div>'+rows+'<div id="f-mail-feedback" class="notice" hidden></div></div>';
+        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mail domains</div><div class="panel-sub">Mail and DNS readiness for each activated domain.</div></div></div>'+rows+'<div id="f-mail-feedback" class="notice" hidden></div><div id="f-mail-brevo-json" class="notice" hidden></div></div>';
       const select=document.getElementById("f-mail-domain"),activate=document.getElementById("f-mail-activate");
       select?.addEventListener("change",()=>{activate.disabled=!select.value;});
       activate?.addEventListener("click",async()=>{
@@ -277,12 +277,20 @@
         activate.disabled=true;activate.textContent="Activating…";
         try{
           const created=await api("/api/v1/customer/mail/domains",{method:"POST",body:JSON.stringify({domain_name:domain})});
-          let message="Mail domain record created.";
+          let message="Mail domain record created.",brevoRaw=null;
           try{
             await api("/api/v1/customer/mail/domains/"+encodeURIComponent(created.id)+"/brevo/register",{method:"POST"});
-            message="Mail domain created and Brevo registration prepared. DNS is pending until its records are published and verified.";
-          }catch(err){message="Mail domain created. Brevo registration needs attention: "+err.message;}
-          notify(message);await renderFMail();
+            brevoRaw=await api("/api/v1/customer/mail/domains/"+encodeURIComponent(created.id)+"/brevo/raw");
+            message="Mail domain created and Brevo sender-domain details retrieved. Review the JSON below. No Cloudflare DNS records were changed.";
+          }catch(err){message="Mail domain created. Brevo registration or detail retrieval needs attention: "+err.message;}
+          notify(message,!brevoRaw);await renderFMail();
+          if(brevoRaw){
+            const output=document.getElementById("f-mail-brevo-json");
+            if(output){
+              output.hidden=false;
+              output.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><b>Brevo sender-domain response · '+esc(domain)+'</b><span>Read-only · no DNS publication</span></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:560px;overflow:auto;padding:12px;border-radius:8px;background:var(--surface-muted,#f3f4f6)">'+esc(JSON.stringify(brevoRaw,null,2))+'</pre>';
+            }
+          }
         }catch(err){notify("Activation failed: "+err.message,true);activate.disabled=false;activate.textContent="Activate";}
       });
       host.querySelectorAll("[data-f-mail-refresh]").forEach(button=>button.addEventListener("click",async()=>{
