@@ -96,6 +96,24 @@ class MailAdapterTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.assertIn("sales@example.test info@example.test", (self.maps / "virtual_aliases").read_text())
 
+    def test_delete_alias_removes_only_the_requested_alias(self):
+        alias_id = "00000000-0000-0000-0000-000000000003"
+        for address, destination, key in (
+            ("sales@example.test", "info@example.test", "picho-mail:test:alias-a"),
+            ("support@example.test", "info@example.test", "picho-mail:test:alias-b"),
+        ):
+            created = self.request("POST", "/v1/aliases", {
+                "address": address, "destination": destination,
+            }, key)
+            self.assertEqual(created.status_code, 200, created.text)
+        deleted = self.request("DELETE", f"/v1/aliases/{alias_id}",
+                                {"address": "sales@example.test"},
+                                "picho-mail:test:alias-delete")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        contents = (self.maps / "virtual_aliases").read_text()
+        self.assertNotIn("sales@example.test", contents)
+        self.assertIn("support@example.test info@example.test", contents)
+
     def test_delete_mailbox_removes_aliases_pointing_to_it(self):
         mailbox_id = "00000000-0000-0000-0000-000000000002"
         alias = self.request("POST", "/v1/aliases", {
