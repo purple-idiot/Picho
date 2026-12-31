@@ -654,6 +654,12 @@ def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
     return register_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
 
 
+@router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/refresh")
+def customer_refresh_brevo_domain(domain_id: UUID, who=Depends(customer)):
+    """Refresh Brevo sender-domain and DNS status without publishing DNS."""
+    return refresh_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
+
+
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/publish")
 def customer_publish_brevo_domain_dns(domain_id: UUID, who=Depends(customer)):
     return publish_brevo_sender_domain_dns(domain_id, str(who["tenant_id"]), who["sub"])
