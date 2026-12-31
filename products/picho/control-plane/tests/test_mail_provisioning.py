@@ -1,13 +1,50 @@
 import base64, hashlib, hmac, json, os, unittest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from unittest.mock import patch
-from app.mail_provisioning import ACTIONS, adapter_request
+from app.mail_provisioning import ACTIONS, adapter_request, delete_resource_was_never_provisioned
 
 class MailProvisionerAdapterTests(unittest.TestCase):
     def test_every_lifecycle_action_has_an_explicit_adapter_route(self):
         self.assertEqual(set(ACTIONS), {
             "mailbox_create","mailbox_password_change","mailbox_quota_change",
             "mailbox_suspend","mailbox_reactivate","mailbox_delete","alias_create","alias_delete","domain_dkim_configure","domain_delete"})
+
+    def test_delete_is_skipped_when_create_failed_before_adapter_configuration(self):
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): self.query, self.params = query, params
+            def fetchone(self): return {"last_error_code": "mail_provisioner_not_configured"}
+
+        class Database:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        job = {"tenant_id": "tenant-1", "resource_id": "resource-1"}
+        with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL": "",
+                                     "PICHO_MAIL_PROVISIONER_TOKEN": ""}), \
+             patch("app.mail_provisioning.connect", return_value=Database()):
+            self.assertTrue(delete_resource_was_never_provisioned(job, "mailbox_create"))
+            self.assertTrue(delete_resource_was_never_provisioned(job, "alias_create"))
+
+    def test_delete_is_not_skipped_after_create_may_have_reached_adapter(self):
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): self.query, self.params = query, params
+            def fetchone(self): return {"last_error_code": "mail_provisioner_http_503"}
+
+        class Database:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        job = {"tenant_id": "tenant-1", "resource_id": "resource-1"}
+        with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL": "",
+                                     "PICHO_MAIL_PROVISIONER_TOKEN": ""}), \
+             patch("app.mail_provisioning.connect", return_value=Database()):
+            self.assertFalse(delete_resource_was_never_provisioned(job, "mailbox_create"))
 
     def test_adapter_fails_closed_when_not_configured(self):
         with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL":"","PICHO_MAIL_PROVISIONER_TOKEN":""}):
