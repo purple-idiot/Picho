@@ -182,13 +182,35 @@ def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
                 enqueue_provisioning(
                     c, who["tenant_id"], "mailbox_delete", mailbox_id, {}, retry_dead=True
                 )
+            # Keep alias rows until the adapter confirms each alias has been
+            # removed from Postfix. Replay a dead create first (same idempotency
+            # key), then queue its delete so a late create cannot leave an orphan.
             c.execute(
-                "DELETE FROM picho_mail_aliases WHERE domain_id=%s AND tenant_id=%s",
+                """SELECT id,local_part,destination FROM picho_mail_aliases
+                   WHERE domain_id=%s AND tenant_id=%s FOR UPDATE""",
                 (domain_id, who["tenant_id"]),
             )
+            alias_rows = c.fetchall()
+            for alias in alias_rows:
+                address = alias["local_part"].lower() + "@" + domain["domain_name"]
+                alias_payload = {
+                    "tenant_id": str(who["tenant_id"]),
+                    "domain_id": str(domain_id),
+                    "address": address,
+                    "destination": alias["destination"],
+                }
+                enqueue_provisioning(
+                    c, who["tenant_id"], "alias_create", alias["id"],
+                    alias_payload, retry_dead=True
+                )
+                enqueue_provisioning(
+                    c, who["tenant_id"], "alias_delete", alias["id"],
+                    {"address": address}, retry_dead=True
+                )
             if first_request:
                 audit(c, who, "mail_domain_deletion_requested", domain_id,
-                      {"domain_name": domain["domain_name"], "mailboxes_queued": len(mailbox_ids)})
+                      {"domain_name": domain["domain_name"], "mailboxes_queued": len(mailbox_ids),
+                       "aliases_queued": len(alias_rows)})
             enqueue_provisioning(
                 c, who["tenant_id"], "domain_delete", domain_id,
                 {"domain_name": domain["domain_name"]}, retry_dead=True
