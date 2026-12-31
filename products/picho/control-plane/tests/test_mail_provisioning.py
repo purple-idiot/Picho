@@ -7,7 +7,7 @@ class MailProvisionerAdapterTests(unittest.TestCase):
     def test_every_lifecycle_action_has_an_explicit_adapter_route(self):
         self.assertEqual(set(ACTIONS), {
             "mailbox_create","mailbox_password_change","mailbox_quota_change",
-            "mailbox_suspend","mailbox_reactivate","mailbox_delete","alias_create","alias_delete","domain_dkim_configure"})
+            "mailbox_suspend","mailbox_reactivate","mailbox_delete","alias_create","alias_delete","domain_dkim_configure","domain_delete"})
 
     def test_adapter_fails_closed_when_not_configured(self):
         with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL":"","PICHO_MAIL_PROVISIONER_TOKEN":""}):
