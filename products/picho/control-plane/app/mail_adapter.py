@@ -93,6 +93,18 @@ def _write_map(name: str, entries: dict[str, str]) -> None:
             os.unlink(temp_name)
 
 
+def _prune_virtual_domain(domain: str) -> None:
+    """Remove the Postfix virtual-domain entry only after its addresses are gone."""
+    mailbox_addresses = _read_map("virtual_mailboxes")
+    alias_addresses = _read_map("virtual_aliases")
+    suffix = "@" + domain.lower()
+    if any(key.lower().endswith(suffix) for key in mailbox_addresses):
+        return
+    if any(key.lower().endswith(suffix) for key in alias_addresses):
+        return
+    _save_maps({"virtual_domains": {domain.lower(): None}})
+
+
 def _write_dkim_maps(domain: str, selector: str) -> None:
     """Atomically publish selector and key-path maps consumed by Rspamd."""
     DKIM_ROOT.mkdir(parents=True, exist_ok=True)
@@ -238,6 +250,7 @@ def _apply(path: str, payload: dict) -> dict:
         aliases = _read_map("virtual_aliases")
         alias_removals = {key: None for key, value in aliases.items() if value.lower() == email}
         _save_maps({"virtual_mailboxes": {email: None}, "virtual_aliases": alias_removals})
+        _prune_virtual_domain(domain)
         return {"status": "deleted", "email": email}
 
     if path == "/v1/aliases" and payload.get("_method") == "POST":
@@ -254,6 +267,8 @@ def _apply(path: str, payload: dict) -> dict:
         UUID(match.group(1))
         _, _, address = _address(payload.get("address"))
         _save_maps({"virtual_aliases": {address: None}})
+        _, domain, _ = _address(address)
+        _prune_virtual_domain(domain)
         return {"status": "alias_deleted", "address": address}
 
     match = re.fullmatch(r"/v1/domains/([0-9a-fA-F-]{36})/dkim", path)
