@@ -65,7 +65,7 @@ class BrevoDomainTests(unittest.TestCase):
             },
             "provider_extra_field": {"preserved": True},
         }
-        with patch("app.brevo_domains._domain_context", return_value=context), \\
+        with patch("app.brevo_domains._domain_context", return_value=context), \
              patch("app.brevo_domains._domain_config", return_value=raw_provider) as fetch:
             result = customer_brevo_raw_config(domain_id, {"tenant_id": "tenant-1"})
         fetch.assert_called_once_with("example.com")
