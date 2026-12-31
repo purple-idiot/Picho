@@ -79,7 +79,14 @@ jobs:
           WHERE d.status='verified'
           ORDER BY d.hostname;
 
-          SELECT 'MAIL_TABLE_COUNTS' AS section;
+          SELECT 'AXRA_MAIL_DELETE_JOB' AS section;
+SELECT id, action, resource_id, status, attempts, last_error_code,
+       available_at, lease_expires_at, created_at, updated_at, completed_at
+FROM picho.picho_mail_provisioning_jobs
+WHERE tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852'
+ORDER BY created_at DESC;
+
+SELECT 'MAIL_TABLE_COUNTS' AS section;
           SELECT
             (SELECT count(*) FROM picho.picho_mail_domains) AS mail_domains,
             (SELECT count(*) FROM picho.picho_mail_provisioning_jobs) AS provisioning_jobs,
