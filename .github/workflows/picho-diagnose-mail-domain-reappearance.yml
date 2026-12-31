@@ -29,7 +29,7 @@ jobs:
           install -d -m 700 ~/.ssh
           printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-      - name: Back up database and remove only the stale mail-domain row
+      - name: Remove only the stale mail-domain row
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -81,5 +81,4 @@ jobs:
           SELECT 'WEBSITE_CONNECTION_PRESERVED' AS check, count(*) AS rows FROM picho.picho_domain_connections WHERE id='d88112ab-3aa4-451a-989b-0fdcf34b6dcd' AND hostname='axra.co.in' AND status='active';
           SELECT 'VERIFIED_WEBSITE_DOMAIN_PRESERVED' AS check, count(*) AS rows FROM picho.picho_domains WHERE id='ccf031e7-c075-4ca5-91b3-c65d28ef55c3' AND hostname='axra.co.in' AND status='verified';
           SQL
-          echo "BACKUP_FILE=$backup_file"
           REMOTE
