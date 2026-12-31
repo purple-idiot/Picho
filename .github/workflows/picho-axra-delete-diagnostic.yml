@@ -1,0 +1,102 @@
+name: Picho — Axra deletion diagnostics (read only)
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-DELETE-DIAGNOSTIC-REQUEST"
+      - ".github/workflows/picho-axra-delete-diagnostic.yml"
+permissions:
+  contents: read
+concurrency:
+  group: picho-axra-delete-diagnostic
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Read-only exact Axra mail and provider diagnostics
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          api_id="$("${compose[@]}" ps -q api | head -n 1)"
+          test -n "$db_id" && test -n "$api_id"
+          echo "AXRA_DELETE_DB_DETAILS_BEGIN"
+          docker exec -i "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT 'DOMAIN_DETAIL=' || coalesce(json_agg(to_jsonb(m))::text,'[]') FROM picho_mail_domains m WHERE lower(m.domain_name)='axra.co.in';
+          SELECT 'DOMAIN_CONNECTION=' || coalesce(json_agg(json_build_object('id',d.id,'tenant_id',d.tenant_id,'hostname',d.hostname,'connection_type',d.connection_type,'status',d.status,'provider_name',d.provider_name,'provider_zone_id',d.provider_zone_id))::text,'[]') FROM picho_domain_connections d WHERE lower(d.hostname)='axra.co.in';
+          SELECT 'BREVO_LINKAGE=' || coalesce(json_agg(to_jsonb(b))::text,'[]') FROM picho_brevo_sender_domains b JOIN picho_mail_domains m ON m.id=b.mail_domain_id WHERE lower(m.domain_name)='axra.co.in';
+          SELECT 'DELETE_JOBS=' || coalesce(json_agg(to_jsonb(j) ORDER BY j.created_at)::text,'[]') FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains m ON m.id=j.resource_id WHERE lower(m.domain_name)='axra.co.in' AND j.action='domain_delete';
+          SELECT 'MAIL_DNS_OWNERSHIP_LEDGER=' || coalesce(json_agg(json_build_object('domain_id',m.id,'records',m.dns_publication_records))::text,'[]') FROM picho_mail_domains m WHERE lower(m.domain_name)='axra.co.in';
+          SELECT 'BREVO_DNS_OWNERSHIP_LEDGER=' || coalesce(json_agg(json_build_object('sender_domain_id',b.id,'brevo_domain_id',b.brevo_domain_id,'provider_domain_name',b.provider_domain_name,'registration_status',b.registration_status,'dns_publication_status',b.dns_publication_status,'dns_records',b.dns_records))::text,'[]') FROM picho_brevo_sender_domains b JOIN picho_mail_domains m ON m.id=b.mail_domain_id WHERE lower(m.domain_name)='axra.co.in';
+          ROLLBACK;
+          SQL
+          echo "AXRA_DELETE_DB_DETAILS_END"
+          echo "AXRA_PROVIDER_READ_ONLY_BEGIN"
+          "${compose[@]}" exec -T api python - <<'PY'
+          import json, os, urllib.parse, urllib.request, urllib.error
+          domain = "axra.co.in"
+          brevo_key = os.getenv("PICHO_BREVO_API_KEY", "").strip()
+          if not brevo_key:
+              print("BREVO_PROVIDER_CHECK=not_configured")
+          else:
+              url = "https://api.brevo.com/v3/senders/domains/" + urllib.parse.quote(domain, safe="")
+              req = urllib.request.Request(url, headers={"api-key": brevo_key, "Accept": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as response:
+                      data = json.loads(response.read())
+                  print("BREVO_PROVIDER_CHECK=" + json.dumps({"exists": True, "domain": data.get("domain_name") or data.get("domain") or domain, "verified": data.get("verified"), "authenticated": data.get("authenticated")}, sort_keys=True))
+              except urllib.error.HTTPError as exc:
+                  print("BREVO_PROVIDER_CHECK=" + json.dumps({"exists": exc.code != 404, "http_status": exc.code, "not_found": exc.code == 404}, sort_keys=True))
+              except Exception as exc:
+                  print("BREVO_PROVIDER_CHECK_ERROR=" + type(exc).__name__)
+          cf_key = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+          if not cf_key:
+              print("CLOUDFLARE_PROVIDER_CHECK=not_configured")
+          else:
+              headers={"Authorization":"Bearer "+cf_key,"Accept":"application/json"}
+              zone_id=os.getenv("PICHO_CLOUDFLARE_ZONE_ID","").strip()
+              if not zone_id:
+                  print("CLOUDFLARE_PROVIDER_CHECK=zone_id_not_configured")
+              else:
+                  req=urllib.request.Request("https://api.cloudflare.com/client/v4/zones/"+urllib.parse.quote(zone_id,safe=""),headers=headers)
+                  try:
+                      with urllib.request.urlopen(req,timeout=15) as response:
+                          data=json.loads(response.read())
+                      z=data.get("result") or {}
+                      print("CLOUDFLARE_PROVIDER_CHECK="+json.dumps({"zone_id_matches":z.get("id")==zone_id,"zone_name":z.get("name"),"zone_status":z.get("status")},sort_keys=True))
+                  except urllib.error.HTTPError as exc:
+                      print("CLOUDFLARE_PROVIDER_CHECK="+json.dumps({"http_status":exc.code,"not_found":exc.code==404},sort_keys=True))
+                  except Exception as exc:
+                      print("CLOUDFLARE_PROVIDER_CHECK_ERROR="+type(exc).__name__)
+          PY
+          echo "AXRA_PROVIDER_READ_ONLY_END"
+          REMOTE
