@@ -205,6 +205,13 @@ def _apply(path: str, payload: dict) -> dict:
         })
         return {"status": "alias_created", "address": address}
 
+    match = re.fullmatch(r"/v1/aliases/([0-9a-fA-F-]{36})", path)
+    if match:
+        UUID(match.group(1))
+        _, _, address = _address(payload.get("address"))
+        _save_maps({"virtual_aliases": {address: None}})
+        return {"status": "alias_deleted", "address": address}
+
     match = re.fullmatch(r"/v1/domains/([0-9a-fA-F-]{36})/dkim", path)
     if match:
         UUID(match.group(1))
@@ -272,6 +279,10 @@ async def mailbox_delete(request: Request, resource_id: str):
 @app.post("/v1/aliases")
 async def alias_create(request: Request):
     return await _handle(request, "/v1/aliases", "POST")
+
+@app.delete("/v1/aliases/{resource_id}")
+async def alias_delete(request: Request, resource_id: str):
+    return await _handle(request, f"/v1/aliases/{resource_id}", "DELETE")
 
 
 @app.post("/v1/domains/{resource_id}/dkim")
