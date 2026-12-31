@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.mail_admin import DOMAIN, audit, connect, customer, enqueue_provisioning
-from app import cloudflare_dns
+from app import cloudflare_dns, brevo_domains
 
 router = APIRouter(tags=["mail dns"])
 
@@ -134,9 +134,14 @@ def test_customer_cloudflare_dns(req: CloudflareDnsTestIn, who=Depends(customer)
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT provider_name,provider_zone_id,hostname,connection_type,status
-                   FROM picho_domain_connections
-                   WHERE tenant_id=%s AND hostname=%s AND connection_type='ns' AND status='active'""",
+                """SELECT m.id AS mail_domain_id,d.provider_name,d.provider_zone_id,
+                          d.hostname,d.connection_type,d.status
+                   FROM picho_domain_connections d
+                   JOIN picho_mail_domains m
+                     ON m.tenant_id=d.tenant_id AND m.domain_name=d.hostname
+                   WHERE d.tenant_id=%s AND d.hostname=%s
+                     AND d.connection_type='ns' AND d.status='active'
+                   ORDER BY m.created_at DESC LIMIT 1""",
                 (who["tenant_id"], name),
             )
             connection = cur.fetchone()
@@ -158,14 +163,26 @@ def test_customer_cloudflare_dns(req: CloudflareDnsTestIn, who=Depends(customer)
             except cloudflare_dns.CloudflareError as exc:
                 status = 409 if "conflict" in str(exc) else 503
                 raise HTTPException(status, str(exc)) from exc
-            audit(cur, who, "cloudflare_dns_test_record_created", name,
+            audit(cur, who, "cloudflare_dns_test_record_created", connection["mail_domain_id"],
                   {"record_type": "MX", "record_name": record_name, "zone_id": zone_id,
                    "created": bool(result.get("created"))})
     record = result.get("record") or {}
-    return {"status": "created" if result.get("created") else "already_exists",
-            "zone_id": zone_id, "zone_name": name, "type": "MX",
-            "record_name": record_name, "record_value": record.get("content") or "picho-cloudflare-test.invalid.",
-            "priority": 65535}
+    cloudflare_status = "created" if result.get("created") else "already_exists"
+    brevo_status = "connected"
+    try:
+        # Read-only credential/connectivity check. Does not register a sender domain.
+        brevo_domains._brevo_request("GET", "/account")
+    except brevo_domains.BrevoError as exc:
+        brevo_status = exc.code
+    return {
+        "cloudflare": {
+            "status": cloudflare_status, "zone_id": zone_id, "zone_name": name,
+            "type": "MX", "record_name": record_name,
+            "record_value": record.get("content") or "picho-cloudflare-test.invalid.",
+            "priority": 65535,
+        },
+        "brevo": {"status": brevo_status, "tested": True, "registration_created": False},
+    }
 
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/dns/challenge")
