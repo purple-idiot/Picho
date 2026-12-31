@@ -707,7 +707,7 @@ def main() -> int:
                 ) as delayed_mail_refresh:
                     customer.locator("#mail-workspace-activate").click()
                     customer.locator("#toast").get_by_text(
-                        "Domain activated. DKIM key prepared. Cloudflare mail baseline: published. Brevo sender records: prepared.",
+                        "Mail activation: initial DNS publication published. DKIM key prepared. Brevo sender records: prepared",
                         exact=False,
                     ).wait_for(timeout=15000)
                     if dkim_calls != ["POST"] or dns_calls != ["POST"] or brevo_calls != ["POST"]:
