@@ -157,7 +157,8 @@
       }
       const brevoStatus=brevoPublication?.dns_publication_status||brevo?.dns_publication_status||(baselineError?"not_started":"not_completed");
       const baselineStatus=baseline?.status||"pending";
-      const dmarc=Array.isArray(brevo?.records?.publication)?brevo.records.publication.find(x=>x.name==="_dmarc."+domainName):null;
+      const dmarcRecords=Array.isArray(brevoPublication?.publication)?brevoPublication.publication:brevo?.records?.publication;
+      const dmarc=Array.isArray(dmarcRecords)?dmarcRecords.find(x=>x.name==="_dmarc."+domainName):null;
       const details="Mail activation: "+(baselineError?"initial DNS publication needs attention":"initial DNS publication "+baselineStatus)+". DKIM key "+(dkim.status||"prepared")+". Brevo sender records: "+brevoStatus+(baselineError?" (not attempted until initial DNS succeeds: "+baselineError+")":"")+(brevoError?" ("+brevoError+")":"")+(brevoPublicationError?" (DNS publication: "+brevoPublicationError+")":"")+(dmarc?.publication_status?" DMARC: "+dmarc.publication_status+".":"")+". Existing/conflicting customer DNS records are not overwritten; review any reported conflicts.";
       notify(details,Boolean(baselineError||brevoError||brevoPublicationError||brevoStatus==="conflict"));
       renderMail();
