@@ -54,7 +54,9 @@ def enqueue_provisioning(cur,tenant_id,action,resource_id,payload,retry_dead=Fal
                 ELSE picho_mail_provisioning_jobs.attempts END,
             lease_owner=NULL,lease_expires_at=NULL,last_error_code=NULL,
             completed_at=NULL,updated_at=NOW()
-            WHERE picho_mail_provisioning_jobs.status IN ('pending','dead')"""
+            WHERE picho_mail_provisioning_jobs.status IN ('pending','dead')
+              OR (picho_mail_provisioning_jobs.status='processing'
+                  AND picho_mail_provisioning_jobs.lease_expires_at<=NOW())"""
     cur.execute(f"""INSERT INTO picho_mail_provisioning_jobs
         (id,tenant_id,action,resource_id,idempotency_key,payload)
         VALUES(%s,%s,%s,%s,%s,%s::jsonb) {conflict_sql}""",
