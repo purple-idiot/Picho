@@ -251,8 +251,17 @@ def process_one(worker_id):
             with connect() as db:
                 with db.cursor() as cur:
                     cur.execute(
-                        """SELECT id,domain_name,dkim_selector FROM picho_mail_domains
-                           WHERE id=%s AND tenant_id=%s AND status='deleting'""",
+                        """SELECT m.id,m.domain_name,m.dkim_selector,
+                                  (SELECT j.status FROM picho_mail_provisioning_jobs j
+                                   WHERE j.tenant_id=m.tenant_id AND j.resource_id=m.id
+                                     AND j.action='domain_dkim_configure'
+                                   ORDER BY j.created_at DESC LIMIT 1) AS dkim_job_status,
+                                  (SELECT j.last_error_code FROM picho_mail_provisioning_jobs j
+                                   WHERE j.tenant_id=m.tenant_id AND j.resource_id=m.id
+                                     AND j.action='domain_dkim_configure'
+                                   ORDER BY j.created_at DESC LIMIT 1) AS dkim_job_error
+                           FROM picho_mail_domains m
+                           WHERE m.id=%s AND m.tenant_id=%s AND m.status='deleting'""",
                         (job["resource_id"], job["tenant_id"]),
                     )
                     domain_row=cur.fetchone()
@@ -273,16 +282,29 @@ def process_one(worker_id):
                 # DKIM keys and selector/path maps are local adapter resources.
                 # Clean them only when this domain actually has a saved selector.
                 if domain_row.get("dkim_selector"):
-                    adapter_request({
-                        "action": "domain_delete",
-                        "resource_id": str(job["resource_id"]),
-                        "tenant_id": str(job["tenant_id"]),
-                        "payload": {
-                            "domain_name": domain_row["domain_name"],
-                            "selector": domain_row["dkim_selector"],
-                        },
-                        "idempotency_key": "picho-mail:domain_delete:" + str(job["resource_id"]),
-                    })
+                    adapter_configured = (
+                        bool(os.getenv("PICHO_MAIL_PROVISIONER_URL", "").strip())
+                        and len(os.getenv("PICHO_MAIL_PROVISIONER_TOKEN", "")) >= 32
+                    )
+                    if adapter_configured:
+                        adapter_request({
+                            "action": "domain_delete",
+                            "resource_id": str(job["resource_id"]),
+                            "tenant_id": str(job["tenant_id"]),
+                            "payload": {
+                                "domain_name": domain_row["domain_name"],
+                                "selector": domain_row["dkim_selector"],
+                            },
+                            "idempotency_key": "picho-mail:domain_delete:" + str(job["resource_id"]),
+                        })
+                    elif domain_row.get("dkim_job_status") is None or domain_row.get("dkim_job_error") in (
+                        "mail_provisioner_not_configured", "mail_dkim_encryption_key_not_configured"
+                    ):
+                        # No adapter call could have installed this key; do not
+                        # leave a mail domain stuck waiting for an absent adapter.
+                        pass
+                    else:
+                        raise RuntimeError("mail_delete_adapter_not_configured")
                 # A dead DKIM configure job is superseded by the confirmed
                 # domain cleanup; it must not remain as a blocker or alert.
                 with connect() as cleanup_db:
