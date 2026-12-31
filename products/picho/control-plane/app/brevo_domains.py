@@ -429,17 +429,22 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
     _require_ns_managed(context)
-    if context.get("dns_initial_propagated") is not True:
-        raise HTTPException(409, "mail_initial_dns_not_propagated")
+    # Registration is a preparation step only. Brevo DNS instructions are
+    # returned to the customer for review; Cloudflare publication is a
+    # separate, explicitly initiated lifecycle action.
     domain_name = context["domain_name"].strip().rstrip(".").lower()
     try:
         provider_response = _register_or_reuse(domain_name)
         records = normalize_brevo_dns_records(
             domain_name, provider_response.get("dns_records")
         )
-        publication_status, published_records = _prepare_dns_serialized(context, records)
+        prepared_records = [
+            {**record, "publication_status": "customer_action_required"}
+            for record in records
+        ]
         return _save_registration(
-            context, provider_response, records, publication_status, published_records, actor
+            context, provider_response, records, "instructions_required",
+            prepared_records, actor
         )
     except BrevoError as exc:
         status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
