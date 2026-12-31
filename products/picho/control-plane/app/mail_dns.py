@@ -21,6 +21,10 @@ from app.mail_admin import audit, connect, customer, enqueue_provisioning
 from app import cloudflare_dns
 
 router = APIRouter(tags=["mail dns"])
+
+
+class CloudflareDnsTestIn(BaseModel):
+    domain_name: str = Field(min_length=3, max_length=253)
 SELECTOR_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 
 
@@ -119,6 +123,49 @@ def _dmarc_policy() -> str:
     if not _dmarc_is_valid([policy]):
         raise HTTPException(503, "mail_dmarc_policy_invalid")
     return policy
+
+
+@router.post("/api/v1/customer/mail/cloudflare-test")
+def test_customer_cloudflare_dns(req: CloudflareDnsTestIn, who=Depends(customer)):
+    """Create one harmless, isolated test MX in the tenant's exact assigned zone."""
+    name = req.domain_name.strip().lower().rstrip(".")
+    if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+", name):
+        raise HTTPException(422, "invalid_domain_name")
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT provider_name,provider_zone_id,hostname,connection_type,status
+                   FROM picho_domain_connections
+                   WHERE tenant_id=%s AND hostname=%s AND connection_type='ns' AND status='active'""",
+                (who["tenant_id"], name),
+            )
+            connection = cur.fetchone()
+            if not connection or connection["provider_name"] != "cloudflare" or not connection["provider_zone_id"]:
+                raise HTTPException(409, "customer_cloudflare_zone_not_assigned")
+            zone_id = str(connection["provider_zone_id"])
+            try:
+                zone = cloudflare_dns._zone_request("GET", zone_id).get("result") or {}
+                if (str(zone.get("id") or "") != zone_id
+                    or str(zone.get("name") or "").rstrip(".").lower() != name
+                    or zone.get("status") != "active"):
+                    raise HTTPException(409, "customer_cloudflare_zone_identity_mismatch")
+                record_name = "_picho-cloudflare-test." + name
+                result = cloudflare_dns.create_zone_record(zone_id, {
+                    "type": "MX", "name": record_name,
+                    "content": "picho-cloudflare-test.invalid.",
+                    "priority": 65535, "proxied": False,
+                })
+            except cloudflare_dns.CloudflareError as exc:
+                status = 409 if "conflict" in str(exc) else 503
+                raise HTTPException(status, str(exc)) from exc
+            audit(cur, who, "cloudflare_dns_test_record_created", name,
+                  {"record_type": "MX", "record_name": record_name, "zone_id": zone_id,
+                   "created": bool(result.get("created"))})
+    record = result.get("record") or {}
+    return {"status": "created" if result.get("created") else "already_exists",
+            "zone_id": zone_id, "zone_name": name, "type": "MX",
+            "record_name": record_name, "record_value": record.get("content") or "picho-cloudflare-test.invalid.",
+            "priority": 65535}
 
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/dns/challenge")
