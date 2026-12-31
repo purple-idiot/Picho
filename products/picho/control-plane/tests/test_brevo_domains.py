@@ -32,6 +32,39 @@ class BrevoDomainTests(unittest.TestCase):
         ])
         self.assertTrue(all(r["type"] == "TXT" for r in records))
 
+    def test_brevo_cname_records_and_optional_null_entries_are_supported(self):
+        records = normalize_brevo_dns_records("axra.co.in", {
+            "dkim_record": None,
+            "dkim1Record": {
+                "type": "CNAME",
+                "host_name": "brevo1._domainkey",
+                "value": "b1.axra-co-in.dkim.brevo.com",
+                "status": False,
+            },
+            "dkim2Record": {
+                "type": "CNAME",
+                "host_name": "brevo2._domainkey",
+                "value": "b2.axra-co-in.dkim.brevo.com",
+                "status": False,
+            },
+            "brevo_code": {
+                "type": "TXT",
+                "host_name": "@",
+                "value": "brevo-code:8880ee7e63996d6f2843d90ab47a7fbf",
+                "status": False,
+            },
+            "dmarc_record": {
+                "type": "TXT",
+                "host_name": "_dmarc",
+                "value": "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com",
+                "status": False,
+            },
+        })
+        self.assertEqual([item["type"] for item in records], ["CNAME", "CNAME", "TXT", "TXT"])
+        self.assertEqual(records[0]["name"], "brevo1._domainkey.axra.co.in")
+        self.assertEqual(records[0]["value"], "b1.axra-co-in.dkim.brevo.com")
+        self.assertEqual(records[2]["name"], "axra.co.in")
+
     def test_invalid_or_out_of_domain_dns_instructions_are_rejected(self):
         with self.assertRaises(BrevoError):
             normalize_brevo_dns_records("example.com", {"bad": {"type": "A", "host_name": "@", "value": "192.0.2.1"}})
