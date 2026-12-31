@@ -164,7 +164,7 @@ def _remove_dkim_maps(domain: str, selector: str) -> None:
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
                     os.fchmod(stream.fileno(), 0o644)
-                    stream.write("".join(f"{key} {value}\\n" for key, value in sorted(entries.items())))
+                    stream.write("".join(f"{key} {value}\n" for key, value in sorted(entries.items())))
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(temp_name, target)
