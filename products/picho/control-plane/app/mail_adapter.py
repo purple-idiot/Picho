@@ -131,6 +131,50 @@ def _write_dkim_maps(domain: str, selector: str) -> None:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
+def _remove_dkim_maps(domain: str, selector: str) -> None:
+    """Remove only this domain's unchanged DKIM selector, path and key file."""
+    DKIM_ROOT.mkdir(parents=True, exist_ok=True)
+    lock_path = DKIM_ROOT / ".dkim-maps.lock"
+    with lock_path.open("a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        selector_map = DKIM_ROOT / "selector.map"
+        path_map = DKIM_ROOT / "path.map"
+
+        def read_entries(path: Path) -> dict[str, str]:
+            entries = {}
+            if path.exists():
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    fields = line.split(None, 1)
+                    if len(fields) == 2:
+                        entries[fields[0]] = fields[1]
+            return entries
+
+        selector_entries = read_entries(selector_map)
+        path_entries = read_entries(path_map)
+        expected_path = f"/var/lib/rspamd/dkim/{domain}.{selector}.key"
+        if selector_entries.get(domain) not in (None, selector):
+            raise ValueError("dkim_selector_changed_requires_review")
+        if path_entries.get(domain) not in (None, expected_path):
+            raise ValueError("dkim_path_changed_requires_review")
+        selector_entries.pop(domain, None)
+        path_entries.pop(domain, None)
+
+        for target, entries in ((selector_map, selector_entries), (path_map, path_entries)):
+            fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=DKIM_ROOT, text=True)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    os.fchmod(stream.fileno(), 0o644)
+                    stream.write("".join(f"{key} {value}\\n" for key, value in sorted(entries.items())))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp_name, target)
+            finally:
+                if os.path.exists(temp_name):
+                    os.unlink(temp_name)
+        (DKIM_ROOT / f"{domain}.{selector}.key").unlink(missing_ok=True)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 def _save_maps(changes: dict[str, dict[str, str | None]]) -> None:
     MAP_ROOT.mkdir(parents=True, exist_ok=True)
     lock_path = MAP_ROOT / ".adapter.lock"
@@ -238,6 +282,16 @@ def _apply(path: str, payload: dict) -> dict:
         _write_dkim_maps(domain, selector)
         return {"status": "dkim_key_installed", "domain": domain, "selector": selector}
 
+    match = re.fullmatch(r"/v1/domains/([0-9a-fA-F-]{36})", path)
+    if match and payload.get("_method") == "DELETE":
+        UUID(match.group(1))
+        domain = payload.get("domain_name", "").lower()
+        selector = payload.get("selector", "")
+        if not DOMAIN.fullmatch(domain) or not SELECTOR.fullmatch(selector):
+            raise ValueError("invalid_dkim_identity")
+        _remove_dkim_maps(domain, selector)
+        return {"status": "dkim_key_deleted", "domain": domain, "selector": selector}
+
     raise ValueError("unsupported_adapter_route")
 
 
@@ -288,6 +342,10 @@ async def alias_delete(request: Request, resource_id: str):
 @app.post("/v1/domains/{resource_id}/dkim")
 async def domain_dkim(request: Request, resource_id: str):
     return await _handle(request, f"/v1/domains/{resource_id}/dkim", "POST")
+
+@app.delete("/v1/domains/{resource_id}")
+async def domain_delete(request: Request, resource_id: str):
+    return await _handle(request, f"/v1/domains/{resource_id}", "DELETE")
 
 
 async def _handle(request: Request, path: str, method: str):
