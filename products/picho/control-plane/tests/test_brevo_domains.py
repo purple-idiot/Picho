@@ -225,6 +225,40 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(prepared[-1]["publication_status"], "created")
 
 
+    def test_dns_preparation_publishes_brevo_cname_and_txt_records(self):
+        from app.brevo_domains import _prepare_dns
+        context = {
+            "connection_type": "ns",
+            "domain_name": "axra.co.in",
+            "provider_zone_id": "zone-axra",
+        }
+        records = [
+            {"type": "CNAME", "name": "brevo1._domainkey.axra.co.in",
+             "value": "b1.axra-co-in.dkim.brevo.com"},
+            {"type": "CNAME", "name": "brevo2._domainkey.axra.co.in",
+             "value": "b2.axra-co-in.dkim.brevo.com"},
+            {"type": "TXT", "name": "axra.co.in",
+             "value": "brevo-code:8880ee7e63996d6f2843d90ab47a7fbf"},
+            {"type": "TXT", "name": "_dmarc.axra.co.in",
+             "value": "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com"},
+        ]
+        with patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+            "result": {"id": "zone-axra", "name": "axra.co.in", "status": "active"}
+        }), patch("app.brevo_domains.cloudflare_dns.create_zone_record", return_value={
+            "created": True, "record": {"id": "cf-created"}
+        }) as create, patch("app.brevo_domains.dmarc_policy.ensure_standard_dmarc", return_value={
+            "publication_status": "created",
+            "record_name": "_dmarc.axra.co.in",
+            "record_value": "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com",
+            "provider_record_id": "dmarc-1",
+        }):
+            status, publication = _prepare_dns(context, records)
+        self.assertEqual(status, "prepared")
+        self.assertEqual(create.call_count, 3)
+        self.assertEqual([call.args[1]["type"] for call in create.call_args_list],
+                         ["CNAME", "CNAME", "TXT"])
+        self.assertEqual(publication[0]["publication_status"], "created")
+
     def test_provider_dmarc_requirement_is_passed_to_safe_policy_merge(self):
         from app.brevo_domains import _prepare_dns
         provider_value = "v=DMARC1; p=none; rua=mailto:brevo-reports@example.net"
