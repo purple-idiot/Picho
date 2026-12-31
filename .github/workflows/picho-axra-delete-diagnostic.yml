@@ -48,6 +48,17 @@ jobs:
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           api_id="$("${compose[@]}" ps -q api | head -n 1)"
           test -n "$db_id" && test -n "$api_id"
+          echo "MAIL_WORKER_RUNTIME_BEGIN"
+          worker_id="$("${compose[@]}" ps -q mail-provisioner-worker | head -n 1)"
+          echo "MAIL_PROFILE=${PICHO_COMPOSE_PROFILES:-not_exported_in_shell}"
+          "${compose[@]}" ps --all mail-provisioner-worker
+          if test -n "$worker_id"; then
+            docker inspect --format 'WORKER_STATE={{.State.Status}} RESTARTS={{.RestartCount}} STARTED={{.State.StartedAt}} EXIT={{.State.ExitCode}}' "$worker_id"
+            docker logs --since 30m --tail 120 "$worker_id" 2>&1 | sed -E 's/(api[-_]?key|token|password|secret)([=: ]+)[^ ]+/\\1\\2[REDACTED]/Ig'
+          else
+            echo "MAIL_WORKER_CONTAINER=not_running_or_not_created"
+          fi
+          echo "MAIL_WORKER_RUNTIME_END"
           echo "AXRA_DELETE_DB_DETAILS_BEGIN"
           docker exec -i "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN READ ONLY;
