@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.mail_admin import DOMAIN, audit, connect, customer, enqueue_provisioning
-from app import cloudflare_dns, brevo_domains
+from app import cloudflare_dns, brevo_domains, dmarc_policy
 
 router = APIRouter(tags=["mail dns"])
 
@@ -338,14 +338,25 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                 initial = [
                     {"type": "MX", "name": name, "content": mail_host + ".", "priority": 10, "proxied": False},
                     {"type": "TXT", "name": name, "content": domain["spf_record"], "proxied": False},
-                    {"type": "TXT", "name": "_dmarc." + name, "content": _dmarc_policy(), "proxied": False},
                     {"type": "TXT", "name": domain["dkim_selector"] + "._domainkey." + name,
                      "content": "v=DKIM1; k=rsa; p=" + domain["dkim_public_key"], "proxied": False},
                 ]
                 published = [cloudflare_dns.create_zone_record(zone_id, item) for item in initial]
-            except cloudflare_dns.CloudflareError as exc:
+                # DMARC is special: preserve the customer's existing policy and
+                # merge only the required aggregate-reporting destination.
+                dmarc = dmarc_policy.ensure_standard_dmarc(zone_id, name)
+                published.append({
+                    "created": dmarc["publication_status"] == "created",
+                    "record": {
+                        "id": dmarc.get("provider_record_id"),
+                        "type": "TXT",
+                        "name": dmarc["record_name"],
+                        "content": dmarc["record_value"],
+                    },
+                })
+            except (cloudflare_dns.CloudflareError, dmarc_policy.DmarcPolicyError) as exc:
                 detail = str(exc)
-                status = 409 if "conflict" in detail else 503
+                status = 409 if isinstance(exc, dmarc_policy.DmarcPolicyError) or "conflict" in detail else 503
                 raise HTTPException(status, detail) from exc
 
             cur.execute(
