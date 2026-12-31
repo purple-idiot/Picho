@@ -32,7 +32,7 @@ jobs:
           printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Remove only axra.co.in mail database state
+      - name: Remove only the confirmed axra.co.in mail-domain record and dependent mail rows
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -59,7 +59,7 @@ jobs:
           BEGIN;
           DO $$
           DECLARE
-            target_id uuid := '740bee12-de87-4cf9-9abf-4519ca4d903b';
+            target_id uuid := '44c5d025-c643-4aa5-b38b-52b3fe3b14c4';
             target_tenant uuid;
             target_name text;
           BEGIN
@@ -69,7 +69,7 @@ jobs:
               RAISE NOTICE 'AXRA_MAIL_DOMAIN_ALREADY_ABSENT';
               RETURN;
             END IF;
-            IF lower(target_name) <> 'axra.co.in' THEN
+            IF target_tenant <> '4ce12a14-fa08-404f-b6f6-58b171aac852'::uuid OR lower(target_name) <> 'axra.co.in' THEN
               RAISE EXCEPTION 'target_domain_identity_mismatch';
             END IF;
             DELETE FROM picho_mail_provisioning_jobs
@@ -89,12 +89,12 @@ jobs:
             END IF;
           END $$;
           SELECT 'AXRA_MAIL_CLEAN_RESULT=' || json_build_object(
-            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
-            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
-            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
-            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
-            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='740bee12-de87-4cf9-9abf-4519ca4d903b'
-              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'))
+            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
+            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
+            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
+            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
+            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'
+              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'))
           )::text;
           COMMIT;
           SQL_EOF
