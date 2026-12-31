@@ -49,14 +49,6 @@ jobs:
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
-          backup_dir="$HOME/Picho-db-backups"
-          install -d -m 700 "$backup_dir"
-          backup_file="$backup_dir/pre-axra-mail-domain-delete-$(date -u +%Y%m%dT%H%M%SZ).dump"
-          umask 077
-          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup_file"
-          test -s "$backup_file"
-          chmod 600 "$backup_file"
-          sha256sum "$backup_file"
           docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off' <<'SQL'
           BEGIN;
           DO $$
