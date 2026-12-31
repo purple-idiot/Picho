@@ -1,2 +1,2 @@
-Post-wipe read-only verification: confirm mail database tables are empty, mail-only volumes and containers absent, and shared website/tenant resources remain intact. Do not modify data.
-Axra-specific read-only inventory requested 2027-01-01. Report all axra.co.in mail rows and provider linkage; no changes.
+Read-only mail inventory requested after deployment of deletion lifecycle fix 109b08d6.
+Report all axra.co.in mail rows, provisioning job states, provider linkage and mail-only containers/volumes. Do not modify data.
