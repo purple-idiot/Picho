@@ -1,1 +1,2 @@
 Scoped database cleanup request: axra.co.in mail records only. Do not modify web hosting resources.
+Execution authorized: remove only Picho mail-domain row 44c5d025-c643-4aa5-b38b-52b3fe3b14c4 for tenant 4ce12a14-fa08-404f-b6f6-58b171aac852, plus its mailbox, alias, Brevo-linkage and provisioning-job rows. Preserve picho_domains, picho_domain_connections, Cloudflare zone, web hosting, tenant, plans, and audit history. No backup requested.
