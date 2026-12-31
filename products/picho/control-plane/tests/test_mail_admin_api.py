@@ -174,7 +174,7 @@ class MailApiBoundaryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertTrue(response.json()["resumed"])
         self.assertEqual(response.json()["mailboxes_queued"], 2)
-        queued = [(call.args[2], call.args[3], call.args[5]) for call in enqueue.call_args_list]
+        queued = [(call.args[2], call.args[3]) for call in enqueue.call_args_list]
         self.assertEqual([item[0] for item in queued], ["mailbox_delete", "mailbox_delete", "domain_delete"])
         self.assertEqual([item[1] for item in queued[:2]], [deleting_mailbox, pending_mailbox])
         self.assertTrue(all(call.kwargs.get("retry_dead") for call in enqueue.call_args_list))
