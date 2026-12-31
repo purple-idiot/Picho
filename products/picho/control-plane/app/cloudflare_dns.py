@@ -322,6 +322,11 @@ def create_zone_record(zone_id: str, record: dict[str, Any]) -> dict[str, Any]:
         same = (item.get("data") == record.get("data")) if is_srv else str(item.get("content", "")).strip() == content
         if same and (record_type != "MX" or item.get("priority") == record["priority"]):
             return {"created": False, "record": item}
+        # TXT RRsets legitimately contain multiple independent values at one
+        # owner (for example SPF plus Brevo ownership verification at the apex).
+        # Add a distinct TXT value without changing any existing customer value.
+        if record_type == "TXT":
+            continue
         raise CloudflareError("dns_record_conflict_requires_manual_review")
     payload: dict[str, Any] = {
         "type": record_type, "name": name, "ttl": ttl,
