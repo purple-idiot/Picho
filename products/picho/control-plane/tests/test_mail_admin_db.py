@@ -118,16 +118,53 @@ class MailboxDatabaseTests(unittest.TestCase):
                 self.assertEqual(c.fetchone()["n"], 0)
 
     def test_domain_mailbox_alias_lifecycle_and_tenant_isolation(self):
+        hostname = "example-" + self.tenant.hex[:8] + ".test"
+        connection_id = uuid4()
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    """INSERT INTO picho_domain_connections
+                       (id,tenant_id,hostname,connection_type,status)
+                       VALUES(%s,%s,%s,'ns','active')""",
+                    (connection_id, self.tenant, hostname),
+                )
         domain = self.client.post("/api/v1/customer/mail/domains",headers=self.headers,
-            json={"domain_name":"example-"+self.tenant.hex[:8]+".test"})
+            json={"domain_name":hostname})
         self.assertEqual(domain.status_code,201,domain.text)
         domain_id = domain.json()["id"]
-        # PH-MAIL-04 will replace this controlled fixture transition with DNS verification.
+        # Ownership and mail DNS readiness are separate from Brevo activation.
         with connect() as db:
             with db.cursor() as c:
                 c.execute("UPDATE picho_mail_domains SET status='verified',dns_status='verified' WHERE id=%s",(domain_id,))
-        created = self.client.post(f"/api/v1/customer/mail/domains/{domain_id}/mailboxes",
-            headers=self.headers,json={"local_part":"info","password":"correct-horse-battery-staple","quota_bytes":10485760})
+        mailbox_url = f"/api/v1/customer/mail/domains/{domain_id}/mailboxes"
+        mailbox_payload = {"local_part":"info","password":"correct-horse-battery-staple","quota_bytes":10485760}
+        # A verified ownership/DNS state alone must not bypass Brevo registration.
+        blocked = self.client.post(mailbox_url, headers=self.headers, json=mailbox_payload)
+        self.assertEqual(blocked.status_code,409,blocked.text)
+        self.assertEqual(blocked.json()["detail"],"mail_domain_brevo_not_registered")
+        sender_domain_id = uuid4()
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    """INSERT INTO picho_brevo_sender_domains
+                       (id,tenant_id,mail_domain_id,domain_connection_id,provider_domain_name,
+                        registration_status,dns_publication_status,created_by,updated_by)
+                       VALUES(%s,%s,%s,%s,%s,'registered','conflict','integration-test','integration-test')""",
+                    (sender_domain_id, self.tenant, domain_id, connection_id, hostname),
+                )
+        # Registration without successful Brevo DNS publication is still ineligible.
+        blocked = self.client.post(mailbox_url, headers=self.headers, json=mailbox_payload)
+        self.assertEqual(blocked.status_code,409,blocked.text)
+        self.assertEqual(blocked.json()["detail"],"mail_domain_brevo_dns_not_published")
+        with connect() as db:
+            with db.cursor() as c:
+                c.execute(
+                    """UPDATE picho_brevo_sender_domains
+                       SET dns_publication_status='prepared'
+                       WHERE id=%s AND tenant_id=%s""",
+                    (sender_domain_id, self.tenant),
+                )
+        created = self.client.post(mailbox_url, headers=self.headers, json=mailbox_payload)
         self.assertEqual(created.status_code,201,created.text)
         mailbox = created.json()
         self.assertEqual(mailbox["status"],"provisioning")
