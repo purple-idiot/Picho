@@ -35,8 +35,9 @@
       const domainOptions=mailboxEligibleDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+' · Verified</option>').join("");
       const verifiedHostingDomains=[...new Map(domainConnections.filter(d=>d.status==="active"&&d.connection_type==="ns").map(d=>[String(d.hostname).toLowerCase(),{hostname:d.hostname}])).values()];
       const hostingDomainOptions=verifiedHostingDomains.map(d=>'<option value="'+esc(d.hostname)+'">'+esc(d.hostname)+'</option>').join("");
+      const nsManagedDomainNames=new Set(domainConnections.filter(d=>d.status==="active"&&d.connection_type==="ns").map(d=>String(d.hostname).toLowerCase()));
       const domainRows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL ACTIVATION</th><th>MAIL DNS</th><th>BREVO</th><th>ACTION</th></tr></thead><tbody>'+
-        domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+(d.registration_status==="registered"&&d.dns_publication_status==="prepared"?'<span style="display:inline-block;padding:4px 8px;border-radius:12px;background:#16a34a;color:#fff;font-weight:700">Verified</span>':d.dns_initial_propagated?'<span style="display:inline-block;padding:4px 8px;border-radius:12px;background:#f59e0b;color:#241500;font-weight:700">DNS ACTIVE</span>':esc(d.status))+'</td><td>'+esc(d.dns_status||"unchecked")+'</td><td>'+esc(d.registration_status||"not_registered")+' · '+esc(d.dns_publication_status||"not_started")+'</td><td>'+(d.status==="deleting"?'Deletion in progress':'<button class="btn" data-mail-domain-delete="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated.</p></div>';
+        domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+(d.registration_status==="registered"&&d.dns_publication_status==="prepared"?'<span style="display:inline-block;padding:4px 8px;border-radius:12px;background:#16a34a;color:#fff;font-weight:700">Verified</span>':d.dns_initial_propagated?'<span style="display:inline-block;padding:4px 8px;border-radius:12px;background:#f59e0b;color:#241500;font-weight:700">DNS ACTIVE</span>':esc(d.status))+'</td><td>'+esc(d.dns_status||"unchecked")+'</td><td>'+esc(d.registration_status||"not_registered")+' · '+esc(d.dns_publication_status||"not_started")+'</td><td>'+(nsManagedDomainNames.has(String(d.domain_name).toLowerCase())?'<button class="btn" data-mail-brevo-dns-pull="'+esc(d.id)+'">Pull Brevo DNS details</button> ':'')+(d.status==="deleting"?'Deletion in progress':'<button class="btn" data-mail-domain-delete="'+esc(d.id)+'">Delete</button>')+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated.</p></div>';
       const boxRows=boxes.length?'<div class="table-wrap"><table><thead><tr><th>MAILBOX</th><th>QUOTA</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
         boxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"": "pending")+'">'+esc(b.status)+'</span></td><td><button class="btn" data-mail-password="'+esc(b.id)+'">Password</button> <button class="btn" data-mail-quota="'+esc(b.id)+'">Quota</button> '+(b.status==="active"?'<button class="btn" data-mail-suspend="'+esc(b.id)+'">Suspend</button>':b.status==="suspended"?'<button class="btn" data-mail-reactivate="'+esc(b.id)+'">Reactivate</button>':'')+' <button class="btn" data-mail-delete="'+esc(b.id)+'">Delete</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No mailboxes</h3><p>Once a domain is verified and mail provisioning is available, create your first mailbox.</p></div>';
       const aliasRows=aliases.length?'<div class="table-wrap"><table><thead><tr><th>ALIAS</th><th>DESTINATION</th><th>STATUS</th></tr></thead><tbody>'+aliases.map(a=>'<tr><td>'+esc(a.local_part+"@"+a.domain_name)+'</td><td>'+esc(a.destination)+'</td><td>'+esc(a.status)+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No aliases created.</p></div>';
@@ -47,7 +48,7 @@
         domainPicker+
         '<div class="notice"><b>Picho Mail setup:</b> Domain verification and mailbox records are available. Actual SMTP/IMAP service activation depends on the platform mail-server adapter being configured.</div>'+
         panel("Mail domains","Domains already activated for Email.",
-          domainRows+'<div id="mail-dns-output" class="notice" hidden></div>')+
+          domainRows+'<div id="mail-dns-output" class="notice" hidden></div><div id="mail-brevo-dns-output" class="notice" hidden></div>')+
         panel("Mailboxes","Create and manage tenant mailboxes.",
           '<form id="mailbox-form" class="form-row" style="flex-wrap:wrap"><div class="field"><label for="mailbox-domain">Verified domain</label><select id="mailbox-domain" required><option value="">Choose domain</option>'+domainOptions+'</select></div>'+field("Mailbox name","mailbox-local","text","info")+field("Initial password","mailbox-password","password","14+ characters")+'<div class="field"><label for="mailbox-quota">Quota</label><select id="mailbox-quota"><option value="1073741824">1 GB</option><option value="5368709120">5 GB</option><option value="10737418240">10 GB</option></select></div><button class="btn primary" type="submit" style="align-self:end">Create mailbox</button></form>'+boxRows)+
         panel("Email aliases","Forward an address on your domain to an existing destination.",
@@ -167,10 +168,10 @@
     }catch(err){notify(err.message,true);}
   });
   document.addEventListener("click",async e=>{
-    const b=e.target.closest("[data-mail-challenge],[data-mail-verify],[data-mail-dkim],[data-mail-spf],[data-mail-dns-status],[data-mail-records],[data-mail-password],[data-mail-quota],[data-mail-suspend],[data-mail-reactivate],[data-mail-delete],[data-mail-admin-suspend],[data-mail-admin-reactivate],[data-mail-domain-suspend],[data-mail-domain-reactivate],[data-mail-retry],[data-mail-complaint-status],[data-mail-alert-ack],[data-mail-alert-retry],[data-mail-brevo-register],[data-mail-brevo-status],[data-mail-brevo-admin-status],[data-mail-domain-delete]");
+    const b=e.target.closest("[data-mail-challenge],[data-mail-verify],[data-mail-dkim],[data-mail-spf],[data-mail-dns-status],[data-mail-records],[data-mail-password],[data-mail-quota],[data-mail-suspend],[data-mail-reactivate],[data-mail-delete],[data-mail-admin-suspend],[data-mail-admin-reactivate],[data-mail-domain-suspend],[data-mail-domain-reactivate],[data-mail-retry],[data-mail-complaint-status],[data-mail-alert-ack],[data-mail-alert-retry],[data-mail-brevo-register],[data-mail-brevo-dns-pull],[data-mail-brevo-status],[data-mail-brevo-admin-status],[data-mail-domain-delete]");
     if(!b)return;
     try{
-      const id=encodeURIComponent(b.dataset.mailChallenge||b.dataset.mailVerify||b.dataset.mailDkim||b.dataset.mailSpf||b.dataset.mailDnsStatus||b.dataset.mailRecords||b.dataset.mailPassword||b.dataset.mailQuota||b.dataset.mailSuspend||b.dataset.mailReactivate||b.dataset.mailDelete||b.dataset.mailAdminSuspend||b.dataset.mailAdminReactivate||b.dataset.mailDomainSuspend||b.dataset.mailDomainReactivate||b.dataset.mailRetry||b.dataset.id||b.dataset.mailAlertAck||b.dataset.mailAlertRetry||b.dataset.mailBrevoRegister||b.dataset.mailBrevoStatus||b.dataset.mailBrevoAdminStatus||b.dataset.mailDomainDelete);
+      const id=encodeURIComponent(b.dataset.mailChallenge||b.dataset.mailVerify||b.dataset.mailDkim||b.dataset.mailSpf||b.dataset.mailDnsStatus||b.dataset.mailRecords||b.dataset.mailPassword||b.dataset.mailQuota||b.dataset.mailSuspend||b.dataset.mailReactivate||b.dataset.mailDelete||b.dataset.mailAdminSuspend||b.dataset.mailAdminReactivate||b.dataset.mailDomainSuspend||b.dataset.mailDomainReactivate||b.dataset.mailRetry||b.dataset.id||b.dataset.mailAlertAck||b.dataset.mailAlertRetry||b.dataset.mailBrevoRegister||b.dataset.mailBrevoDnsPull||b.dataset.mailBrevoStatus||b.dataset.mailBrevoAdminStatus||b.dataset.mailDomainDelete);
       if(b.dataset.mailDomainDelete){
         const domainName=b.closest("tr")?.querySelector("td b")?.textContent||"this mail domain";
         if(!window.confirm("Delete "+domainName+" and all mailboxes and aliases under it? Hosting, website and DNS zone will remain untouched."))return;
@@ -179,6 +180,21 @@
         renderMail();
       }
       else if(b.dataset.mailBrevoRegister){const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo/register",{method:"POST"});notify("Brevo sender domain registered; DNS preparation: "+r.dns_publication_status);renderMail();}
+      else if(b.dataset.mailBrevoDnsPull){
+        const out=document.getElementById("mail-brevo-dns-output");
+        if(!out)throw new Error("DNS details panel is unavailable");
+        b.disabled=true;b.textContent="Pulling…";
+        try{
+          const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo/dns-instructions");
+          const records=Array.isArray(r.records)?r.records:[];
+          out.hidden=false;
+          out.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><b>Brevo DNS instructions · '+esc(r.domain)+'</b><span>'+records.length+' record(s) · Cloudflare</span></div>'+
+            '<p style="margin:8px 0">These are the current records returned by Brevo. Review and add them in the matching Cloudflare DNS zone. Picho has not changed Cloudflare.</p>'+
+            (records.length?'<div class="table-wrap"><table><thead><tr><th>RECORD</th><th>TYPE</th><th>NAME</th><th>VALUE</th><th>BREVO STATUS</th></tr></thead><tbody>'+records.map(x=>'<tr><td>'+esc(x.label||"—")+'</td><td>'+esc(x.type)+'</td><td><code>'+esc(x.name)+'</code></td><td><code style="white-space:normal;overflow-wrap:anywhere">'+esc(x.value)+'</code></td><td>'+esc(x.provider_status||"pending")+'</td></tr>').join("")+'</tbody></table></div>':'<p>Brevo returned no DNS records for this domain.</p>')+
+            '<p><b>Brevo:</b> verified '+(r.verified?"yes":"no")+' · authenticated '+(r.authenticated?"yes":"no")+'</p>';
+          notify("Fetched "+records.length+" Brevo DNS record(s). No Cloudflare changes made.");
+        }finally{b.disabled=false;b.textContent="Pull Brevo DNS details";}
+      }
       else if(b.dataset.mailBrevoStatus){const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo");notify("Brevo status refreshed: verified="+r.verified+", authenticated="+r.authenticated);renderMail();}
       else if(b.dataset.mailBrevoAdminStatus){const r=await api("/api/v1/admin/mail/domains/"+id+"/brevo");notify("Brevo status refreshed: verified="+r.verified+", authenticated="+r.authenticated);renderMail();}
       else if(b.dataset.mailDomainSuspend||b.dataset.mailDomainReactivate){

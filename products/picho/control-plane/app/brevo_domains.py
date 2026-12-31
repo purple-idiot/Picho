@@ -566,6 +566,30 @@ def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
     return register_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
 
 
+@router.get("/api/v1/customer/mail/domains/{domain_id}/brevo/dns-instructions")
+def customer_brevo_dns_instructions(domain_id: UUID, who=Depends(customer)):
+    """Fetch current Brevo DNS instructions without registering or publishing DNS."""
+    context = _domain_context(domain_id, str(who["tenant_id"]))
+    _require_ns_managed(context)
+    domain_name = context["domain_name"].strip().rstrip(".").lower()
+    try:
+        provider_response = _domain_config(domain_name)
+        records = normalize_brevo_dns_records(domain_name, provider_response.get("dns_records"))
+    except BrevoError as exc:
+        if exc.status_code == 404:
+            raise HTTPException(404, "brevo_sender_domain_not_found") from exc
+        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+        raise HTTPException(status, exc.code) from exc
+    return {
+        "domain": domain_name,
+        "verified": provider_response.get("verified") is True,
+        "authenticated": provider_response.get("authenticated") is True,
+        "records": records,
+        "target": "Cloudflare",
+        "read_only": True,
+        "message": "Fetched from Brevo only. No Cloudflare DNS records were created, changed, or deleted.",
+    }
+
 @router.get("/api/v1/customer/mail/domains/{domain_id}/brevo")
 def customer_brevo_status(domain_id: UUID, who=Depends(customer)):
     with connect() as db:

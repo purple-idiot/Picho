@@ -52,6 +52,26 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(merged["provider"], fresh)
         self.assertEqual(merged["publication"], publication)
 
+    def test_customer_brevo_dns_pull_is_read_only_and_returns_cloudflare_ready_records(self):
+        from app.brevo_domains import customer_brevo_dns_instructions
+        domain_id = uuid4()
+        context = {"connection_type": "ns", "domain_name": "example.com", "mail_domain_id": str(domain_id)}
+        provider = {"verified": False, "authenticated": False, "dns_records": {
+            "brevo_code": {"type": "TXT", "host_name": "@", "value": "brevo-code=abc", "status": False},
+            "dkim": {"type": "TXT", "host_name": "mail._domainkey", "value": "v=DKIM1; p=public-key", "status": False},
+        }}
+        with patch("app.brevo_domains._domain_context", return_value=context), \
+             patch("app.brevo_domains._domain_config", return_value=provider) as fetch, \
+             patch("app.brevo_domains._save_registration") as save, \
+             patch("app.brevo_domains._prepare_dns") as publish:
+            result = customer_brevo_dns_instructions(domain_id, {"tenant_id": "tenant-1"})
+        fetch.assert_called_once_with("example.com")
+        save.assert_not_called()
+        publish.assert_not_called()
+        self.assertTrue(result["read_only"])
+        self.assertEqual(result["target"], "Cloudflare")
+        self.assertEqual([record["name"] for record in result["records"]], ["example.com", "mail._domainkey.example.com"])
+
     def test_registration_uses_get_before_create_for_idempotency(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
              patch("app.brevo_domains._brevo_request", return_value={"id": "brevo-1", "domain_name": "example.com"} ) as request:
