@@ -216,7 +216,8 @@ def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
                 {"domain_name": domain["domain_name"]}, retry_dead=True
             )
     return {"status": "deleting", "domain_name": domain["domain_name"],
-            "mailboxes_queued": len(mailbox_ids), "resumed": not first_request}
+            "mailboxes_queued": len(mailbox_ids), "aliases_queued": len(alias_rows),
+            "resumed": not first_request}
 
 @router.get("/api/v1/customer/mail/domains")
 def domains(who=Depends(customer)):
