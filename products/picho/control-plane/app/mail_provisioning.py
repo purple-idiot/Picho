@@ -64,33 +64,33 @@ def claim_job(worker_id: str):
             return cur.fetchone()
 
 def enrich_job_payload(job):
-    """Attach only server-derived mailbox identity needed by lifecycle adapter calls."""
-    if job["action"] not in ("mailbox_suspend", "mailbox_reactivate", "mailbox_delete", "alias_delete"):
+    """Attach only server-derived identity needed by adapter delete calls."""
+    action=job["action"]
+    if action not in ("mailbox_suspend", "mailbox_reactivate", "mailbox_delete", "alias_delete"):
         return job
     with connect() as db:
         with db.cursor() as cur:
-            cur.execute("""SELECT lower(b.local_part || '@' || d.domain_name) AS email,
-                lower(b.local_part) AS local_part, lower(d.domain_name) AS domain_name,
-                b.quota_bytes
-                FROM picho_mailboxes b
-                JOIN picho_mail_domains d ON d.id=b.domain_id AND d.tenant_id=b.tenant_id
-                WHERE b.id=%s AND b.tenant_id=%s""", (job["resource_id"], job["tenant_id"]))
-            row = cur.fetchone()
-    if job["action"] == "alias_delete":
-        with connect() as db:
-            with db.cursor() as cur:
+            if action == "alias_delete":
                 cur.execute("""SELECT lower(a.local_part || '@' || d.domain_name) AS address
                     FROM picho_mail_aliases a
                     JOIN picho_mail_domains d ON d.id=a.domain_id AND d.tenant_id=a.tenant_id
                     WHERE a.id=%s AND a.tenant_id=%s""", (job["resource_id"], job["tenant_id"]))
-                row = cur.fetchone()
-        if not row:
-            raise RuntimeError("mail_alias_context_not_found")
+                row=cur.fetchone()
+                error_code="mail_alias_context_not_found"
+            else:
+                cur.execute("""SELECT lower(b.local_part || '@' || d.domain_name) AS email,
+                    lower(b.local_part) AS local_part, lower(d.domain_name) AS domain_name,
+                    b.quota_bytes
+                    FROM picho_mailboxes b
+                    JOIN picho_mail_domains d ON d.id=b.domain_id AND d.tenant_id=b.tenant_id
+                    WHERE b.id=%s AND b.tenant_id=%s""", (job["resource_id"], job["tenant_id"]))
+                row=cur.fetchone()
+                error_code="mailbox_context_not_found"
     if not row:
-        raise RuntimeError("mailbox_context_not_found")
-    job = dict(job)
-    job["payload"] = {**dict(job["payload"]), **dict(row)}
-    return job
+        raise RuntimeError(error_code)
+    enriched=dict(job)
+    enriched["payload"]={**dict(job["payload"]),**dict(row)}
+    return enriched
 
 
 def adapter_request(job):
@@ -271,17 +271,16 @@ def process_one(worker_id):
                 with connect() as cleanup_db:
                     with cleanup_db.cursor() as cleanup_cur:
                         cleanup_cur.execute(
-                            """DELETE FROM picho_mail_aliases
-                               WHERE domain_id=%s AND tenant_id=%s""",
-                            (job["resource_id"],job["tenant_id"]),
-                        )
-                        cleanup_cur.execute(
                             """DELETE FROM picho_mail_domains m
                                WHERE m.id=%s AND m.tenant_id=%s AND m.status='deleting'
                                  AND NOT EXISTS (
                                    SELECT 1 FROM picho_mailboxes b
                                    WHERE b.domain_id=m.id AND b.tenant_id=m.tenant_id
                                      AND b.status<>'deleted'
+                                 )
+                                 AND NOT EXISTS (
+                                   SELECT 1 FROM picho_mail_aliases a
+                                   WHERE a.domain_id=m.id AND a.tenant_id=m.tenant_id
                                  )""",
                             (job["resource_id"],job["tenant_id"]),
                         )
