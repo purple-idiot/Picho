@@ -155,9 +155,12 @@ class MailApiBoundaryTests(unittest.TestCase):
             def __exit__(self, *args): return False
             def execute(self, query, params):
                 self.calls.append((query, params))
+                self.last_query = query
             def fetchone(self):
                 return {"id": domain_id, "domain_name": "axra.co.in", "status": "deleting"}
             def fetchall(self):
+                if "picho_mail_aliases" in self.last_query:
+                    return []
                 return [{"id": deleting_mailbox}, {"id": pending_mailbox}]
 
         class Connection:
