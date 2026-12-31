@@ -118,12 +118,14 @@
       try{baseline=await api("/api/v1/customer/mail/domains/"+domainId+"/dns/propagate",{method:"POST"});}
       catch(err){baselineError=err.message;}
       let brevo=null,brevoError=null;
-      try{brevo=await api("/api/v1/customer/mail/domains/"+domainId+"/brevo/register",{method:"POST"});}
-      catch(err){brevoError=err.message;}
-      const brevoStatus=brevo?.dns_publication_status||"not_completed";
+      if(!baselineError){
+        try{brevo=await api("/api/v1/customer/mail/domains/"+domainId+"/brevo/register",{method:"POST"});}
+        catch(err){brevoError=err.message;}
+      }
+      const brevoStatus=brevo?.dns_publication_status||(baselineError?"not_started":"not_completed");
       const baselineStatus=baseline?.status||"pending";
       const dmarc=Array.isArray(brevo?.records?.publication)?brevo.records.publication.find(x=>x.name==="_dmarc."+domainName):null;
-      const details="Domain activated. DKIM key "+(dkim.status||"prepared")+". Cloudflare mail baseline: "+baselineStatus+(baselineError?" ("+baselineError+")":"")+". Brevo sender records: "+brevoStatus+(brevoError?" ("+brevoError+")":"")+(dmarc?.publication_status?" DMARC: "+dmarc.publication_status+".":"")+". Existing/conflicting customer DNS records are not overwritten; review any reported conflicts.";
+      const details="Mail activation: "+(baselineError?"initial DNS publication needs attention":"initial DNS publication "+baselineStatus)+". DKIM key "+(dkim.status||"prepared")+". Brevo sender records: "+brevoStatus+(baselineError?" (not attempted until initial DNS succeeds: "+baselineError+")":"")+(brevoError?" ("+brevoError+")":"")+(dmarc?.publication_status?" DMARC: "+dmarc.publication_status+".":"")+". Existing/conflicting customer DNS records are not overwritten; review any reported conflicts.";
       notify(details,Boolean(baselineError||brevoError||brevoStatus==="conflict"));
       renderMail();
     }catch(err){notify(err.message,true);activate.disabled=false;activate.textContent="Activate";}
