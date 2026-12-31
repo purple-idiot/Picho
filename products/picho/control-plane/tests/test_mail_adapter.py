@@ -113,6 +113,12 @@ class MailAdapterTests(unittest.TestCase):
         contents = (self.maps / "virtual_aliases").read_text()
         self.assertNotIn("sales@example.test", contents)
         self.assertIn("support@example.test info@example.test", contents)
+        self.assertIn("example.test OK", (self.maps / "virtual_domains").read_text())
+        second = self.request("DELETE", f"/v1/aliases/{alias_id}",
+                              {"address": "support@example.test"},
+                              "picho-mail:test:alias-delete-second")
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertNotIn("example.test", (self.maps / "virtual_domains").read_text())
 
     def test_delete_mailbox_removes_aliases_pointing_to_it(self):
         mailbox_id = "00000000-0000-0000-0000-000000000002"
@@ -124,6 +130,7 @@ class MailAdapterTests(unittest.TestCase):
                                {"email": "info@example.test"}, "picho-mail:test:delete")
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertNotIn("sales@example.test", (self.maps / "virtual_aliases").read_text())
+        self.assertNotIn("example.test", (self.maps / "virtual_domains").read_text())
 
     def test_domain_delete_removes_only_that_domains_dkim_key_and_maps(self):
         domain_id = "00000000-0000-0000-0000-000000000004"
