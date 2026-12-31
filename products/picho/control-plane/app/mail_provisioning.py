@@ -20,6 +20,7 @@ ACTIONS = {
     "mailbox_reactivate": ("POST", "/v1/mailboxes/{resource_id}/reactivate"),
     "mailbox_delete": ("DELETE", "/v1/mailboxes/{resource_id}"),
     "alias_create": ("POST", "/v1/aliases"),
+    "alias_delete": ("DELETE", "/v1/aliases/{resource_id}"),
     "domain_dkim_configure": ("POST", "/v1/domains/{resource_id}/dkim"),
 }
 
@@ -42,10 +43,12 @@ def claim_job(worker_id: str):
                     WHERE prior.tenant_id=j.tenant_id AND prior.resource_id=j.resource_id
                       AND prior.created_at<j.created_at AND prior.status<>'succeeded'
                   ) AND NOT (
-                    j.action='domain_delete' AND EXISTS (
-                      SELECT 1 FROM picho_mailboxes mb
-                      WHERE mb.domain_id=j.resource_id AND mb.tenant_id=j.tenant_id
-                        AND mb.status<>'deleted'
+                    j.action='domain_delete' AND (
+                      EXISTS (SELECT 1 FROM picho_mailboxes mb
+                        WHERE mb.domain_id=j.resource_id AND mb.tenant_id=j.tenant_id
+                          AND mb.status<>'deleted')
+                      OR EXISTS (SELECT 1 FROM picho_mail_aliases a
+                        WHERE a.domain_id=j.resource_id AND a.tenant_id=j.tenant_id)
                     )
                   )
                 ORDER BY j.available_at,j.created_at
@@ -62,7 +65,7 @@ def claim_job(worker_id: str):
 
 def enrich_job_payload(job):
     """Attach only server-derived mailbox identity needed by lifecycle adapter calls."""
-    if job["action"] not in ("mailbox_suspend", "mailbox_reactivate", "mailbox_delete"):
+    if job["action"] not in ("mailbox_suspend", "mailbox_reactivate", "mailbox_delete", "alias_delete"):
         return job
     with connect() as db:
         with db.cursor() as cur:
@@ -73,6 +76,16 @@ def enrich_job_payload(job):
                 JOIN picho_mail_domains d ON d.id=b.domain_id AND d.tenant_id=b.tenant_id
                 WHERE b.id=%s AND b.tenant_id=%s""", (job["resource_id"], job["tenant_id"]))
             row = cur.fetchone()
+    if job["action"] == "alias_delete":
+        with connect() as db:
+            with db.cursor() as cur:
+                cur.execute("""SELECT lower(a.local_part || '@' || d.domain_name) AS address
+                    FROM picho_mail_aliases a
+                    JOIN picho_mail_domains d ON d.id=a.domain_id AND d.tenant_id=a.tenant_id
+                    WHERE a.id=%s AND a.tenant_id=%s""", (job["resource_id"], job["tenant_id"]))
+                row = cur.fetchone()
+        if not row:
+            raise RuntimeError("mail_alias_context_not_found")
     if not row:
         raise RuntimeError("mailbox_context_not_found")
     job = dict(job)
@@ -133,6 +146,9 @@ def finish_job(job,worker_id,error_code=None):
                         (mailbox_status,job["resource_id"],job["tenant_id"]))
                 if job["action"]=="domain_dkim_configure":
                     cur.execute("UPDATE picho_mail_domains SET dkim_status='configured',updated_at=NOW() WHERE id=%s AND tenant_id=%s",
+                        (job["resource_id"],job["tenant_id"]))
+                if job["action"]=="alias_delete":
+                    cur.execute("DELETE FROM picho_mail_aliases WHERE id=%s AND tenant_id=%s",
                         (job["resource_id"],job["tenant_id"]))
             else:
                 dead=int(job["attempts"])>=12
