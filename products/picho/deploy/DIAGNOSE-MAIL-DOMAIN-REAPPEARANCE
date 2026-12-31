@@ -2,3 +2,5 @@ Trigger read-only diagnosis of mail-domain reappearance.
 Retry after SSH host-key fix.
 Retry after correcting the known_hosts newline.
 Retry after correcting verified hosting-domain diagnostic column.
+
+Read-only post-deploy inspection requested 2026-12-31.
