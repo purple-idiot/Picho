@@ -52,6 +52,27 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(merged["provider"], fresh)
         self.assertEqual(merged["publication"], publication)
 
+    def test_customer_brevo_raw_config_returns_unmodified_provider_payload(self):
+        from app.brevo_domains import customer_brevo_raw_config
+        domain_id = uuid4()
+        context = {"connection_type": "ns", "domain_name": "example.com", "mail_domain_id": str(domain_id)}
+        raw_provider = {
+            "verified": False,
+            "authenticated": False,
+            "dns_records": {
+                "dkim_record": {"type": "TXT", "host_name": "mail._domainkey", "value": "provider-raw", "status": False},
+                "unexpected_record": {"type": "CNAME", "host_name": "selector", "value": "target.example.net", "status": "pending"},
+            },
+            "provider_extra_field": {"preserved": True},
+        }
+        with patch("app.brevo_domains._domain_context", return_value=context), \\
+             patch("app.brevo_domains._domain_config", return_value=raw_provider) as fetch:
+            result = customer_brevo_raw_config(domain_id, {"tenant_id": "tenant-1"})
+        fetch.assert_called_once_with("example.com")
+        self.assertEqual(result, raw_provider)
+        self.assertIn("provider_extra_field", result)
+        self.assertEqual(result["dns_records"]["unexpected_record"]["type"], "CNAME")
+
     def test_customer_brevo_dns_pull_is_read_only_and_returns_cloudflare_ready_records(self):
         from app.brevo_domains import customer_brevo_dns_instructions
         domain_id = uuid4()
