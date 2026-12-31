@@ -22,6 +22,7 @@ ACTIONS = {
     "alias_create": ("POST", "/v1/aliases"),
     "alias_delete": ("DELETE", "/v1/aliases/{resource_id}"),
     "domain_dkim_configure": ("POST", "/v1/domains/{resource_id}/dkim"),
+    "domain_delete": ("DELETE", "/v1/domains/{resource_id}"),
 }
 
 def connect():
@@ -42,6 +43,9 @@ def claim_job(worker_id: str):
                     SELECT 1 FROM picho_mail_provisioning_jobs prior
                     WHERE prior.tenant_id=j.tenant_id AND prior.resource_id=j.resource_id
                       AND prior.created_at<j.created_at AND prior.status<>'succeeded'
+                      AND NOT (j.action='domain_delete'
+                               AND prior.action='domain_dkim_configure'
+                               AND prior.status='dead')
                   ) AND NOT (
                     j.action='domain_delete' AND (
                       EXISTS (SELECT 1 FROM picho_mailboxes mb
@@ -247,11 +251,12 @@ def process_one(worker_id):
             with connect() as db:
                 with db.cursor() as cur:
                     cur.execute(
-                        """SELECT id FROM picho_mail_domains
+                        """SELECT id,domain_name,dkim_selector FROM picho_mail_domains
                            WHERE id=%s AND tenant_id=%s AND status='deleting'""",
                         (job["resource_id"], job["tenant_id"]),
                     )
-                    domain_exists=cur.fetchone() is not None
+                    domain_row=cur.fetchone()
+                    domain_exists=domain_row is not None
                     cur.execute(
                         """SELECT COUNT(*) AS remaining FROM picho_mailboxes
                            WHERE domain_id=%s AND tenant_id=%s AND status<>'deleted'""",
@@ -265,6 +270,19 @@ def process_one(worker_id):
                 delete_brevo_sender_domain_and_owned_dns(
                     str(job["resource_id"]),str(job["tenant_id"])
                 )
+                # DKIM keys and selector/path maps are local adapter resources.
+                # Clean them only when this domain actually has a saved selector.
+                if domain_row.get("dkim_selector"):
+                    adapter_request({
+                        "action": "domain_delete",
+                        "resource_id": str(job["resource_id"]),
+                        "tenant_id": str(job["tenant_id"]),
+                        "payload": {
+                            "domain_name": domain_row["domain_name"],
+                            "selector": domain_row["dkim_selector"],
+                        },
+                        "idempotency_key": "picho-mail:domain_delete:" + str(job["resource_id"]),
+                    })
                 # Commit the local delete only after every owned external
                 # resource has been confirmed absent. A missing local row is
                 # already complete and is handled idempotently on retry.
