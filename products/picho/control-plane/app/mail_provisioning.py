@@ -283,6 +283,18 @@ def process_one(worker_id):
                         },
                         "idempotency_key": "picho-mail:domain_delete:" + str(job["resource_id"]),
                     })
+                # A dead DKIM configure job is superseded by the confirmed
+                # domain cleanup; it must not remain as a blocker or alert.
+                with connect() as cleanup_db:
+                    with cleanup_db.cursor() as cleanup_cur:
+                        cleanup_cur.execute(
+                            """UPDATE picho_mail_provisioning_jobs
+                               SET status='succeeded',lease_owner=NULL,lease_expires_at=NULL,
+                                   last_error_code=NULL,completed_at=NOW(),updated_at=NOW()
+                               WHERE tenant_id=%s AND resource_id=%s
+                                 AND action='domain_dkim_configure' AND status='dead'""",
+                            (job["tenant_id"],job["resource_id"]),
+                        )
                 # Commit the local delete only after every owned external
                 # resource has been confirmed absent. A missing local row is
                 # already complete and is handled idempotently on retry.
