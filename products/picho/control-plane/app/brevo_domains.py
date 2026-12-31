@@ -105,19 +105,24 @@ def normalize_brevo_dns_records(domain_name: str, records: Any) -> list[dict[str
     normalized: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for label, item in records.items():
+        # Brevo may include optional null fields (for example dkim_record)
+        # alongside the active CNAME/TXT instructions. Ignore null entries,
+        # but reject malformed non-null records rather than guessing.
+        if item is None:
+            continue
         if not isinstance(item, dict):
             raise BrevoError("brevo_dns_record_invalid")
         record_type = str(item.get("type", "")).upper()
         host_name = item.get("host_name", item.get("hostName", ""))
         value = item.get("value")
-        if record_type != "TXT" or not isinstance(host_name, str) or not isinstance(value, str) or not value.strip():
+        if record_type not in {"TXT", "CNAME"} or not isinstance(host_name, str) or not isinstance(value, str) or not value.strip():
             raise BrevoError("brevo_dns_record_invalid")
         owner = _record_fqdn(host_name, domain_name)
         if owner != domain_name and not owner.endswith("." + domain_name):
             raise BrevoError("brevo_dns_owner_outside_domain")
         entry = {
             "label": str(label),
-            "type": "TXT",
+            "type": record_type,
             "name": owner,
             "value": value.strip(),
             "provider_status": "verified" if item.get("status") is True else "pending",
@@ -237,7 +242,7 @@ def _prepare_dns(context: dict[str, Any], records: list[dict[str, str]]) -> tupl
             outcome = cloudflare_dns.create_zone_record(
                 context["provider_zone_id"],
                 {
-                    "type": "TXT",
+                    "type": record["type"],
                     "name": record["name"],
                     "content": record["value"],
                     "ttl": 1,
@@ -453,6 +458,62 @@ def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) ->
         raise HTTPException(status, exc.code) from exc
 
 
+def publish_brevo_sender_domain_dns(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
+    """Publish the saved Brevo TXT/CNAME instructions additively to the assigned zone."""
+    context = _domain_context(domain_id, tenant_id)
+    _require_ns_managed(context)
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT id,dns_records FROM picho_brevo_sender_domains
+                   WHERE tenant_id=%s AND mail_domain_id=%s FOR UPDATE""",
+                (tenant_id, str(domain_id)),
+            )
+            saved = cur.fetchone()
+            if saved is None:
+                raise HTTPException(409, "brevo_sender_domain_not_registered")
+            stored = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
+            records = stored.get("provider") if isinstance(stored.get("provider"), list) else []
+            if not records:
+                raise HTTPException(409, "brevo_dns_records_not_available")
+
+            status, publication = _prepare_dns_serialized(context, records)
+            cur.execute(
+                """UPDATE picho_brevo_sender_domains
+                   SET dns_publication_status=%s,
+                       dns_records=jsonb_set(COALESCE(dns_records,'{}'::jsonb),
+                           '{publication}',%s::jsonb,true),
+                       updated_by=%s,updated_at=NOW()
+                   WHERE id=%s AND tenant_id=%s
+                   RETURNING id,dns_publication_status,dns_records""",
+                (status, json.dumps(publication), actor, str(saved["id"]), tenant_id),
+            )
+            updated = cur.fetchone()
+            cur.execute(
+                """INSERT INTO picho_brevo_sender_domain_events
+                   (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
+                   VALUES(%s,%s,%s,'dns_publication',%s,%s::jsonb,%s)""",
+                (str(uuid4()), tenant_id, str(saved["id"]), status,
+                 json.dumps({"record_count": len(records),
+                             "created_count": sum(x.get("publication_status") == "created" for x in publication),
+                             "conflict_count": sum(x.get("publication_status") == "conflict_requires_review" for x in publication)}),
+                 actor),
+            )
+    return {
+        "domain": context["domain_name"],
+        "dns_publication_status": updated["dns_publication_status"],
+        "cloudflare_payload": {
+            "zone_id": context["provider_zone_id"],
+            "records": [
+                {"type": item["type"], "name": item["name"], "content": item["value"], "proxied": False}
+                for item in records
+            ],
+        },
+        "publication": publication,
+        "message": "Brevo records were submitted additively. Existing or conflicting customer DNS records were not overwritten.",
+    }
+
+
 def _merge_provider_dns_status(saved_dns_records: Any, records: list[dict[str, str]]) -> dict[str, Any]:
     """Refresh Brevo's view while preserving the independent DNS publication history."""
     current = saved_dns_records if isinstance(saved_dns_records, dict) else {}
@@ -564,6 +625,11 @@ def operator_brevo_status_inventory(identity: dict = Depends(current_identity)):
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/register", status_code=201)
 def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
     return register_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
+
+
+@router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/publish")
+def customer_publish_brevo_domain_dns(domain_id: UUID, who=Depends(customer)):
+    return publish_brevo_sender_domain_dns(domain_id, str(who["tenant_id"]), who["sub"])
 
 
 @router.get("/api/v1/customer/mail/domains/{domain_id}/brevo/raw")
