@@ -229,7 +229,7 @@ jobs:
 
   build-and-publish-images:
     name: Build and publish immutable container images
-    if: github.ref == 'refs/heads/feature/picho-hosting'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feature/picho-hosting'
     needs:
       - control-plane-tests
       - compose-validation
