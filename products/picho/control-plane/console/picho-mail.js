@@ -185,14 +185,15 @@
         if(!out)throw new Error("DNS details panel is unavailable");
         b.disabled=true;b.textContent="Pulling…";
         try{
-          const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo/dns-instructions");
-          const records=Array.isArray(r.records)?r.records:[];
+          // Use the shared authenticated API helper so the active Picho Bearer
+          // token is attached automatically. Fetch raw provider JSON to expose
+          // Brevo's exact schema when normalization rejects a record.
+          const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo/raw");
           out.hidden=false;
-          out.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><b>Brevo DNS instructions · '+esc(r.domain)+'</b><span>'+records.length+' record(s) · Cloudflare</span></div>'+
-            '<p style="margin:8px 0">These are the current records returned by Brevo. Review and add them in the matching Cloudflare DNS zone. Picho has not changed Cloudflare.</p>'+
-            (records.length?'<div class="table-wrap"><table><thead><tr><th>RECORD</th><th>TYPE</th><th>NAME</th><th>VALUE</th><th>BREVO STATUS</th></tr></thead><tbody>'+records.map(x=>'<tr><td>'+esc(x.label||"—")+'</td><td>'+esc(x.type)+'</td><td><code>'+esc(x.name)+'</code></td><td><code style="white-space:normal;overflow-wrap:anywhere">'+esc(x.value)+'</code></td><td>'+esc(x.provider_status||"pending")+'</td></tr>').join("")+'</tbody></table></div>':'<p>Brevo returned no DNS records for this domain.</p>')+
-            '<p><b>Brevo:</b> verified '+(r.verified?"yes":"no")+' · authenticated '+(r.authenticated?"yes":"no")+'</p>';
-          notify("Fetched "+records.length+" Brevo DNS record(s). No Cloudflare changes made.");
+          out.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><b>Raw Brevo response</b><span>Read-only · no Cloudflare changes</span></div>'+
+            '<p style="margin:8px 0">This is the unmodified response returned by Brevo. Review the DNS record field names and values below. Treat verification tokens and DKIM values as sensitive.</p>'+
+            '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:560px;overflow:auto;padding:12px;border-radius:8px;background:var(--surface-muted,#f3f4f6)">'+esc(JSON.stringify(r,null,2))+'</pre>';
+          notify("Fetched the raw Brevo response. No Cloudflare changes made.");
         }finally{b.disabled=false;b.textContent="Pull Brevo DNS details";}
       }
       else if(b.dataset.mailBrevoStatus){const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo");notify("Brevo status refreshed: verified="+r.verified+", authenticated="+r.authenticated);renderMail();}
