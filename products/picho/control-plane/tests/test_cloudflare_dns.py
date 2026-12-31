@@ -36,6 +36,23 @@ class CloudflareDnsTests(unittest.TestCase):
             cloudflare_dns.create_record({"type": "A", "name": "mail.apsire.co.in",
                 "content": "192.0.2.10", "proxied": True})
 
+    @patch("app.cloudflare_dns.list_zone_records", return_value=[{
+        "id": "spf-1", "type": "TXT", "name": "example.com",
+        "content": "v=spf1 mx -all",
+    }])
+    @patch("app.cloudflare_dns._zone_request", return_value={
+        "result": {"id": "brevo-1", "type": "TXT", "name": "example.com",
+                   "content": "brevo-code:abc"}
+    })
+    def test_distinct_txt_records_can_coexist_at_domain_apex(self, request, list_records):
+        result = cloudflare_dns.create_zone_record("zone-1", {
+            "type": "TXT", "name": "example.com",
+            "content": "brevo-code:abc", "ttl": 1, "proxied": False,
+        })
+        self.assertTrue(result["created"])
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[0], "POST")
+
     def test_missing_credentials_fail_closed(self):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "not_configured"):
