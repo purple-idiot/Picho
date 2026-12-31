@@ -6,3 +6,5 @@ Retry after correcting verified hosting-domain diagnostic column.
 Read-only post-deploy inspection requested 2026-12-31.
 
 Inspect exact axra mail deletion job state.
+
+Re-run after adding deletion-job detail to diagnostic workflow.
