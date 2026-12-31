@@ -1,22 +1,18 @@
-name: Picho — Diagnose mail domain reappearance
-
+name: Picho — Remove stale axra mail-domain record
 on:
   push:
     branches: [feature/picho-hosting]
     paths:
       - "products/picho/deploy/DIAGNOSE-MAIL-DOMAIN-REAPPEARANCE"
-
 permissions:
   contents: read
-
 concurrency:
-  group: picho-diagnose-mail-domain-reappearance
+  group: picho-delete-axra-mail-domain
   cancel-in-progress: false
-
 jobs:
-  diagnose:
+  delete-mail-record:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: picho-vm
     steps:
@@ -24,7 +20,6 @@ jobs:
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
-
       - name: Install pinned VM host key
         env:
           VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
@@ -32,10 +27,9 @@ jobs:
           set -euo pipefail
           test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          printf '%s\\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-
-      - name: Read live mail and hosting domain state
+      - name: Back up database and remove only the stale mail-domain row
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -55,41 +49,45 @@ jobs:
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
+          backup_dir="$HOME/Picho-db-backups"
+          install -d -m 700 "$backup_dir"
+          backup_file="$backup_dir/pre-axra-mail-domain-delete-$(date -u +%Y%m%dT%H%M%SZ).dump"
+          umask 077
+          docker exec "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup_file"
+          test -s "$backup_file"
+          chmod 600 "$backup_file"
+          sha256sum "$backup_file"
           docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off' <<'SQL'
-          SELECT 'MAIL_DOMAIN_ROWS' AS section;
-          SELECT md.id, md.domain_name, md.status, md.tenant_id, t.name AS tenant_name,
-                 md.dns_status, md.dkim_status, md.created_at, md.updated_at
-          FROM picho.picho_mail_domains md
-          LEFT JOIN picho.picho_tenants t ON t.id=md.tenant_id
-          ORDER BY md.created_at DESC;
-
-          SELECT 'ACTIVE_DOMAIN_CONNECTIONS' AS section;
-          SELECT dc.id, dc.hostname, dc.status, dc.tenant_id, t.name AS tenant_name,
-                 dc.created_at, dc.updated_at
-          FROM picho.picho_domain_connections dc
-          LEFT JOIN picho.picho_tenants t ON t.id=dc.tenant_id
-          WHERE dc.status='active'
-          ORDER BY dc.hostname;
-
-          SELECT 'VERIFIED_HOSTING_DOMAINS' AS section;
-          SELECT d.id, d.hostname, d.status, d.tenant_id, t.name AS tenant_name,
-                 d.created_at
-          FROM picho.picho_domains d
-          LEFT JOIN picho.picho_tenants t ON t.id=d.tenant_id
-          WHERE d.status='verified'
-          ORDER BY d.hostname;
-
-          SELECT 'AXRA_MAIL_DELETE_JOB' AS section;
-SELECT id, action, resource_id, status, attempts, last_error_code,
-       available_at, lease_expires_at, created_at, updated_at, completed_at
-FROM picho.picho_mail_provisioning_jobs
-WHERE tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852'
-ORDER BY created_at DESC;
-
-SELECT 'MAIL_TABLE_COUNTS' AS section;
-          SELECT
-            (SELECT count(*) FROM picho.picho_mail_domains) AS mail_domains,
-            (SELECT count(*) FROM picho.picho_mail_provisioning_jobs) AS provisioning_jobs,
-            (SELECT count(*) FROM picho.picho_mail_ops_alerts) AS mail_ops_alerts;
+          BEGIN;
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM picho.picho_mail_domains WHERE id='e72778a0-8b25-4fd8-a0ce-c2dc20c1a9fc' AND domain_name='axra.co.in' AND tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852' AND status='deleting') THEN
+              RAISE EXCEPTION 'Guard failed: expected stale axra mail-domain row not found';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM picho.picho_domain_connections WHERE id='d88112ab-3aa4-451a-989b-0fdcf34b6dcd' AND hostname='axra.co.in' AND status='active') THEN
+              RAISE EXCEPTION 'Guard failed: active website connection missing';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM picho.picho_domains WHERE id='ccf031e7-c075-4ca5-91b3-c65d28ef55c3' AND hostname='axra.co.in' AND status='verified') THEN
+              RAISE EXCEPTION 'Guard failed: verified website domain missing';
+            END IF;
+          END $$;
+          DELETE FROM picho.picho_mail_domains
+          WHERE id='e72778a0-8b25-4fd8-a0ce-c2dc20c1a9fc' AND domain_name='axra.co.in'
+            AND tenant_id='4ce12a14-fa08-404f-b6f6-58b171aac852' AND status='deleting';
+          DO $$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM picho.picho_mail_domains WHERE id='e72778a0-8b25-4fd8-a0ce-c2dc20c1a9fc') THEN
+              RAISE EXCEPTION 'Delete verification failed';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM picho.picho_domain_connections WHERE id='d88112ab-3aa4-451a-989b-0fdcf34b6dcd' AND hostname='axra.co.in' AND status='active')
+               OR NOT EXISTS (SELECT 1 FROM picho.picho_domains WHERE id='ccf031e7-c075-4ca5-91b3-c65d28ef55c3' AND hostname='axra.co.in' AND status='verified') THEN
+              RAISE EXCEPTION 'Website-hosting preservation check failed';
+            END IF;
+          END $$;
+          COMMIT;
+          SELECT 'MAIL_DOMAIN_REMAINING' AS check, count(*) AS rows FROM picho.picho_mail_domains WHERE domain_name='axra.co.in';
+          SELECT 'WEBSITE_CONNECTION_PRESERVED' AS check, count(*) AS rows FROM picho.picho_domain_connections WHERE id='d88112ab-3aa4-451a-989b-0fdcf34b6dcd' AND hostname='axra.co.in' AND status='active';
+          SELECT 'VERIFIED_WEBSITE_DOMAIN_PRESERVED' AS check, count(*) AS rows FROM picho.picho_domains WHERE id='ccf031e7-c075-4ca5-91b3-c65d28ef55c3' AND hostname='axra.co.in' AND status='verified';
           SQL
+          echo "BACKUP_FILE=$backup_file"
           REMOTE
