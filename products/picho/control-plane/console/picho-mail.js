@@ -230,4 +230,21 @@
       else if(b.dataset.mailDelete&&confirm("Delete this mailbox? Its server-side deletion will be queued.")){await api("/api/v1/customer/mail/mailboxes/"+id,{method:"DELETE"});notify("Mailbox deletion queued.");renderMail();}
     }catch(err){notify(err.message,true);}
   });
+
+  async function renderFMail(){
+    if(state.page!=="f_mail"||state.mode!=="customer")return;
+    const host=document.getElementById("f-mail-root");if(!host)return;
+    host.innerHTML='<div class="panel"><div class="empty">Loading verified NS domains…</div></div>';
+    try{
+      const connections=await api("/api/v1/customer/domain-connections");
+      if(state.page!=="f_mail"||state.mode!=="customer")return;
+      const verified=[...new Map(connections.filter(d=>d.status==="active"&&d.connection_type==="ns"&&d.hostname).map(d=>[String(d.hostname).toLowerCase(),String(d.hostname)])).values()].sort((a,b)=>a.localeCompare(b));
+      const options=verified.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
+      host.innerHTML='<div class="panel"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">Only domains verified through NS delegation are eligible for Mail activation.</div></div></div><div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="f-mail-domain">Verified NS domain</label><select id="f-mail-domain" required><option value="">Select a verified domain</option>'+options+'</select></div><button class="btn primary" id="f-mail-activate" type="button" disabled>Activate</button></div>'+(verified.length?'':'<div class="notice">No active NS-verified domains are available. Verify a domain using NS delegation in Hosting → Domains.</div>')+'</div>';
+      const select=document.getElementById("f-mail-domain"),button=document.getElementById("f-mail-activate");
+      select?.addEventListener("change",()=>{button.disabled=!select.value;});
+      button?.addEventListener("click",()=>{if(select.value)notify("Selected "+select.value+". Mail activation workflow is the next implementation step.");});
+    }catch(err){host.innerHTML='<div class="notice">Could not load verified NS domains: '+esc(err.message)+'</div>';}
+  }
+  window.renderFMail=renderFMail;
 })();
