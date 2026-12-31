@@ -41,7 +41,7 @@
         boxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"": "pending")+'">'+esc(b.status)+'</span></td><td><button class="btn" data-mail-password="'+esc(b.id)+'">Password</button> <button class="btn" data-mail-quota="'+esc(b.id)+'">Quota</button> '+(b.status==="active"?'<button class="btn" data-mail-suspend="'+esc(b.id)+'">Suspend</button>':b.status==="suspended"?'<button class="btn" data-mail-reactivate="'+esc(b.id)+'">Reactivate</button>':'')+' <button class="btn" data-mail-delete="'+esc(b.id)+'">Delete</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><h3>No mailboxes</h3><p>Once a domain is verified and mail provisioning is available, create your first mailbox.</p></div>';
       const aliasRows=aliases.length?'<div class="table-wrap"><table><thead><tr><th>ALIAS</th><th>DESTINATION</th><th>STATUS</th></tr></thead><tbody>'+aliases.map(a=>'<tr><td>'+esc(a.local_part+"@"+a.domain_name)+'</td><td>'+esc(a.destination)+'</td><td>'+esc(a.status)+'</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No aliases created.</p></div>';
       const domainPicker=verifiedHostingDomains.length
-        ? '<div class="panel mail-domain-picker"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">Select the domain you want to activate for Email.</div></div></div><div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="mail-workspace-domain">Verified domain</label><select id="mail-workspace-domain" required><option value="">Select a verified domain</option>'+hostingDomainOptions+'</select></div><button class="btn primary" id="mail-workspace-activate" type="button">Activate</button> <button class="btn" id="mail-cloudflare-test" type="button">Test Cloudflare DNS</button></div></div>'
+        ? '<div class="panel mail-domain-picker"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">Select the domain you want to activate for Email.</div></div></div><div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="mail-workspace-domain">Verified domain</label><select id="mail-workspace-domain" required><option value="">Select a verified domain</option>'+hostingDomainOptions+'</select></div><button class="btn primary" id="mail-workspace-activate" type="button">Activate</button> <button class="btn" id="mail-cloudflare-test" type="button">Test Cloudflare + Brevo</button></div></div>'
         : '<div class="panel mail-domain-picker"><div class="panel-head"><div><div class="panel-title">Choose a verified domain</div><div class="panel-sub">No verified NS-managed domains are available yet.</div></div></div><div class="notice">Verify a domain in Hosting → Domains. It will appear here automatically.</div></div>';
       host.innerHTML=
         domainPicker+
@@ -111,9 +111,10 @@
       testDns.disabled=true;testDns.textContent="Testing…";
       try{
         const result=await api("/api/v1/customer/mail/cloudflare-test",{method:"POST",body:JSON.stringify({domain_name:domainName})});
-        notify("Cloudflare test MX "+result.status+": "+result.record_name+" → "+result.record_value+" (priority "+result.priority+").");
+        const cf=result.cloudflare||{};const brevo=result.brevo||{};
+        notify("Cloudflare: "+(cf.status||"unknown")+" ("+(cf.record_name||domainName)+"). Brevo API: "+(brevo.status==="connected"?"connected":brevo.status||"unknown")+". No Brevo sender domain was registered.");
       }catch(err){notify("Cloudflare test failed: "+err.message,true);}
-      finally{testDns.disabled=false;testDns.textContent="Test Cloudflare DNS";}
+      finally{testDns.disabled=false;testDns.textContent="Test Cloudflare + Brevo";}
       return;
     }
     const activate=e.target.closest("#mail-workspace-activate");
