@@ -41,12 +41,23 @@ def next_domain_name(cur,domain_id):
     row=cur.fetchone()
     return row["domain_name"] if row else ""
 
-def enqueue_provisioning(cur,tenant_id,action,resource_id,payload):
+def enqueue_provisioning(cur,tenant_id,action,resource_id,payload,retry_dead=False):
     encoded=json.dumps(payload,sort_keys=True,separators=(",",":"))
     key="picho-mail:"+action+":"+str(resource_id)+":"+hashlib.sha256(encoded.encode()).hexdigest()[:24]
-    cur.execute("""INSERT INTO picho_mail_provisioning_jobs
+    conflict_sql = """ON CONFLICT(idempotency_key) DO NOTHING"""
+    if retry_dead:
+        # An explicit domain-delete retry may revive an unfinished pending/dead
+        # job. Never steal a live worker lease or replay a succeeded operation.
+        conflict_sql = """ON CONFLICT(idempotency_key) DO UPDATE SET
+            status='pending',available_at=NOW(),attempts=CASE
+                WHEN picho_mail_provisioning_jobs.status='dead' THEN 0
+                ELSE picho_mail_provisioning_jobs.attempts END,
+            lease_owner=NULL,lease_expires_at=NULL,last_error_code=NULL,
+            completed_at=NULL,updated_at=NOW()
+            WHERE picho_mail_provisioning_jobs.status IN ('pending','dead')"""
+    cur.execute(f"""INSERT INTO picho_mail_provisioning_jobs
         (id,tenant_id,action,resource_id,idempotency_key,payload)
-        VALUES(%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT(idempotency_key) DO NOTHING""",
+        VALUES(%s,%s,%s,%s,%s,%s::jsonb) {conflict_sql}""",
         (uuid4(),tenant_id,action,resource_id,key,encoded))
 
 def audit(cur,identity,action,resource,metadata=None):
@@ -133,7 +144,7 @@ def add_domain(req:DomainIn,who=Depends(customer)):
 
 @router.delete("/api/v1/customer/mail/domains/{domain_id}",status_code=202)
 def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
-    """Delete only this tenant's mail domain and its dependent mail resources."""
+    """Delete only this tenant's mail domain and resume any unfinished cleanup."""
     with connect() as db:
         with db.cursor() as c:
             c.execute(
@@ -144,38 +155,46 @@ def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
             domain = c.fetchone()
             if not domain:
                 raise HTTPException(404, "mail_domain_not_found")
-            if domain["status"] == "deleting":
-                return {"status": "deleting", "domain_name": domain["domain_name"]}
-            c.execute(
-                """UPDATE picho_mail_domains SET status='deleting',updated_at=NOW()
-                   WHERE id=%s AND tenant_id=%s""",
-                (domain_id, who["tenant_id"]),
-            )
+            first_request = domain["status"] != "deleting"
+            if first_request:
+                c.execute(
+                    """UPDATE picho_mail_domains SET status='deleting',updated_at=NOW()
+                       WHERE id=%s AND tenant_id=%s""",
+                    (domain_id, who["tenant_id"]),
+                )
+            # Include mailboxes already marked deleting: their original job may
+            # be missing, dead, or waiting behind an earlier failed operation.
             c.execute(
                 """SELECT id FROM picho_mailboxes
                    WHERE domain_id=%s AND tenant_id=%s
-                     AND status NOT IN ('deleted','deleting') FOR UPDATE""",
+                     AND status <> 'deleted' FOR UPDATE""",
                 (domain_id, who["tenant_id"]),
             )
             mailbox_ids = [row["id"] for row in c.fetchall()]
             for mailbox_id in mailbox_ids:
                 c.execute(
                     """UPDATE picho_mailboxes SET status='deleting',updated_at=NOW()
-                       WHERE id=%s AND tenant_id=%s""",
+                       WHERE id=%s AND tenant_id=%s AND status <> 'deleted'""",
                     (mailbox_id, who["tenant_id"]),
                 )
-                audit(c, who, "mailbox_deleted", mailbox_id, {"reason": "mail_domain_deleted"})
-                enqueue_provisioning(c, who["tenant_id"], "mailbox_delete", mailbox_id, {})
+                if first_request:
+                    audit(c, who, "mailbox_deleted", mailbox_id, {"reason": "mail_domain_deleted"})
+                enqueue_provisioning(
+                    c, who["tenant_id"], "mailbox_delete", mailbox_id, {}, retry_dead=True
+                )
             c.execute(
                 "DELETE FROM picho_mail_aliases WHERE domain_id=%s AND tenant_id=%s",
                 (domain_id, who["tenant_id"]),
             )
-            audit(c, who, "mail_domain_deletion_requested", domain_id,
-                  {"domain_name": domain["domain_name"], "mailboxes_queued": len(mailbox_ids)})
-            enqueue_provisioning(c, who["tenant_id"], "domain_delete", domain_id,
-                                 {"domain_name": domain["domain_name"]})
+            if first_request:
+                audit(c, who, "mail_domain_deletion_requested", domain_id,
+                      {"domain_name": domain["domain_name"], "mailboxes_queued": len(mailbox_ids)})
+            enqueue_provisioning(
+                c, who["tenant_id"], "domain_delete", domain_id,
+                {"domain_name": domain["domain_name"]}, retry_dead=True
+            )
     return {"status": "deleting", "domain_name": domain["domain_name"],
-            "mailboxes_queued": len(mailbox_ids)}
+            "mailboxes_queued": len(mailbox_ids), "resumed": not first_request}
 
 @router.get("/api/v1/customer/mail/domains")
 def domains(who=Depends(customer)):
