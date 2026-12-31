@@ -44,14 +44,16 @@ def claim_job(worker_id: str):
                     WHERE prior.tenant_id=j.tenant_id AND prior.resource_id=j.resource_id
                       AND prior.created_at<j.created_at AND prior.status<>'succeeded'
                       AND NOT (
-                        prior.status='dead'
-                        AND (
-                          (j.action='domain_delete' AND prior.action='domain_dkim_configure')
-                          OR (j.action='mailbox_delete' AND prior.action='mailbox_create'
-                              AND prior.last_error_code='mail_provisioner_not_configured')
-                          OR (j.action='alias_delete' AND prior.action='alias_create'
-                              AND prior.last_error_code='mail_provisioner_not_configured')
-                        )
+                        (j.action='domain_delete' AND prior.action='domain_dkim_configure'
+                         AND prior.status='dead')
+                        OR (j.action='mailbox_delete' AND prior.action='mailbox_create'
+                            AND prior.status IN ('pending','dead')
+                            AND (prior.last_error_code IS NULL
+                                 OR prior.last_error_code='mail_provisioner_not_configured'))
+                        OR (j.action='alias_delete' AND prior.action='alias_create'
+                            AND prior.status IN ('pending','dead')
+                            AND (prior.last_error_code IS NULL
+                                 OR prior.last_error_code='mail_provisioner_not_configured'))
                       )
                   ) AND NOT (
                     j.action='domain_delete' AND (
@@ -105,20 +107,45 @@ def enrich_job_payload(job):
 
 
 def delete_resource_was_never_provisioned(job, create_action):
-    """Skip adapter DELETE only when the matching CREATE never reached the adapter."""
-    if (os.getenv("PICHO_MAIL_PROVISIONER_URL", "").strip()
-            and len(os.getenv("PICHO_MAIL_PROVISIONER_TOKEN", "")) >= 32):
-        return False
+    """Skip adapter DELETE only when the matching CREATE provably never reached it."""
+    adapter_configured = (
+        bool(os.getenv("PICHO_MAIL_PROVISIONER_URL", "").strip())
+        and len(os.getenv("PICHO_MAIL_PROVISIONER_TOKEN", "")) >= 32
+    )
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT last_error_code FROM picho_mail_provisioning_jobs
+                """SELECT id,status,last_error_code FROM picho_mail_provisioning_jobs
                    WHERE tenant_id=%s AND resource_id=%s AND action=%s
                    ORDER BY created_at DESC LIMIT 1""",
                 (job["tenant_id"], job["resource_id"], create_action),
             )
             row=cur.fetchone()
-    return bool(row and row.get("last_error_code")=="mail_provisioner_not_configured")
+    if not row:
+        return False
+    if row["status"] == "succeeded":
+        return False
+    if row["status"] == "processing":
+        raise RuntimeError("mail_create_not_completed")
+    if row["status"] not in ("pending", "dead"):
+        return False
+    if row.get("last_error_code") not in (None, "mail_provisioner_not_configured"):
+        return False
+    if adapter_configured and row["status"] == "pending":
+        raise RuntimeError("mail_create_not_completed")
+
+    # No adapter request was ever possible. Cancel the queued CREATE so it
+    # cannot run after this deletion and recreate the resource.
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """UPDATE picho_mail_provisioning_jobs
+                   SET status='succeeded',lease_owner=NULL,lease_expires_at=NULL,
+                       last_error_code=NULL,completed_at=NOW(),updated_at=NOW()
+                   WHERE id=%s AND status IN ('pending','dead')""",
+                (row["id"],),
+            )
+    return True
 
 
 def adapter_request(job):
