@@ -259,7 +259,7 @@
       };
       const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+
-          (d.status==="deleting"?'Deletion in progress':'<button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
+          (d.status==="deleting"?'Deletion in progress · <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Retry deletion</button>':'<button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
           '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
       host.innerHTML=
         '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will create its mail-domain records and prepare its Brevo sender-domain registration.</div></div></div>'+
@@ -291,7 +291,7 @@
       }));
       host.querySelectorAll("[data-f-mail-delete]").forEach(button=>button.addEventListener("click",async()=>{
         const id=button.getAttribute("data-f-mail-delete");
-        if(!confirm("Delete this mail-domain setup? This queues removal of its mail resources and only DNS records Picho recorded as created."))return;
+        if(!confirm("Delete or resume deletion of this mail-domain setup? This queues unfinished mail cleanup and only DNS records Picho recorded as created."))return;
         button.disabled=true;button.textContent="Deleting…";
         try{await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id),{method:"DELETE"});notify("Mail-domain deletion queued.");await renderFMail();}
         catch(err){notify("Delete request failed: "+err.message,true);button.disabled=false;button.textContent="Delete";}
