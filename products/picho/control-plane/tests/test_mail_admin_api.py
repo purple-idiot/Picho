@@ -147,6 +147,7 @@ class MailApiBoundaryTests(unittest.TestCase):
         domain_id = uuid4()
         deleting_mailbox = uuid4()
         pending_mailbox = uuid4()
+        alias_id = uuid4()
 
         class Cursor:
             def __init__(self):
@@ -160,7 +161,7 @@ class MailApiBoundaryTests(unittest.TestCase):
                 return {"id": domain_id, "domain_name": "axra.co.in", "status": "deleting"}
             def fetchall(self):
                 if "picho_mail_aliases" in self.last_query:
-                    return []
+                    return [{"id": alias_id, "local_part": "sales", "destination": "info@example.net"}]
                 return [{"id": deleting_mailbox}, {"id": pending_mailbox}]
 
         class Connection:
@@ -177,9 +178,15 @@ class MailApiBoundaryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertTrue(response.json()["resumed"])
         self.assertEqual(response.json()["mailboxes_queued"], 2)
+        self.assertEqual(response.json()["aliases_queued"], 1)
         queued = [(call.args[2], call.args[3]) for call in enqueue.call_args_list]
-        self.assertEqual([item[0] for item in queued], ["mailbox_delete", "mailbox_delete", "domain_delete"])
+        self.assertEqual([item[0] for item in queued], [
+            "mailbox_delete", "mailbox_delete", "alias_create", "alias_delete", "domain_delete"
+        ])
         self.assertEqual([item[1] for item in queued[:2]], [deleting_mailbox, pending_mailbox])
+        self.assertEqual(queued[2][1], alias_id)
+        self.assertEqual(queued[3][1], alias_id)
+        self.assertTrue(all(call.kwargs.get("retry_dead") for call in enqueue.call_args_list))
         self.assertTrue(all(call.kwargs.get("retry_dead") for call in enqueue.call_args_list))
         self.assertEqual(audit.call_count, 0)
         sql = "\\n".join(query for query, _ in connection.cursor_value.calls)
