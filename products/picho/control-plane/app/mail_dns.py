@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.mail_admin import audit, connect, customer, enqueue_provisioning
+from app.mail_admin import DOMAIN, audit, connect, customer, enqueue_provisioning
 from app import cloudflare_dns
 
 router = APIRouter(tags=["mail dns"])
@@ -129,7 +129,7 @@ def _dmarc_policy() -> str:
 def test_customer_cloudflare_dns(req: CloudflareDnsTestIn, who=Depends(customer)):
     """Create one harmless, isolated test MX in the tenant's exact assigned zone."""
     name = req.domain_name.strip().lower().rstrip(".")
-    if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+", name):
+    if not DOMAIN.fullmatch(name):
         raise HTTPException(422, "invalid_domain_name")
     with connect() as db:
         with db.cursor() as cur:
