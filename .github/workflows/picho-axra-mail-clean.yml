@@ -49,13 +49,17 @@ jobs:
           env_file="$deploy/.env"
           test -f "$env_file" && test ! -L "$env_file"
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          # Pause only the mail worker to prevent a pending job racing this cleanup.
+          "${compose[@]}" stop mail-provisioner-worker
+          restart_worker() { "${compose[@]}" start mail-provisioner-worker >/dev/null 2>&1 || true; }
+          trap restart_worker EXIT
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           test -n "$db_id"
           SQL=$(cat <<'SQL_EOF'
           BEGIN;
           DO $$
           DECLARE
-            target_id uuid := '6801f280-015a-4664-bf7e-cbc63c27f67c';
+            target_id uuid := '740bee12-de87-4cf9-9abf-4519ca4d903b';
             target_tenant uuid;
             target_name text;
           BEGIN
@@ -72,6 +76,12 @@ jobs:
             WHERE tenant_id = target_tenant
               AND (resource_id = target_id OR resource_id IN
                    (SELECT id FROM picho_mailboxes WHERE domain_id = target_id AND tenant_id = target_tenant));
+            DELETE FROM picho_mail_aliases
+            WHERE tenant_id = target_tenant AND domain_id = target_id;
+            DELETE FROM picho_mailboxes
+            WHERE tenant_id = target_tenant AND domain_id = target_id;
+            DELETE FROM picho_brevo_sender_domains
+            WHERE tenant_id = target_tenant AND mail_domain_id = target_id;
             DELETE FROM picho_mail_domains
             WHERE id = target_id AND tenant_id = target_tenant AND domain_name = 'axra.co.in';
             IF NOT FOUND THEN
@@ -79,12 +89,12 @@ jobs:
             END IF;
           END $$;
           SELECT 'AXRA_MAIL_CLEAN_RESULT=' || json_build_object(
-            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
-            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
-            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
-            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'),
-            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='6801f280-015a-4664-bf7e-cbc63c27f67c'
-              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='6801f280-015a-4664-bf7e-cbc63c27f67c'))
+            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
+            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
+            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
+            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'),
+            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='740bee12-de87-4cf9-9abf-4519ca4d903b'
+              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='740bee12-de87-4cf9-9abf-4519ca4d903b'))
           )::text;
           COMMIT;
           SQL_EOF
