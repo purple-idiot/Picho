@@ -262,7 +262,7 @@
       };
       const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+
-          (d.status==="deleting"?'Deletion in progress · <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Retry deletion</button>':'<button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
+          (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
           '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
       host.innerHTML=
         '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will create its mail-domain records and prepare its Brevo sender-domain registration.</div></div></div>'+
@@ -292,13 +292,15 @@
           notify("Brevo status refreshed. DNS records were not changed.");await renderFMail();
         }catch(err){notify("Status refresh failed: "+err.message,true);button.disabled=false;button.textContent="Refresh";}
       }));
-      host.querySelectorAll("[data-f-mail-delete]").forEach(button=>button.addEventListener("click",async()=>{
-        const id=button.getAttribute("data-f-mail-delete");
-        if(!confirm("Delete or resume deletion of this mail-domain setup? This queues unfinished mail cleanup and only DNS records Picho recorded as created."))return;
-        button.disabled=true;button.textContent="Deleting…";
-        try{await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id),{method:"DELETE"});notify("Mail-domain deletion queued.");await renderFMail();}
-        catch(err){notify("Delete request failed: "+err.message,true);button.disabled=false;button.textContent="Delete";}
-      }));
+      const queueDomainDeletion=async(button,id,retry)=>{
+        const promptText=retry?"Retry unfinished cleanup for this mail domain? Only linked mail resources and DNS records Picho recorded as created will be processed.":"Delete this mail-domain setup? Only linked mail resources and DNS records Picho recorded as created will be processed; hosting and website resources remain untouched.";
+        if(!confirm(promptText))return;
+        button.disabled=true;button.textContent=retry?"Retrying…":"Deleting…";
+        try{const result=await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id),{method:"DELETE"});notify(retry?"Mail-domain cleanup retry queued.":"Mail-domain deletion queued. "+(result.mailboxes_queued||0)+" mailbox and "+(result.aliases_queued||0)+" alias cleanup jobs queued.");await renderFMail();}
+        catch(err){notify((retry?"Retry":"Delete")+" request failed: "+err.message,true);button.disabled=false;button.textContent=retry?"Retry cleanup":"Delete";}
+      };
+      host.querySelectorAll("[data-f-mail-delete]").forEach(button=>button.addEventListener("click",()=>queueDomainDeletion(button,button.getAttribute("data-f-mail-delete"),false)));
+      host.querySelectorAll("[data-f-mail-retry]").forEach(button=>button.addEventListener("click",()=>queueDomainDeletion(button,button.getAttribute("data-f-mail-retry"),true)));
     }catch(err){if(current())host.innerHTML='<div class="notice">Could not load mail activation: '+esc(err.message)+'</div>';}
   }
   window.renderFMail=renderFMail;
