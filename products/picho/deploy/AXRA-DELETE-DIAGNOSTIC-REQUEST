@@ -3,3 +3,5 @@ Read-only diagnostics only. Inspect exact Axra mail domain, Brevo linkage, Cloud
 Read-only retry investigation after deployment 034e1a46: inspect current Axra mail domain, child resources, deletion jobs/leases and provider state. No mutations.
 
 Read-only live database and provider check requested 2027-01-01. No mutations.
+
+Read-only post-deployment verification after release ed7a0fd2923527172585c33edb0cad5d4ae3eda8: inspect Axra domain row, deletion job, worker logs and provider state. No mutations.
