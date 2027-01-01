@@ -310,8 +310,6 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                 raise HTTPException(409, "mail_domain_ownership_not_verified")
             if not domain["dkim_selector"] or not domain["dkim_public_key"]:
                 raise HTTPException(409, "mail_dkim_not_configured")
-            if not domain["spf_record"]:
-                raise HTTPException(409, "customer_spf_policy_not_configured")
 
             try:
                 cur.execute(
@@ -333,7 +331,6 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                     raise HTTPException(503, "mail_hostname_not_configured")
                 initial = [
                     {"type": "MX", "name": name, "content": mail_host + ".", "priority": 10, "proxied": False},
-                    {"type": "TXT", "name": name, "content": domain["spf_record"], "proxied": False},
                     {"type": "TXT", "name": domain["dkim_selector"] + "._domainkey." + name,
                      "content": "v=DKIM1; k=rsa; p=" + domain["dkim_public_key"], "proxied": False},
                 ]
@@ -368,7 +365,7 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                 ]), domain_id, who["tenant_id"]),
             )
             audit(cur, who, "mail_dns_initially_propagated", domain_id,
-                  {"record_types": ["MX", "TXT", "TXT", "TXT"]})
+                  {"record_types": ["MX", "TXT", "TXT"]})
     return {"status": "propagated", "changed": any(item["created"] for item in published),
             "records": [{"type": item["record"]["type"], "name": item["record"]["name"],
                          "created": item["created"]} for item in published],
@@ -548,9 +545,10 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
             "observed": mx_values,
         },
         "spf": {
-            "ok": _spf_is_valid(spf),
+            "ok": not spf or _spf_is_valid(spf),
+            "required": False,
             "observed": spf,
-            "detail": "Exactly one syntactically complete SPF policy is required.",
+            "detail": "Optional for Picho's shared Brevo relay. Existing customer SPF is preserved; multiple or malformed policies need review.",
         },
         "dkim": {
             "ok": bool(dkim),
