@@ -177,10 +177,20 @@ def adapter_request(job):
         method=method,headers={"Authorization":"Bearer "+token,
         "Content-Type":"application/json","Idempotency-Key":job["idempotency_key"],
         "X-Picho-Timestamp":timestamp,"X-Picho-Signature":signature})
-    with urllib.request.urlopen(request,timeout=15) as response:
-        if response.status < 200 or response.status >= 300:
-            raise RuntimeError("mail_provisioner_http_"+str(response.status))
-        return response.read(4096)
+    try:
+        with urllib.request.urlopen(request,timeout=15) as response:
+            if response.status < 200 or response.status >= 300:
+                raise RuntimeError("mail_provisioner_http_"+str(response.status))
+            return response.read(4096)
+    except urllib.error.HTTPError as exc:
+        # A repeated DELETE is complete when the adapter confirms the resource
+        # is already absent. Keep all other provider failures retryable and
+        # avoid persisting provider response bodies or credentials.
+        if job["action"] in ("domain_delete", "mailbox_delete", "alias_delete") and exc.code == 404:
+            return b""
+        raise RuntimeError("mail_provisioner_http_"+str(exc.code)) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError("mail_provisioner_unavailable") from exc
 
 def finish_job(job,worker_id,error_code=None):
     with connect() as db:
