@@ -220,12 +220,12 @@ class BrevoDomainTests(unittest.TestCase):
 
         current = {"id": "record-1", "name": "brevo1._domainkey.example.com",
                    "type": "CNAME", "content": "target.brevo.com"}
-        with patch("app.brevo_domains.connect", return_value=Database()), \\
+        with patch("app.brevo_domains.connect", return_value=Database()), \
              patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
                  "result": {"id": "zone-1", "name": "example.com", "status": "active"}
-             }), \\
-             patch("app.brevo_domains.cloudflare_dns.list_zone_records", side_effect=[[current], [current]]) as records, \\
-             patch("app.brevo_domains.cloudflare_dns.delete_zone_record") as delete_record, \\
+             }), \
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", side_effect=[[current], [current]]) as records, \
+             patch("app.brevo_domains.cloudflare_dns.delete_zone_record") as delete_record, \
              patch("app.brevo_domains._brevo_request") as brevo:
             with self.assertRaisesRegex(RuntimeError, "mail_delete_cloudflare_records_not_confirmed"):
                 delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
