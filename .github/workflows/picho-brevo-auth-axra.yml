@@ -1,0 +1,106 @@
+name: Picho — authenticate Axra sender domain in Brevo
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/BREVO-AUTH-AXRA-REQUEST"
+      - ".github/workflows/picho-brevo-auth-axra.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-brevo-auth-axra
+  cancel-in-progress: false
+
+jobs:
+  authenticate:
+    name: Authenticate axra.co.in through Brevo API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Verify DNS at Brevo and authenticate exact domain
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          "${compose[@]}" exec -T api python - <<'PY'
+          import json, os, urllib.error, urllib.parse, urllib.request
+
+          domain = "axra.co.in"
+          api_key = os.getenv("PICHO_BREVO_API_KEY", "").strip()
+          if not api_key:
+              raise SystemExit("BREVO_AUTH=blocked_api_key_missing")
+          base = "https://api.brevo.com/v3/senders/domains/" + urllib.parse.quote(domain, safe="")
+          headers = {"api-key": api_key, "Accept": "application/json"}
+
+          def call(method, url):
+              req = urllib.request.Request(url, method=method, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as response:
+                      raw = response.read()
+                      return response.status, json.loads(raw.decode()) if raw else {}
+              except urllib.error.HTTPError as exc:
+                  print("BREVO_API_HTTP_STATUS=" + str(exc.code))
+                  raise SystemExit("BREVO_AUTH=api_rejected") from None
+              except Exception as exc:
+                  raise SystemExit("BREVO_AUTH=network_error_" + type(exc).__name__) from None
+
+          status, before = call("GET", base)
+          if status != 200 or str(before.get("domain", before.get("domain_name", ""))).lower() != domain:
+              raise SystemExit("BREVO_AUTH=domain_lookup_mismatch")
+          dns = before.get("dns_records") or {}
+          required = ("brevo_code", "dkim_record")
+          missing = [key for key in required if not isinstance(dns.get(key), dict) or dns[key].get("status") is not True]
+          print("BREVO_DOMAIN_MATCH=axra.co.in")
+          print("BREVO_VERIFIED_BEFORE=" + str(before.get("verified") is True).lower())
+          print("BREVO_AUTHENTICATED_BEFORE=" + str(before.get("authenticated") is True).lower())
+          print("BREVO_REQUIRED_DNS_READY=" + str(not missing).lower())
+          if missing:
+              print("BREVO_REQUIRED_DNS_PENDING=" + ",".join(missing))
+              raise SystemExit("BREVO_AUTH=blocked_dns_not_verified")
+          auth_url = base + "/authenticate"
+          auth_status, auth_response = call("PUT", auth_url)
+          if auth_status != 200:
+              raise SystemExit("BREVO_AUTH=put_failed")
+          print("BREVO_AUTH_API=success")
+          status, after = call("GET", base)
+          if status != 200:
+              raise SystemExit("BREVO_AUTH=post_auth_read_failed")
+          print("BREVO_VERIFIED_AFTER=" + str(after.get("verified") is True).lower())
+          print("BREVO_AUTHENTICATED_AFTER=" + str(after.get("authenticated") is True).lower())
+          if after.get("authenticated") is not True:
+              raise SystemExit("BREVO_AUTH=api_accepted_but_not_authenticated")
+          print("BREVO_AUTH=green")
+          PY
+          REMOTE
