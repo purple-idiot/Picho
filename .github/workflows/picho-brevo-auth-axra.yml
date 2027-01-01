@@ -86,8 +86,41 @@ jobs:
           print("BREVO_VERIFIED_BEFORE=" + str(before.get("verified") is True).lower())
           print("BREVO_AUTHENTICATED_BEFORE=" + str(before.get("authenticated") is True).lower())
           print("BREVO_REQUIRED_DNS_READY=" + str(not missing).lower())
-          if missing:
-              print("BREVO_REQUIRED_DNS_PENDING=" + ",".join(missing))
+          if "dkim_record" in missing:
+              expected = dns.get("dkim_record") or {}
+              host = str(expected.get("host_name") or expected.get("hostName") or "").strip().rstrip(".")
+              value = str(expected.get("value") or "").strip()
+              record_type = str(expected.get("type") or "").upper()
+              print("BREVO_DKIM_EXPECTED_TYPE=" + (record_type or "unknown"))
+              print("BREVO_DKIM_EXPECTED_HOST=" + (host or "unknown"))
+              if not host or not value or record_type not in ("TXT", "CNAME"):
+                  raise SystemExit("BREVO_DKIM_EXPECTED_RECORD_INVALID")
+              cf_token = os.getenv("PICHO_CLOUDFLARE_API_TOKEN", "").strip()
+              if not cf_token:
+                  raise SystemExit("BREVO_DKIM_COMPARE=cloudflare_token_missing")
+              cf_headers = {"Authorization": "Bearer " + cf_token, "Accept": "application/json"}
+              def cf_get(url):
+                  req = urllib.request.Request(url, headers=cf_headers)
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      return json.loads(response.read().decode())
+              zones = cf_get("https://api.cloudflare.com/client/v4/zones?name=axra.co.in&status=active")
+              matches = zones.get("result") or []
+              if len(matches) != 1 or str(matches[0].get("name", "")).lower() != domain:
+                  raise SystemExit("BREVO_DKIM_COMPARE=zone_not_unique_or_inactive")
+              zone_id = matches[0]["id"]
+              records = cf_get("https://api.cloudflare.com/client/v4/zones/" + zone_id + "/dns_records?per_page=100")
+              expected_name = host.lower() if host.lower().endswith("." + domain) or host.lower() == domain else host.lower() + "." + domain
+              actual = [r for r in records.get("result", []) if str(r.get("name", "")).lower() == expected_name and str(r.get("type", "")).upper() == record_type]
+              print("CLOUDFLARE_DKIM_MATCHING_RECORD_COUNT=" + str(len(actual)))
+              if not actual:
+                  print("CLOUDFLARE_DKIM_RESULT=missing")
+              elif any(str(r.get("content", "")).strip().strip('"') == value.strip().strip('"') for r in actual):
+                  print("CLOUDFLARE_DKIM_RESULT=exact_match")
+              else:
+                  print("CLOUDFLARE_DKIM_RESULT=value_mismatch")
+                  for index, record in enumerate(actual, 1):
+                      print("CLOUDFLARE_DKIM_ACTUAL_" + str(index) + "_TYPE=" + str(record.get("type", "")))
+                      print("CLOUDFLARE_DKIM_ACTUAL_" + str(index) + "_CONTENT=" + str(record.get("content", ""))[:500])
               raise SystemExit("BREVO_AUTH=blocked_dns_not_verified")
           auth_url = base + "/authenticate"
           auth_status, auth_response = call("PUT", auth_url)
