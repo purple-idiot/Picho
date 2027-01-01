@@ -257,7 +257,8 @@ class MailDnsBoundaryTests(unittest.TestCase):
 
         def txt(name):
             records = {
-                "customer.example": ["v=spf1 mx -all"],
+                # Shared Brevo relay does not require a customer-apex SPF record.
+                "customer.example": [],
                 "_dmarc.customer.example": ["v=DMARC1; p=none"],
                 "picho._domainkey.customer.example": ["v=DKIM1; k=rsa; p=PUBLICKEY"],
             }
