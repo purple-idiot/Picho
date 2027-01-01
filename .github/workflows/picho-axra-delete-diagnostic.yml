@@ -45,6 +45,45 @@ jobs:
           env_file="$deploy/.env"
           test -f "$env_file" && test ! -L "$env_file"
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          # Restore only the adapter and its required Postfix dependency.
+          # Do not enable the entire mail profile.
+          "${compose[@]}" config --quiet
+          echo "Starting only postfix and mail-adapter."
+          "${compose[@]}" --profile mail up -d postfix mail-adapter
+          wait_for_service() {
+            local service="$1" id status attempt
+            for attempt in $(seq 1 36); do
+              id="$("${compose[@]}" ps -q "$service")"
+              if [[ -n "$id" ]]; then
+                status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")"
+                if [[ "$status" == "healthy" || "$status" == "running" ]]; then echo "PASS: $service is $status"; return 0; fi
+                if [[ "$status" == "unhealthy" || "$status" == "exited" || "$status" == "dead" ]]; then "${compose[@]}" logs --tail=80 "$service" >&2 || true; return 1; fi
+              fi
+              sleep 5
+            done
+            "${compose[@]}" logs --tail=80 "$service" >&2 || true
+            echo "Timed out waiting for $service" >&2
+            return 1
+          }
+          wait_for_service postfix
+          wait_for_service mail-adapter
+          worker_id="$("${compose[@]}" ps -q mail-provisioner-worker | head -n 1)"
+          test -n "$worker_id"
+          docker exec -i "$worker_id" python - <<'PY'
+          import os, socket, ssl
+          from urllib.parse import urlsplit
+          raw=os.getenv("PICHO_MAIL_PROVISIONER_URL","").strip()
+          u=urlsplit(raw)
+          if not u.hostname: raise SystemExit("FAIL: provisioner URL has no hostname")
+          port=u.port or (443 if u.scheme=="https" else 80)
+          infos=socket.getaddrinfo(u.hostname,port,type=socket.SOCK_STREAM)
+          print("ADAPTER_DNS=resolved addresses="+",".join(sorted({x[4][0] for x in infos})))
+          with socket.create_connection((u.hostname,port),timeout=5) as sock:
+              print("ADAPTER_TCP=connected")
+              if u.scheme=="https":
+                  with ssl.create_default_context().wrap_socket(sock,server_hostname=u.hostname) as tls:
+                      print("ADAPTER_TLS=verified version="+str(tls.version()))
+          PY
           db_id="$("${compose[@]}" ps -q db | head -n 1)"
           api_id="$("${compose[@]}" ps -q api | head -n 1)"
           test -n "$db_id" && test -n "$api_id"
