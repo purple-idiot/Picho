@@ -1,0 +1,96 @@
+name: Picho — Axra portal cleanup inventory
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/AXRA-PORTAL-CLEANUP-INVENTORY"
+      - ".github/workflows/picho-axra-portal-cleanup-inventory.yml"
+permissions:
+  contents: read
+concurrency:
+  group: picho-axra-portal-cleanup-inventory
+  cancel-in-progress: false
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Read-only Axra portal dependency inventory
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          db_id="$("${compose[@]}" ps -q db | head -n 1)"
+          test -n "$db_id"
+          docker exec -i "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT 'AXRA_DOMAIN=' || coalesce(json_agg(json_build_object('id',m.id,'tenant_id',m.tenant_id,'domain_name',m.domain_name,'status',m.status))::text,'[]')
+            FROM picho_mail_domains m WHERE lower(m.domain_name)='axra.co.in';
+          SELECT 'FK_DEPENDENCIES=' || coalesce(json_agg(json_build_object(
+              'table_name',tc.table_name,'column_name',kcu.column_name,
+              'referenced_table',ccu.table_name,'delete_rule',rc.delete_rule)
+              ORDER BY tc.table_name,kcu.column_name)::text,'[]')
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_catalog=kcu.constraint_catalog AND tc.constraint_schema=kcu.constraint_schema
+             AND tc.constraint_name=kcu.constraint_name AND tc.table_name=kcu.table_name
+            JOIN information_schema.constraint_column_usage ccu
+              ON tc.constraint_catalog=ccu.constraint_catalog AND tc.constraint_schema=ccu.constraint_schema
+             AND tc.constraint_name=ccu.constraint_name
+            JOIN information_schema.referential_constraints rc
+              ON tc.constraint_catalog=rc.constraint_catalog AND tc.constraint_schema=rc.constraint_schema
+             AND tc.constraint_name=rc.constraint_name
+            WHERE tc.constraint_type='FOREIGN KEY' AND ccu.table_schema='public'
+              AND ccu.table_name IN ('picho_mail_domains','picho_brevo_sender_domains',
+                'picho_mailboxes','picho_mail_aliases','picho_mail_provisioning_jobs');
+          SELECT 'MAIL_RELATED_COLUMNS=' || coalesce(json_agg(json_build_object(
+              'table_name',table_name,'column_name',column_name,'data_type',data_type)
+              ORDER BY table_name,column_name)::text,'[]')
+            FROM information_schema.columns
+            WHERE table_schema='public' AND table_name LIKE 'picho_mail%'
+              AND column_name IN ('domain_id','mail_domain_id','mailbox_id','alias_id','resource_id','tenant_id');
+          SELECT 'AXRA_CHILD_COUNTS=' || coalesce(json_agg(json_build_object(
+              'table_name',t.table_name,'column_name',t.column_name,'row_count',t.row_count)
+              ORDER BY t.table_name,t.column_name)::text,'[]')
+            FROM (
+              SELECT 'picho_brevo_sender_domains'::text AS table_name,'mail_domain_id'::text AS column_name,
+                     count(*)::bigint AS row_count FROM picho_brevo_sender_domains b
+                     JOIN picho_mail_domains m ON m.id=b.mail_domain_id WHERE lower(m.domain_name)='axra.co.in'
+              UNION ALL
+              SELECT 'picho_mailboxes','domain_id',count(*)::bigint FROM picho_mailboxes b
+                     JOIN picho_mail_domains m ON m.id=b.domain_id WHERE lower(m.domain_name)='axra.co.in'
+              UNION ALL
+              SELECT 'picho_mail_aliases','domain_id',count(*)::bigint FROM picho_mail_aliases a
+                     JOIN picho_mail_domains m ON m.id=a.domain_id WHERE lower(m.domain_name)='axra.co.in'
+              UNION ALL
+              SELECT 'picho_mail_provisioning_jobs','resource_id',count(*)::bigint FROM picho_mail_provisioning_jobs j
+                     JOIN picho_mail_domains m ON m.id=j.resource_id WHERE lower(m.domain_name)='axra.co.in'
+            ) t;
+          ROLLBACK;
+          SQL
+          REMOTE
