@@ -413,7 +413,7 @@ def mail_dns_records(domain_id: UUID, who=Depends(customer)):
             "purpose": "Customer-configured SPF policy, including authorised external senders.",
         })
     else:
-        warnings.append("Configure the complete customer-specific SPF policy, including all external senders, before publishing SPF.")
+        warnings.append("SPF is not required for Picho's current Brevo shared-IP relay. Existing customer SPF records are preserved. Configure an SPF policy only when the domain uses additional senders or Brevo requires one for a dedicated IP.")
     records.append({
         "type": "TXT", "name": "_dmarc." + name,
         "value": _dmarc_policy(),
@@ -436,7 +436,7 @@ def mail_dns_records(domain_id: UUID, who=Depends(customer)):
         "dkim_status": domain["dkim_status"],
         "records": records,
         "warnings": warnings,
-        "note": "Publish exactly one SPF TXT policy at the domain apex. DNS changes may take time to propagate.",
+        "note": "Picho's current Brevo shared-IP relay does not require an SPF record. Existing customer SPF policies are preserved; if other services send mail for this domain, maintain one complete SPF policy at the apex.",
     }
 
 
