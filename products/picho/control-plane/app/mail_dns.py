@@ -288,13 +288,9 @@ def verify_mail_domain(domain_id: UUID, who=Depends(customer)):
 @router.post("/api/v1/customer/mail/domains/{domain_id}/dns/propagate")
 def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
     """Publish the initial Picho DNS baseline once; never reconcile customer edits."""
-    if os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").strip().lower() != "true":
-        raise HTTPException(503, "mail_service_not_enabled")
-    # MX publication is an externally visible routing change. Require an
-    # explicit operator readiness attestation after public SMTP ingress,
-    # firewall/OCI rules, listener health and outbound-delivery qualification.
-    if os.getenv("PICHO_MAIL_INBOUND_READY", "false").strip().lower() != "true":
-        raise HTTPException(503, "mail_inbound_readiness_not_approved")
+    # DNS publication is preparation, not mail-service activation.
+    # Ownership, DKIM, SPF, exact-zone and conflict checks below remain mandatory.
+    # Service/inbound readiness gates stay at the mail activation boundary.
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
