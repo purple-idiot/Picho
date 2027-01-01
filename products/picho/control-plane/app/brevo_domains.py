@@ -558,9 +558,13 @@ def publish_brevo_sender_domain_dns(domain_id: UUID, tenant_id: str, actor: str)
                              "conflict_count": sum(x.get("publication_status") == "conflict_requires_review" for x in publication)}),
                  actor),
             )
+    authentication = None
+    if updated["dns_publication_status"] == "prepared":
+        authentication = trigger_brevo_sender_domain_authentication(domain_id, tenant_id, actor)
     return {
         "domain": context["domain_name"],
         "dns_publication_status": updated["dns_publication_status"],
+        "authentication": authentication,
         "cloudflare_payload": {
             "domain": context["domain_name"],
             "zone_id": context["provider_zone_id"],
@@ -633,6 +637,78 @@ def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> 
         raise HTTPException(status, exc.code) from exc
 
 
+def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
+    """Ask Brevo to authenticate after Picho has published its DNS records.
+
+    Brevo performs all DNS validation. Picho does not parse or compare provider
+    DNS records; a provider 400 is represented as pending and can be retried.
+    """
+    context = _domain_context(domain_id, tenant_id)
+    _require_ns_managed(context)
+    domain_name = context["domain_name"].strip().rstrip(".").lower()
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT id,dns_publication_status FROM picho_brevo_sender_domains
+                   WHERE tenant_id=%s AND mail_domain_id=%s""",
+                (tenant_id, str(domain_id)),
+            )
+            saved = cur.fetchone()
+    if saved is None:
+        raise HTTPException(409, "brevo_sender_domain_not_registered")
+    if saved["dns_publication_status"] != "prepared":
+        return {"domain": domain_name, "authentication_status": "blocked_dns_not_published",
+                "verified": False, "authenticated": False}
+
+    try:
+        before = _domain_config(domain_name)
+        if before.get("authenticated") is True:
+            after = before
+            attempt_status = "already_authenticated"
+        else:
+            try:
+                _brevo_request(
+                    "PUT",
+                    "/senders/domains/" + urllib.parse.quote(domain_name, safe="") + "/authenticate",
+                )
+            except BrevoError as exc:
+                # Brevo owns DNS verification. A 400 means it has not accepted
+                # authentication yet; do not inspect DNS or alter Cloudflare.
+                if exc.status_code != 400:
+                    raise
+                after = _domain_config(domain_name)
+                attempt_status = "pending"
+            else:
+                after = _domain_config(domain_name)
+                attempt_status = "authenticated" if after.get("authenticated") is True else "pending"
+    except BrevoError as exc:
+        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+        raise HTTPException(status, exc.code) from exc
+
+    records = normalize_brevo_dns_records(domain_name, after.get("dns_records"))
+    verified = after.get("verified") is True
+    authenticated = after.get("authenticated") is True
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """UPDATE picho_brevo_sender_domains
+                   SET verified=%s,authenticated=%s,
+                       dns_records=jsonb_set(COALESCE(dns_records,'{}'::jsonb),'{provider}',%s::jsonb,true),
+                       updated_by=%s,updated_at=NOW()
+                   WHERE id=%s AND tenant_id=%s""",
+                (verified, authenticated, json.dumps(records), actor, str(saved["id"]), tenant_id),
+            )
+            cur.execute(
+                """INSERT INTO picho_brevo_sender_domain_events
+                   (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
+                   VALUES(%s,%s,%s,'authentication_triggered',%s,%s::jsonb,%s)""",
+                (str(uuid4()), tenant_id, str(saved["id"]), attempt_status,
+                 json.dumps({"verified": verified, "authenticated": authenticated}), actor),
+            )
+    return {"domain": domain_name, "verified": verified, "authenticated": authenticated,
+            "authentication_status": "authenticated" if authenticated else "pending"}
+
+
 def _saved_brevo_status_rows(tenant_id: str | None = None) -> list[dict[str, Any]]:
     """Read persisted Brevo status without contacting Brevo or changing DNS."""
     with connect() as db:
@@ -686,8 +762,8 @@ def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/refresh")
 def customer_refresh_brevo_domain(domain_id: UUID, who=Depends(customer)):
-    """Refresh Brevo sender-domain and DNS status without publishing DNS."""
-    return refresh_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
+    """Retry Brevo authentication; Brevo itself validates the published DNS."""
+    return trigger_brevo_sender_domain_authentication(domain_id, str(who["tenant_id"]), who["sub"])
 
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/publish")
