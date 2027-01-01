@@ -304,6 +304,18 @@
           // initial Picho baseline only once, then register/reuse Brevo and
           // add its DNS instructions plus the managed DMARC policy.
           const base="/api/v1/customer/mail/domains/"+encodeURIComponent(id);
+          // Read the saved DNS policy before publication. Never infer or replace
+          // customer-authorised senders; ask only when no SPF policy is stored.
+          const dnsPlan=await api(base+"/dns/records");
+          const missingSpf=(dnsPlan.warnings||[]).some(w=>String(w).includes("complete customer-specific SPF policy"));
+          if(missingSpf){
+            const policy=prompt("Enter the complete SPF policy for "+domain+", including Picho and every authorised external sender. Example for a domain sending only through its MX host: v=spf1 mx -all","");
+            if(policy===null||!policy.trim()){
+              button.disabled=false;button.textContent="Deploy";
+              return;
+            }
+            await api(base+"/dns/spf",{method:"PUT",body:JSON.stringify({record:policy.trim()})});
+          }
           const dkim=await api(base+"/dkim",{method:"POST"});
           const baseline=await api(base+"/dns/propagate",{method:"POST"});
           const registration=await api(base+"/brevo/register",{method:"POST"});
