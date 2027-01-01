@@ -265,7 +265,7 @@
           (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Deploy</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
           '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
       host.innerHTML=
-        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will create its mail-domain records and prepare its Brevo sender-domain registration.</div></div></div>'+
+        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will publish its mail records and Brevo authentication records. The current Brevo shared-IP relay does not require a new SPF record; existing customer SPF is preserved.</div></div></div>'+
         '<div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="f-mail-domain">Verified NS domain</label><select id="f-mail-domain" required><option value="">Select a verified domain</option>'+options+'</select></div><button class="btn primary" id="f-mail-activate" type="button" disabled>Activate</button></div>'+
         (verified.length?'': '<div class="notice">No active NS-verified domains are available. Verify a domain using NS delegation in Hosting → Domains.</div>')+
         (available.length?'':'<div class="notice">All eligible NS-verified domains are already enrolled in Mail.</div>')+'</div>'+
@@ -304,8 +304,9 @@
           // initial Picho baseline only once, then register/reuse Brevo and
           // add its DNS instructions plus the managed DMARC policy.
           const base="/api/v1/customer/mail/domains/"+encodeURIComponent(id);
-          // SPF is not required for Picho's shared Brevo relay. Existing
-          // customer SPF records are left untouched; no sender policy is guessed.
+          // Brevo shared-IP authentication does not require SPF. Do not invent or
+          // overwrite an SPF policy; provider-supplied DNS instructions are
+          // published additively, and any existing customer SPF is preserved.
           const dkim=await api(base+"/dkim",{method:"POST"});
           const baseline=await api(base+"/dns/propagate",{method:"POST"});
           const registration=await api(base+"/brevo/register",{method:"POST"});
