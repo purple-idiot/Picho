@@ -514,14 +514,13 @@ def publish_brevo_sender_domain_dns(domain_id: UUID, tenant_id: str, actor: str)
             status, publication = _prepare_dns_serialized(context, records)
             domain_name = str(saved["domain_name"]).rstrip(".").lower()
             mail_host = os.getenv("PICHO_MAIL_HOSTNAME", "").strip().rstrip(".").lower()
-            if not mail_host or not saved.get("spf_record") or not saved.get("dkim_selector") or not saved.get("dkim_public_key"):
+            if not mail_host or not saved.get("dkim_selector") or not saved.get("dkim_public_key"):
                 raise HTTPException(409, "picho_mail_dns_baseline_not_ready")
             # One complete JSON plan represents the Picho baseline plus Brevo
             # records. Cloudflare's API applies records individually; baseline
             # records were already published by the preceding activation step.
             cloudflare_records = [
                 {"type": "MX", "name": domain_name, "content": mail_host + ".", "priority": 10, "proxied": False},
-                {"type": "TXT", "name": domain_name, "content": saved["spf_record"], "proxied": False},
                 {"type": "TXT", "name": saved["dkim_selector"] + "._domainkey." + domain_name,
                  "content": "v=DKIM1; k=rsa; p=" + saved["dkim_public_key"], "proxied": False},
             ]
