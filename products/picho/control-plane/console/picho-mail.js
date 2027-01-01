@@ -262,7 +262,7 @@
       };
       const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+
-          (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Publish records</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
+          (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Deploy</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
           '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
       host.innerHTML=
         '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will create its mail-domain records and prepare its Brevo sender-domain registration.</div></div></div>'+
@@ -297,7 +297,7 @@
         const id=button.getAttribute("data-f-mail-deploy");
         const domain=button.closest("tr")?.querySelector("td b")?.textContent||"this domain";
         if(!confirm("Publish the complete Picho and Brevo DNS records for "+domain+" to its assigned Cloudflare zone? This publishes DNS only; it does not activate mail service. Existing customer records will not be overwritten; conflicts stop publication for review."))return;
-        button.disabled=true;button.textContent="Publishing…";
+        button.disabled=true;button.textContent="Deploying…";
         const output=document.getElementById("f-mail-feedback");
         try{
           // Each step is idempotent: retain an existing DKIM key, publish the
@@ -320,7 +320,7 @@
         }catch(err){
           if(output){output.hidden=false;output.textContent="Deploy failed for "+domain+": "+err.message+" Any earlier successful idempotent steps remain recorded; retry after resolving the reported issue.";}
           notify("DNS publication failed: "+err.message,true);
-          button.disabled=false;button.textContent="Publish records";
+          button.disabled=false;button.textContent="Deploy";
         }
       }));
       host.querySelectorAll("[data-f-mail-refresh]").forEach(button=>button.addEventListener("click",async()=>{
