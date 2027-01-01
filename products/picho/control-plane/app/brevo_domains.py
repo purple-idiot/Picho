@@ -451,6 +451,18 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
                 raise RuntimeError("mail_delete_dns_record_changed_requires_review")
             cloudflare_dns.delete_zone_record(zone_id,item["id"])
 
+        # A successful DELETE response is not enough to complete the lifecycle.
+        # Re-read the zone and require every Picho-owned record ID to be absent.
+        # If Cloudflare is eventually consistent or the API is unavailable, raise
+        # and let the durable domain_delete job retry without deleting local state.
+        remaining_ids = {
+            str(record.get("id"))
+            for record in cloudflare_dns.list_zone_records(zone_id)
+        }
+        still_present = [item["id"] for item in owned if item["id"] in remaining_ids]
+        if still_present:
+            raise RuntimeError("mail_delete_cloudflare_records_not_confirmed")
+
     # A Brevo DELETE is issued only when the persisted linkage proves that
     # Picho registered a sender domain. Provider 404 is treated as already gone.
     provider_domain=row.get("provider_domain_name")
