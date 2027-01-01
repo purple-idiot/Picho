@@ -1,3 +1,5 @@
 Authenticate only axra.co.in in Brevo after verifying its Brevo code and DKIM DNS records. Do not modify Cloudflare DNS or any customer data.
 
 Retry after correcting known-hosts formatting; authenticate only axra.co.in after DNS verification.
+
+Read-only compare Brevo DKIM instruction with exact Cloudflare zone record; authenticate only if Brevo reports all required records verified.
