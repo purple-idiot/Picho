@@ -508,3 +508,5 @@ class BrevoDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# CI trigger: validate Cloudflare deletion confirmation regression coverage.
