@@ -190,6 +190,50 @@ class BrevoDomainTests(unittest.TestCase):
         zone.assert_not_called()
         brevo.assert_called_once_with("DELETE", "/senders/domains/example.com")
 
+    def test_delete_requires_cloudflare_record_absence_before_brevo_delete(self):
+        from app.brevo_domains import delete_brevo_sender_domain_and_owned_dns
+
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): self.query, self.params = query, params
+            def fetchone(self):
+                return {
+                    "domain_name": "example.com",
+                    "dns_publication_records": [],
+                    "provider_name": "cloudflare",
+                    "provider_zone_id": "zone-1",
+                    "provider_domain_name": "example.com",
+                    "dns_records": {"publication": [{
+                        "publication_status": "created",
+                        "provider_record_id": "record-1",
+                        "name": "brevo1._domainkey.example.com",
+                        "type": "CNAME",
+                        "value": "target.brevo.com",
+                    }]},
+                }
+
+        class Database:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        current = {"id": "record-1", "name": "brevo1._domainkey.example.com",
+                   "type": "CNAME", "content": "target.brevo.com"}
+        with patch("app.brevo_domains.connect", return_value=Database()), \\
+             patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+                 "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+             }), \\
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", side_effect=[[current], [current]]) as records, \\
+             patch("app.brevo_domains.cloudflare_dns.delete_zone_record") as delete_record, \\
+             patch("app.brevo_domains._brevo_request") as brevo:
+            with self.assertRaisesRegex(RuntimeError, "mail_delete_cloudflare_records_not_confirmed"):
+                delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
+
+        self.assertEqual(records.call_count, 2)
+        delete_record.assert_called_once_with("zone-1", "record-1")
+        brevo.assert_not_called()
+
     def test_registration_uses_get_before_create_for_idempotency(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
              patch("app.brevo_domains._brevo_request", return_value={"id": "brevo-1", "domain_name": "example.com"} ) as request:
