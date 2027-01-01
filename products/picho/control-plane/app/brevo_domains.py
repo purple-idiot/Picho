@@ -685,18 +685,15 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
         status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
         raise HTTPException(status, exc.code) from exc
 
-    records = normalize_brevo_dns_records(domain_name, after.get("dns_records"))
     verified = after.get("verified") is True
     authenticated = after.get("authenticated") is True
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
                 """UPDATE picho_brevo_sender_domains
-                   SET verified=%s,authenticated=%s,
-                       dns_records=jsonb_set(COALESCE(dns_records,'{}'::jsonb),'{provider}',%s::jsonb,true),
-                       updated_by=%s,updated_at=NOW()
+                   SET verified=%s,authenticated=%s,updated_by=%s,updated_at=NOW()
                    WHERE id=%s AND tenant_id=%s""",
-                (verified, authenticated, json.dumps(records), actor, str(saved["id"]), tenant_id),
+                (verified, authenticated, actor, str(saved["id"]), tenant_id),
             )
             cur.execute(
                 """INSERT INTO picho_brevo_sender_domain_events
