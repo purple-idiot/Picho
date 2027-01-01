@@ -59,6 +59,38 @@ jobs:
             echo "MAIL_WORKER_CONTAINER=not_running_or_not_created"
           fi
           echo "MAIL_WORKER_RUNTIME_END"
+          echo "MAIL_ADAPTER_RUNTIME_BEGIN"
+          "${compose[@]}" ps --all mail-adapter
+          adapter_id="$("${compose[@]}" ps -q mail-adapter | head -n 1)"
+          if test -n "$adapter_id"; then
+            docker inspect --format 'ADAPTER_STATE={{.State.Status}} RESTARTS={{.RestartCount}}' "$adapter_id"
+            docker logs --since 30m --tail 80 "$adapter_id" 2>&1 | sed -E 's/(token|password|secret)([=: ]+)[^ ]+/\\1\\2[REDACTED]/Ig'
+          else
+            echo "MAIL_ADAPTER_CONTAINER=not_running_or_not_created"
+          fi
+          docker exec "$worker_id" python - <<'PY'
+          import os, socket, ssl
+          from urllib.parse import urlsplit
+          raw=os.getenv("PICHO_MAIL_PROVISIONER_URL","").strip()
+          token=os.getenv("PICHO_MAIL_PROVISIONER_TOKEN","")
+          print("ADAPTER_CONFIG=" + ("url_missing" if not raw else "url_present") + ",token_" + ("present" if len(token)>=32 else "missing_or_short"))
+          if raw:
+              u=urlsplit(raw)
+              host=u.hostname
+              port=u.port or (443 if u.scheme=="https" else 80)
+              print(f"ADAPTER_ENDPOINT scheme={u.scheme} host={host} port={port} path_configured={bool(u.path)}")
+              try:
+                  infos=socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)
+                  print("ADAPTER_DNS=resolved addresses=" + ",".join(sorted({x[4][0] for x in infos})))
+                  with socket.create_connection((host,port),timeout=5) as sock:
+                      print("ADAPTER_TCP=connected")
+                      if u.scheme=="https":
+                          with ssl.create_default_context().wrap_socket(sock,server_hostname=host) as tls:
+                              print("ADAPTER_TLS=verified version="+str(tls.version()))
+              except Exception as exc:
+                  print("ADAPTER_CONNECT_ERROR="+type(exc).__name__+":"+str(exc)[:240])
+          PY
+          echo "MAIL_ADAPTER_RUNTIME_END"
           echo "AXRA_DELETE_DB_DETAILS_BEGIN"
           docker exec -i "$db_id" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           BEGIN READ ONLY;
