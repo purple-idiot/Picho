@@ -918,8 +918,10 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
                 """INSERT INTO picho_brevo_sender_domain_events
                    (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
                    VALUES(%s,%s,%s,'status_refreshed',%s,%s::jsonb,%s)""",
-                (str(uuid4()), tenant_id, str(saved["id"]), attempt_status,
+                (str(uuid4()), tenant_id, str(saved["id"]),
+                 "succeeded" if authenticated else "prepared",
                  json.dumps({"verified": verified, "authenticated": authenticated,
+                             "authentication_status": attempt_status,
                              "live_dns_verified": True,
                              "provider_record_count": len(provider_records)}), actor),
             )
