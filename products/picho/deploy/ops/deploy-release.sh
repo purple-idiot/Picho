@@ -71,6 +71,34 @@ if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$TARGET_COMMIT" ]]; then
   exit 1
 fi
 
+# Migrate only the adapter endpoint settings in the VM-local environment.
+# Keep a private rollback copy before replacing the former customer-domain URL.
+if grep -Eq '^(PICHO_MAIL_PROVISIONER_URL|PICHO_MAIL_ADAPTER_DNS_ALIAS|PICHO_MAIL_ADAPTER_TLS_DIR)=' "$ENV_FILE"; then
+  current_adapter_url="$(sed -n 's/^PICHO_MAIL_PROVISIONER_URL=//p' "$ENV_FILE" | tail -n 1)"
+  has_legacy_adapter_settings="$(grep -Ec '^(PICHO_MAIL_ADAPTER_DNS_ALIAS|PICHO_MAIL_ADAPTER_TLS_DIR)=' "$ENV_FILE" || true)"
+  if [[ "$current_adapter_url" != "http://mail-adapter:8443" || "$has_legacy_adapter_settings" != "0" ]]; then
+    mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR"
+    ENV_BACKUP="$BACKUP_DIR/picho-deploy-env-pre-universal-adapter-$(date -u +%Y%m%dT%H%M%SZ).env"
+    cp -p "$ENV_FILE" "$ENV_BACKUP"
+    chmod 600 "$ENV_BACKUP"
+    TEMP_ENV="$ENV_FILE.tmp.$"
+    awk '
+      BEGIN { url_seen=0 }
+      /^PICHO_MAIL_PROVISIONER_URL=/ {
+        if (!url_seen++) print "PICHO_MAIL_PROVISIONER_URL=http://mail-adapter:8443"
+        next
+      }
+      /^(PICHO_MAIL_ADAPTER_DNS_ALIAS|PICHO_MAIL_ADAPTER_TLS_DIR)=/ { next }
+      { print }
+      END { if (!url_seen) print "PICHO_MAIL_PROVISIONER_URL=http://mail-adapter:8443" }
+    ' "$ENV_FILE" > "$TEMP_ENV"
+    chmod 600 "$TEMP_ENV"
+    mv "$TEMP_ENV" "$ENV_FILE"
+    echo "Migrated private mail adapter endpoint; protected prior environment at $ENV_BACKUP"
+  fi
+fi
+
 export PICHO_IMAGE_TAG="$TARGET_COMMIT"
 # Start the universal private mail adapter and its queue worker alongside
 # website services. The adapter is independent of Postfix/Dovecot/Rspamd and
