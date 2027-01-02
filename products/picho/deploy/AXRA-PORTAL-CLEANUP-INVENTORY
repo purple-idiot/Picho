@@ -1,2 +1,1 @@
-Read-only Axra portal dependency inventory. No customer data changes.
-Retry after correcting known-hosts line formatting: a94dc38f1f93a6d5749db99e265ad8c216405eeb
+Read-only Axra mail inventory requested 2027-01-02 08:45 IST. Identify every picho_mail_domains row matching axra.co.in, exact IDs, tenant IDs, statuses, and child mail records. No mutations; preserve website domain and Cloudflare zone.
