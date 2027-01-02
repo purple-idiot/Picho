@@ -225,7 +225,6 @@ services:
       - picho_mail_auth_socket:/var/spool/postfix/private/dovecot-auth
       - picho_mail_data:/var/lib/postfix
       - picho_mail_maps:/etc/postfix/maps:ro
-      - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
       - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
       - picho_mail_vmail:/var/mail/vhosts:ro
     networks:
@@ -360,7 +359,6 @@ services:
     volumes:
       - picho_mail_vmail:/var/mail/vhosts
       - picho_mail_auth_socket:/run/postfix-auth
-      - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
       - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
     depends_on:
       db:
