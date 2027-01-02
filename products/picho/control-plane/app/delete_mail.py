@@ -87,6 +87,16 @@ def delete_mail_domain(domain_id: UUID, who: dict, confirm_brevo_delete: bool, c
                 return {"status": "deleted", "domain_name": domain["domain_name"]}
 
             cur.execute(
+                """DELETE FROM picho_mail_abuse_reports
+                   WHERE tenant_id=%s AND (
+                     domain_id=%s OR mailbox_id IN (
+                       SELECT id FROM picho_mailboxes
+                       WHERE tenant_id=%s AND domain_id=%s
+                     )
+                   )""",
+                (tenant_id, domain_id, tenant_id, domain_id),
+            )
+            cur.execute(
                 """DELETE FROM picho_brevo_sender_domain_events
                    WHERE tenant_id=%s AND sender_domain_id IN (
                      SELECT id FROM picho_brevo_sender_domains
