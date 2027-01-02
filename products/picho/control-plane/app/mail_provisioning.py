@@ -22,7 +22,6 @@ ACTIONS = {
     "alias_create": ("POST", "/v1/aliases"),
     "alias_delete": ("DELETE", "/v1/aliases/{resource_id}"),
     "domain_dkim_configure": ("POST", "/v1/domains/{resource_id}/dkim"),
-    "domain_delete": ("DELETE", "/v1/domains/{resource_id}"),
 }
 
 def connect():
