@@ -391,7 +391,7 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT m.domain_name,m.dns_publication_records,
+                """SELECT m.domain_name,m.dns_publication_records,m.dkim_selector,m.spf_record,
                           d.provider_name,d.provider_zone_id,
                           b.provider_domain_name,b.dns_records
                    FROM picho_mail_domains m
@@ -422,68 +422,83 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
                 if exc.status_code != 404:
                     raise
 
-    # Both the current Brevo publication ledger and the legacy mail-domain
-    # ledger are authoritative ownership records. Never enumerate/delete all
-    # records in a zone; only exact provider IDs saved by Picho are eligible.
-    saved_brevo=row.get("dns_records") if isinstance(row.get("dns_records"),dict) else {}
-    owned=[]
-    for item in saved_brevo.get("publication") or []:
-        if item.get("publication_status")=="created" and item.get("provider_record_id"):
-            owned.append({
-                "id":str(item["provider_record_id"]),
-                "name":str(item.get("name") or ""),
-                "type":str(item.get("type") or ""),
-                "content":str(item.get("value") or ""),
-            })
-    for item in row.get("dns_publication_records") or []:
-        if item.get("id"):
-            owned.append({
-                "id":str(item["id"]),
-                "name":str(item.get("name") or ""),
-                "type":str(item.get("type") or ""),
-                "content":str(item.get("content") or item.get("value") or ""),
-            })
+    # Mail DNS is domain-scoped. Remove the complete mail DNS set from this
+    # exact assigned zone, not just record IDs that happened to be persisted
+    # in the publication ledger. Website and unrelated customer records remain.
+    zone_id = row.get("provider_zone_id")
+    if row.get("provider_name") != "cloudflare" or not zone_id:
+        raise RuntimeError("mail_delete_cloudflare_zone_unavailable")
+    zone_id = str(zone_id)
+    domain_name = str(row["domain_name"]).rstrip(".").lower()
+    try:
+        zone = cloudflare_dns._zone_request("GET", zone_id).get("result") or {}
+    except cloudflare_dns.CloudflareError as exc:
+        if not str(exc).startswith("cloudflare_api_error:404:"):
+            raise
+        zone = None  # The assigned zone is already absent.
+    if zone is not None:
+        if (str(zone.get("id") or "") != zone_id
+                or str(zone.get("name") or "").rstrip(".").lower() != domain_name
+                or zone.get("status") != "active"):
+            raise RuntimeError("mail_delete_cloudflare_zone_identity_mismatch")
 
-    # No owned records means no Cloudflare request at all. In particular, do
-    # not hold deletion hostage to an unrelated/missing zone when mail never
-    # published anything there.
-    if owned:
-        zone_id=row.get("provider_zone_id")
-        if row.get("provider_name")!="cloudflare" or not zone_id:
-            raise RuntimeError("mail_delete_cloudflare_zone_unavailable")
-        zone_id=str(zone_id)
-        domain_name=str(row["domain_name"]).rstrip(".").lower()
-        try:
-            zone=cloudflare_dns._zone_request("GET",zone_id).get("result") or {}
-        except cloudflare_dns.CloudflareError as exc:
-            if not str(exc).startswith("cloudflare_api_error:404:"):
-                raise
-            zone = None  # The associated Cloudflare zone is already absent.
-        if zone is not None:
-            if (str(zone.get("id") or "")!=zone_id
-                or str(zone.get("name") or "").rstrip(".").lower()!=domain_name
-                or zone.get("status")!="active"):
-                raise RuntimeError("mail_delete_cloudflare_zone_identity_mismatch")
-            records=cloudflare_dns.list_zone_records(zone_id)
-            for item in owned:
-                current=next((r for r in records if str(r.get("id"))==item["id"]),None)
-                if not current:
-                    continue  # Provider confirms this owned record is already absent.
-                if (str(current.get("name") or "").rstrip(".").lower()!=item["name"].rstrip(".").lower()
-                    or str(current.get("type") or "").upper()!=item["type"].upper()
-                    or str(current.get("content") or "").strip()!=item["content"].strip()):
-                    raise RuntimeError("mail_delete_dns_record_changed_requires_review")
-                cloudflare_dns.delete_zone_record(zone_id,item["id"])
+        saved_brevo = row.get("dns_records") if isinstance(row.get("dns_records"), dict) else {}
+        provider_records = saved_brevo.get("provider") if isinstance(saved_brevo.get("provider"), list) else []
+        records = cloudflare_dns.list_zone_records(zone_id)
+        dkim_owner = (
+            str(row.get("dkim_selector") or "").strip().rstrip(".").lower()
+            + "._domainkey." + domain_name
+        ) if row.get("dkim_selector") else ""
+        dmarc_owner = "_dmarc." + domain_name
+        brevo_owners = {
+            (str(item.get("type") or "").upper(),
+             str(item.get("name") or "").rstrip(".").lower())
+            for item in provider_records if isinstance(item, dict)
+        }
+        # Also include persisted publication entries for cases where Brevo's
+        # current instructions have changed since the records were published.
+        for item in saved_brevo.get("publication") or []:
+            if isinstance(item, dict):
+                brevo_owners.add((
+                    str(item.get("type") or "").upper(),
+                    str(item.get("name") or "").rstrip(".").lower(),
+                ))
 
-            # Re-read Cloudflare after deletion and require every Picho-owned
-            # record ID to be absent before clearing local state.
-            remaining_ids = {
-                str(record.get("id"))
-                for record in cloudflare_dns.list_zone_records(zone_id)
-            }
-            still_present = [item["id"] for item in owned if item["id"] in remaining_ids]
-            if still_present:
-                raise RuntimeError("mail_delete_cloudflare_records_not_confirmed")
+        def is_mail_dns_record(record: dict[str, Any]) -> bool:
+            record_type = str(record.get("type") or "").upper()
+            owner = str(record.get("name") or "").rstrip(".").lower()
+            content = str(record.get("content") or "").strip().lower().rstrip(".")
+            # MX at the domain apex is exclusively the mail-routing record.
+            if record_type == "MX" and owner == domain_name:
+                return True
+            # Picho's SPF and DMARC records.
+            if record_type == "TXT" and owner == domain_name and content.startswith("v=spf1"):
+                return True
+            if record_type == "TXT" and owner == dmarc_owner:
+                return True
+            # Picho DKIM plus every Brevo-provided DNS owner (TXT/CNAME).
+            if dkim_owner and owner == dkim_owner and record_type in {"TXT", "CNAME"}:
+                return True
+            if (record_type, owner) in brevo_owners and record_type in {"TXT", "CNAME"}:
+                return True
+            # A legacy SPF value may differ in formatting; use the saved value
+            # only at the apex and only when it is explicitly a mail SPF record.
+            saved_spf = str(row.get("spf_record") or "").strip().lower()
+            if record_type == "TXT" and owner == domain_name and saved_spf and content == saved_spf.rstrip("."):
+                return True
+            return False
+
+        targets = [record for record in records if is_mail_dns_record(record)]
+        for record in targets:
+            record_id = str(record.get("id") or "")
+            if record_id:
+                cloudflare_dns.delete_zone_record(zone_id, record_id)
+
+        # Confirm the entire mail DNS set is gone before allowing local deletion
+        # to continue. The predicate is deliberately the same as the delete pass.
+        remaining = cloudflare_dns.list_zone_records(zone_id)
+        if any(is_mail_dns_record(record) for record in remaining):
+            raise RuntimeError("mail_delete_cloudflare_records_not_confirmed")
 
 
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
