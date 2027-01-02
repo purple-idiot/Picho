@@ -39,29 +39,22 @@ def claim_job(worker_id: str):
                 SELECT j.id FROM picho_mail_provisioning_jobs j
                 WHERE ((j.status='pending' AND j.available_at<=NOW())
                    OR (j.status='processing' AND j.lease_expires_at<NOW()))
-                  AND NOT EXISTS (
-                    SELECT 1 FROM picho_mail_provisioning_jobs prior
-                    WHERE prior.tenant_id=j.tenant_id AND prior.resource_id=j.resource_id
-                      AND prior.created_at<j.created_at AND prior.status<>'succeeded'
-                      AND NOT (
-                        (j.action='domain_delete' AND prior.action='domain_dkim_configure'
-                         AND prior.status='dead')
-                        OR (j.action='mailbox_delete' AND prior.action='mailbox_create'
-                            AND prior.status IN ('pending','dead')
-                            AND (prior.last_error_code IS NULL
-                                 OR prior.last_error_code='mail_provisioner_not_configured'))
-                        OR (j.action='alias_delete' AND prior.action='alias_create'
-                            AND prior.status IN ('pending','dead')
-                            AND (prior.last_error_code IS NULL
-                                 OR prior.last_error_code='mail_provisioner_not_configured'))
-                      )
-                  ) AND NOT (
-                    j.action='domain_delete' AND (
-                      EXISTS (SELECT 1 FROM picho_mailboxes mb
-                        WHERE mb.domain_id=j.resource_id AND mb.tenant_id=j.tenant_id
-                          AND mb.status<>'deleted')
-                      OR EXISTS (SELECT 1 FROM picho_mail_aliases a
-                        WHERE a.domain_id=j.resource_id AND a.tenant_id=j.tenant_id)
+                  AND (
+                    j.action='domain_delete'
+                    OR NOT EXISTS (
+                      SELECT 1 FROM picho_mail_provisioning_jobs prior
+                      WHERE prior.tenant_id=j.tenant_id AND prior.resource_id=j.resource_id
+                        AND prior.created_at<j.created_at AND prior.status<>'succeeded'
+                        AND NOT (
+                          (j.action='mailbox_delete' AND prior.action='mailbox_create'
+                              AND prior.status IN ('pending','dead')
+                              AND (prior.last_error_code IS NULL
+                                   OR prior.last_error_code='mail_provisioner_not_configured'))
+                          OR (j.action='alias_delete' AND prior.action='alias_create'
+                              AND prior.status IN ('pending','dead')
+                              AND (prior.last_error_code IS NULL
+                                   OR prior.last_error_code='mail_provisioner_not_configured'))
+                        )
                     )
                   )
                 ORDER BY j.available_at,j.created_at
@@ -309,96 +302,59 @@ def process_one(worker_id):
         if job["action"] == "domain_setup":
             process_domain_setup(job)
         elif job["action"] == "domain_delete":
-            # Read the target first, but never hold a database row lock while
-            # waiting for Cloudflare/Brevo. Provider calls are made only by the
-            # ownership-aware cleanup helper and only for persisted resources.
+            # Domain deletion has exactly two external dependencies: Brevo and
+            # the Picho-owned Cloudflare DNS records. Mailbox/alias adapter jobs
+            # and DKIM setup jobs must never block this provider-confirmed flow.
             with connect() as db:
                 with db.cursor() as cur:
                     cur.execute(
-                        """SELECT m.id,m.domain_name,m.dkim_selector,
-                                  (SELECT j.status FROM picho_mail_provisioning_jobs j
-                                   WHERE j.tenant_id=m.tenant_id AND j.resource_id=m.id
-                                     AND j.action='domain_dkim_configure'
-                                   ORDER BY j.created_at DESC LIMIT 1) AS dkim_job_status,
-                                  (SELECT j.last_error_code FROM picho_mail_provisioning_jobs j
-                                   WHERE j.tenant_id=m.tenant_id AND j.resource_id=m.id
-                                     AND j.action='domain_dkim_configure'
-                                   ORDER BY j.created_at DESC LIMIT 1) AS dkim_job_error
-                           FROM picho_mail_domains m
-                           WHERE m.id=%s AND m.tenant_id=%s AND m.status='deleting'""",
+                        """SELECT id,domain_name FROM picho_mail_domains
+                           WHERE id=%s AND tenant_id=%s AND status='deleting'""",
                         (job["resource_id"], job["tenant_id"]),
                     )
                     domain_row=cur.fetchone()
-                    domain_exists=domain_row is not None
-                    cur.execute(
-                        """SELECT COUNT(*) AS remaining FROM picho_mailboxes
-                           WHERE domain_id=%s AND tenant_id=%s AND status<>'deleted'""",
-                        (job["resource_id"], job["tenant_id"]),
-                    )
-                    remaining=int(cur.fetchone()["remaining"])
-            if domain_exists:
-                if remaining:
-                    raise RuntimeError("mail_domain_mailboxes_not_deleted")
+            if domain_row:
                 from app.brevo_domains import delete_brevo_sender_domain_and_owned_dns
                 delete_brevo_sender_domain_and_owned_dns(
-                    str(job["resource_id"]),str(job["tenant_id"])
+                    str(job["resource_id"]), str(job["tenant_id"])
                 )
-                # DKIM keys and selector/path maps are local adapter resources.
-                # Clean them only when this domain actually has a saved selector.
-                if domain_row.get("dkim_selector"):
-                    adapter_configured = (
-                        bool(os.getenv("PICHO_MAIL_PROVISIONER_URL", "").strip())
-                        and len(os.getenv("PICHO_MAIL_PROVISIONER_TOKEN", "")) >= 32
-                    )
-                    if adapter_configured:
-                        adapter_request({
-                            "action": "domain_delete",
-                            "resource_id": str(job["resource_id"]),
-                            "tenant_id": str(job["tenant_id"]),
-                            "payload": {
-                                "domain_name": domain_row["domain_name"],
-                                "selector": domain_row["dkim_selector"],
-                            },
-                            "idempotency_key": "picho-mail:domain_delete:" + str(job["resource_id"]),
-                        })
-                    elif domain_row.get("dkim_job_status") is None or domain_row.get("dkim_job_error") in (
-                        "mail_provisioner_not_configured", "mail_dkim_encryption_key_not_configured"
-                    ):
-                        # No adapter call could have installed this key; do not
-                        # leave a mail domain stuck waiting for an absent adapter.
-                        pass
-                    else:
-                        raise RuntimeError("mail_delete_adapter_not_configured")
-                # A dead DKIM configure job is superseded by the confirmed
-                # domain cleanup; it must not remain as a blocker or alert.
+                # Both providers have confirmed absence. Clear only this mail
+                # domain's local mail metadata; never touch hosting domains,
+                # website records, releases, or customer files.
                 with connect() as cleanup_db:
                     with cleanup_db.cursor() as cleanup_cur:
                         cleanup_cur.execute(
                             """UPDATE picho_mail_provisioning_jobs
                                SET status='succeeded',lease_owner=NULL,lease_expires_at=NULL,
                                    last_error_code=NULL,completed_at=NOW(),updated_at=NOW()
-                               WHERE tenant_id=%s AND resource_id=%s
-                                 AND action='domain_dkim_configure' AND status='dead'""",
-                            (job["tenant_id"],job["resource_id"]),
-                        )
-                # Commit the local delete only after every owned external
-                # resource has been confirmed absent. A missing local row is
-                # already complete and is handled idempotently on retry.
-                with connect() as cleanup_db:
-                    with cleanup_db.cursor() as cleanup_cur:
-                        cleanup_cur.execute(
-                            """DELETE FROM picho_mail_domains m
-                               WHERE m.id=%s AND m.tenant_id=%s AND m.status='deleting'
-                                 AND NOT EXISTS (
-                                   SELECT 1 FROM picho_mailboxes b
-                                   WHERE b.domain_id=m.id AND b.tenant_id=m.tenant_id
-                                     AND b.status<>'deleted'
-                                 )
-                                 AND NOT EXISTS (
-                                   SELECT 1 FROM picho_mail_aliases a
-                                   WHERE a.domain_id=m.id AND a.tenant_id=m.tenant_id
+                               WHERE tenant_id=%s AND id<>%s
+                                 AND resource_id IN (
+                                   SELECT id FROM picho_mailboxes
+                                   WHERE domain_id=%s AND tenant_id=%s
+                                   UNION
+                                   SELECT id FROM picho_mail_aliases
+                                   WHERE domain_id=%s AND tenant_id=%s
                                  )""",
-                            (job["resource_id"],job["tenant_id"]),
+                            (job["tenant_id"], job["id"], job["resource_id"], job["tenant_id"],
+                             job["resource_id"], job["tenant_id"]),
+                        )
+                        cleanup_cur.execute(
+                            "DELETE FROM picho_mail_aliases WHERE domain_id=%s AND tenant_id=%s",
+                            (job["resource_id"], job["tenant_id"]),
+                        )
+                        cleanup_cur.execute(
+                            "DELETE FROM picho_mailboxes WHERE domain_id=%s AND tenant_id=%s",
+                            (job["resource_id"], job["tenant_id"]),
+                        )
+                        cleanup_cur.execute(
+                            """DELETE FROM picho_mail_provisioning_jobs
+                               WHERE tenant_id=%s AND resource_id=%s AND id<>%s""",
+                            (job["tenant_id"], job["resource_id"], job["id"]),
+                        )
+                        cleanup_cur.execute(
+                            """DELETE FROM picho_mail_domains
+                               WHERE id=%s AND tenant_id=%s AND status='deleting'""",
+                            (job["resource_id"], job["tenant_id"]),
                         )
                         if cleanup_cur.rowcount != 1:
                             raise RuntimeError("mail_domain_delete_not_ready")
