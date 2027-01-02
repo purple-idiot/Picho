@@ -64,9 +64,8 @@ restart_mail_if_running() {
   local postfix dovecot
   postfix="$("${compose[@]}" --profile mail ps --status running -q postfix 2>/dev/null || true)"
   dovecot="$("${compose[@]}" --profile mail ps --status running -q dovecot 2>/dev/null || true)"
-  if [[ -n "$postfix" || -n "$dovecot" ]]; then
-    "${compose[@]}" --profile mail restart postfix dovecot
-  fi
+  if [[ -n "$postfix" ]]; then "${compose[@]}" --profile mail restart postfix; fi
+  if [[ -n "$dovecot" ]]; then "${compose[@]}" --profile mail restart dovecot; fi
 }
 mode="${1:-}"
 case "$mode" in
