@@ -414,8 +414,6 @@ async def _handle(request: Request, path: str, method: str):
 
 
 if __name__ == "__main__":
-    cert = os.getenv("PICHO_MAIL_ADAPTER_TLS_CERT", "/run/picho-mail/tls/fullchain.pem")
-    key = os.getenv("PICHO_MAIL_ADAPTER_TLS_KEY", "/run/picho-mail/tls/privkey.pem")
-    if not Path(cert).is_file() or not Path(key).is_file():
-        raise SystemExit("Picho Mail adapter requires mounted TLS certificate and key")
-    uvicorn.run(app, host="0.0.0.0", port=8443, ssl_certfile=cert, ssl_keyfile=key)
+    # Private listener on the isolated Docker control network. Requests are
+    # authenticated with the provisioner token and per-request HMAC.
+    uvicorn.run(app, host="0.0.0.0", port=8443)
