@@ -293,9 +293,7 @@
         ["verified","active"].includes(d.status) &&
         d.dns_status==="verified" &&
         d.registration_status==="registered" &&
-        d.dns_publication_status==="prepared" &&
-        d.brevo_verified===true &&
-        d.brevo_authenticated===true
+        d.dns_publication_status==="prepared"
       );
       const options=available.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
       const statusLabel=d=>{
