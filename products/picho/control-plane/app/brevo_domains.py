@@ -1066,19 +1066,3 @@ def operator_brevo_status(domain_id: UUID, identity: dict = Depends(current_iden
     if row is None:
         raise HTTPException(404, "mail_domain_not_found")
     return refresh_brevo_sender_domain(domain_id, str(row["tenant_id"]), identity["sub"])
-
-@router.post("/api/v1/admin/mail/domains/{domain_id}/brevo/refresh")
-def operator_refresh_brevo_domain(domain_id: UUID, identity: dict = Depends(current_identity)):
-    """Run the same staged Brevo lifecycle reconciliation from the operator console."""
-    if identity.get("role") != "operator":
-        raise HTTPException(403, "operator_account_required")
-    with connect() as db:
-        with db.cursor() as cur:
-            cur.execute(
-                """SELECT tenant_id FROM picho_mail_domains WHERE id=%s""",
-                (str(domain_id),),
-            )
-            row = cur.fetchone()
-    if row is None:
-        raise HTTPException(404, "mail_domain_not_found")
-    return reconcile_brevo_sender_domain(domain_id, str(row["tenant_id"]), identity["sub"])
