@@ -402,7 +402,7 @@ def mail_dns_records(domain_id: UUID, who=Depends(customer)):
             "purpose": "Prove domain ownership; expires after 24 hours.",
         })
 
-    mail_host = _mail_hostname()
+    mail_host = _mail_hostname(name)
     if mail_host:
         records.append({
             "type": "MX", "name": name, "priority": 10,
