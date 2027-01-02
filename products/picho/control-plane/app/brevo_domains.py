@@ -748,6 +748,10 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
         provider_records = normalize_brevo_dns_records(
             domain_name, before.get("dns_records")
         )
+        if not provider_records:
+            stored_dns = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
+            stored_records = stored_dns.get("provider") if isinstance(stored_dns.get("provider"), list) else []
+            provider_records = stored_records
     except BrevoError as exc:
         status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
         raise HTTPException(status, exc.code) from exc
