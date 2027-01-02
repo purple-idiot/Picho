@@ -291,8 +291,11 @@
       const options=available.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
       const statusLabel=d=>{
         if(d.status==="deleting")return "Deleting";
-        if(["verified","active"].includes(d.status)&&d.dns_status==="verified"&&d.registration_status==="registered")return "Active";
-        if(d.registration_status==="registered"&&d.dns_publication_status==="prepared")return "Awaiting activation";
+        // NS activation is established before a domain enters this mail inventory.
+        // Preserve the established customer-facing Active state; do not re-check
+        // the separate mail DNS status here.
+        if(d.registration_status==="registered"&&d.brevo_verified&&d.brevo_authenticated)return "Active";
+        if(d.registration_status==="registered"&&d.dns_publication_status==="prepared")return "Awaiting Brevo authentication";
         return "Pending";
       };
       const brevoLabel=d=>{
