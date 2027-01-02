@@ -4,10 +4,13 @@ from unittest.mock import patch
 from app.mail_provisioning import ACTIONS, adapter_request, delete_resource_was_never_provisioned
 
 class MailProvisionerAdapterTests(unittest.TestCase):
+    def test_domain_delete_is_not_an_adapter_action(self):
+        self.assertNotIn("domain_delete", ACTIONS)
+
     def test_every_lifecycle_action_has_an_explicit_adapter_route(self):
         self.assertEqual(set(ACTIONS), {
             "mailbox_create","mailbox_password_change","mailbox_quota_change",
-            "mailbox_suspend","mailbox_reactivate","mailbox_delete","alias_create","alias_delete","domain_dkim_configure","domain_delete"})
+            "mailbox_suspend","mailbox_reactivate","mailbox_delete","alias_create","alias_delete","domain_dkim_configure"})
 
     def test_delete_is_skipped_when_create_failed_before_adapter_configuration(self):
         class Cursor:
