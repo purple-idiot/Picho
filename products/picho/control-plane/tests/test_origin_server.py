@@ -90,5 +90,37 @@ class WebmailCertificateAuthorizationTests(unittest.TestCase):
         self.assertEqual(response.status_code,404)
         resolve.assert_called_once_with("customer.example.test")
 
+    def test_verified_customer_mail_hostname_is_authorized_from_mail_inventory(self):
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = {"?column?": 1}
+        with patch.dict(os.environ, {"PICHO_WEBMAIL_HOSTNAME":"webmail.example.test"}):
+            with patch("app.origin_server._connect", return_value=connection):
+                with patch("app.origin_server.resolve_site") as resolve:
+                    response = self.client.get("/internal/tls/authorize",
+                        params={"domain":"mail.axra.co.in"})
+        self.assertEqual(response.status_code, 204)
+        query, params = cursor.execute.call_args.args
+        self.assertIn("FROM picho.picho_mail_domains", query)
+        self.assertIn("status IN ('verified', 'active')", query)
+        self.assertEqual(params, ("axra.co.in",))
+        resolve.assert_not_called()
+
+    def test_unverified_customer_mail_hostname_is_denied(self):
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = None
+        with patch("app.origin_server._connect", return_value=connection):
+            response = self.client.get("/internal/tls/authorize",
+                params={"domain":"mail.axra.co.in"})
+        self.assertEqual(response.status_code, 404)
+
+    def test_mail_hostname_database_failure_is_unavailable_not_authorized(self):
+        import psycopg
+        with patch("app.origin_server._connect", side_effect=psycopg.OperationalError("db unavailable")):
+            response = self.client.get("/internal/tls/authorize",
+                params={"domain":"mail.axra.co.in"})
+        self.assertEqual(response.status_code, 503)
+
 if __name__ == "__main__":
     unittest.main()
