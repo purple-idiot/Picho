@@ -166,6 +166,8 @@ def domains(who=Depends(customer)):
                           m.dkim_status,m.dns_initial_propagated,
                           COALESCE(b.registration_status,'not_registered') AS registration_status,
                           COALESCE(b.dns_publication_status,'not_started') AS dns_publication_status,
+                          COALESCE(b.verified,FALSE) AS brevo_verified,
+                          COALESCE(b.authenticated,FALSE) AS brevo_authenticated,
                           m.created_at,m.updated_at
                    FROM picho_mail_domains m
                    LEFT JOIN picho_brevo_sender_domains b
