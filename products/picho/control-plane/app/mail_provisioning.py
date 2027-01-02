@@ -56,7 +56,8 @@ def claim_job(worker_id: str):
                         )
                     )
                   )
-                ORDER BY j.available_at,j.created_at
+                ORDER BY CASE WHEN j.action='domain_delete' THEN 0 ELSE 1 END,
+                         j.available_at,j.created_at
                 FOR UPDATE OF j SKIP LOCKED LIMIT 1
               )
               UPDATE picho_mail_provisioning_jobs j
