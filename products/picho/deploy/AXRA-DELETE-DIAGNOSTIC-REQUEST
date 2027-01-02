@@ -10,3 +10,4 @@ Read-only adapter connectivity diagnosis: inspect worker adapter URL host, DNS, 
 
 Restore adapter service and verify worker connectivity.
 postfix-health-inspection-2027-01-02
+postfix-health-inspection-2027-01-02-approved
