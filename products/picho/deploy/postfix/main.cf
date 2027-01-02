@@ -21,8 +21,8 @@ smtpd_sasl_security_options = noanonymous
 broken_sasl_auth_clients = yes
 
 # TLS: inbound SMTP is opportunistic; submission is forced to TLS in master.cf.
-smtpd_tls_cert_file = /run/picho-mail/tls/fullchain.pem
-smtpd_tls_key_file = /run/picho-mail/tls/privkey.pem
+smtpd_tls_cert_file = /run/picho-mail/config/default-fullchain.pem
+smtpd_tls_key_file = /run/picho-mail/config/default-privkey.pem
 smtpd_tls_security_level = may
 smtpd_tls_auth_only = yes
 smtpd_tls_protocols = >=TLSv1.2
