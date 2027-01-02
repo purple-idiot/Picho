@@ -403,10 +403,15 @@ def update_zone_record(zone_id: str, record_id: str, record: dict[str, Any]) -> 
 
 
 def delete_zone_record(zone_id: str, record_id: str) -> dict[str, Any]:
-    """Delete one record from the specified zone after tenant ownership was verified."""
-    result = _zone_request(
-        "DELETE", zone_id, "/dns_records/" + urllib.parse.quote(record_id, safe="")
-    )
+    """Delete one owned record; an authoritative provider 404 means already absent."""
+    try:
+        result = _zone_request(
+            "DELETE", zone_id, "/dns_records/" + urllib.parse.quote(record_id, safe="")
+        )
+    except CloudflareError as exc:
+        if str(exc) == "cloudflare_api_error:404":
+            return {"id": record_id, "already_absent": True}
+        raise
     deleted = result.get("result") or {}
     if str(deleted.get("id", "")) != record_id:
         raise CloudflareError("dns_record_delete_not_confirmed")
