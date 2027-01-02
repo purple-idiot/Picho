@@ -155,9 +155,12 @@ def adapter_request(job):
     if not base or len(token) < 32:
         raise RuntimeError("mail_provisioner_not_configured")
     parsed=urlsplit(base)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment or any(ch.isspace() for ch in base)):
-        raise RuntimeError("mail_provisioner_url_must_be_trusted_https")
+    # Universal private adapter: never route provisioning through a customer domain.
+    if (parsed.scheme != "http" or parsed.hostname != "mail-adapter"
+            or parsed.port not in (None, 8443) or parsed.username or parsed.password
+            or parsed.query or parsed.fragment or parsed.path not in ("",)
+            or any(ch.isspace() for ch in base)):
+        raise RuntimeError("mail_provisioner_url_must_be_internal_adapter")
     method,path=ACTIONS[job["action"]]
     path=path.replace("{resource_id}",str(job["resource_id"]))
     payload=dict(job["payload"])
