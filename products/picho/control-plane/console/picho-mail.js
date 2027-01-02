@@ -181,12 +181,22 @@
       if(b.dataset.mailDomainDelete||b.dataset.mailDomainRetry){
         const retry=Boolean(b.dataset.mailDomainRetry);
         const domainName=b.closest("tr")?.querySelector("td b")?.textContent||"this mail domain";
-        const message=retry?"Resume provider cleanup for "+domainName+"?":"Delete "+domainName+" and its local mail records after Brevo and Cloudflare confirm cleanup? Hosting and website data will remain untouched.";
-        if(!window.confirm(message))return;
-        b.disabled=true;b.textContent=retry?"Retrying…":"Deleting…";
-        const result=await api("/api/v1/customer/mail/domains/"+id,{method:"DELETE"});
-        notify(retry?"Mail domain provider cleanup retry queued.":"Mail domain deletion started; Brevo and Cloudflare cleanup queued.");
-        renderMail();
+        b.disabled=true;b.textContent=retry?"Retrying…":"Checking Brevo…";
+        try{
+          let result=await api("/api/v1/customer/mail/domains/"+id,{method:"DELETE"});
+          if(result.confirmation_required){
+            const confirmed=window.confirm("Brevo still has "+(result.domain_name||domainName)+". Delete it from Brevo and then remove its local mail records?");
+            if(!confirmed){notify("Mail domain deletion cancelled.");return;}
+            b.textContent="Deleting…";
+            result=await api("/api/v1/customer/mail/domains/"+id+"?confirm_brevo_delete=true",{method:"DELETE"});
+          }
+          if(result.status!=="deleted")throw new Error("Mail domain deletion was not completed.");
+          notify("Mail domain and its local mail records deleted.");
+          renderMail();
+        }finally{
+          b.disabled=false;
+          if(document.body.contains(b))b.textContent=retry?"Retry":"Delete";
+        }
       }
       else if(b.dataset.mailBrevoRegister){const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo/register",{method:"POST"});notify("Brevo sender domain registered; DNS preparation: "+r.dns_publication_status);renderMail();}
       else if(b.dataset.mailBrevoDnsPull){
