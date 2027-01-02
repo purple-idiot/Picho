@@ -227,7 +227,367 @@ services:
       - picho_mail_maps:/etc/postfix/maps:ro
       - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
       - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
-      - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
+      - picho_mail_vmail:/var/mail/vhosts:ro
+    networks:
+      - picho_mail
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/picho-mail/config
+      - /run/picho-mail/sasl
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "postfix status >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  mail-ingress:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
+    profiles: ["mail"]
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "app.mail_ingress"]
+    environment:
+      PICHO_MAIL_INGRESS_SECRET: ${PICHO_MAIL_INGRESS_SECRET:-}
+      PICHO_MAIL_INGRESS_STATE: /var/lib/picho-mail-ingress/state.sqlite3
+      PICHO_MAIL_INGRESS_MAX_BYTES: ${PICHO_MAIL_INGRESS_MAX_BYTES:-26214400}
+      PICHO_MAIL_INGRESS_SMTP_HOST: postfix
+      PICHO_MAIL_INGRESS_SMTP_PORT: "25"
+    expose:
+      - "8080"
+    volumes:
+      - picho_mail_ingress_state:/var/lib/picho-mail-ingress
+    depends_on:
+      postfix:
+        condition: service_healthy
+    networks:
+      picho_mail: {}
+      picho_mail_ingress: {}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  mail-adapter:
+    profiles: ["mail"]
+    image: ghcr.io/purple-idiot/picho-mail-adapter:${PICHO_IMAGE_TAG:-latest}
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile.mail-adapter
+    restart: unless-stopped
+    init: true
+    environment:
+      PICHO_MAIL_PROVISIONER_TOKEN: ${PICHO_MAIL_PROVISIONER_TOKEN:-}
+      PICHO_MAIL_MAP_ROOT: /var/lib/picho-mail/maps
+      PICHO_MAIL_ADAPTER_STATE: /var/lib/picho-mail/state/adapter.sqlite3
+      PICHO_MAIL_DKIM_ROOT: /var/lib/picho-mail/dkim
+    expose:
+      - "8443"
+    volumes:
+      - picho_mail_maps:/var/lib/picho-mail/maps
+      - picho_mail_adapter_state:/var/lib/picho-mail/state
+      - picho_mail_dkim:/var/lib/picho-mail/dkim
+    networks:
+      - picho_mail_control
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SYS_CHROOT
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8443/health/live', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  dovecot:
+    image: ghcr.io/purple-idiot/picho-dovecot:${PICHO_IMAGE_TAG:-latest}
+    profiles: ["mail"]
+    build:
+      context: ./dovecot
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho_mail_auth
+      PGPASSWORD: ${PICHO_MAIL_AUTH_DB_PASSWORD:?Set PICHO_MAIL_AUTH_DB_PASSWORD in deploy/.env}
+    # Publish IMAPS only when the operator explicitly changes PICHO_MAIL_PUBLIC_BIND.
+    # The safe default is loopback; public exposure also requires host/OCI firewall approval.
+    ports:
+      - "${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:993:993"
+    expose:
+      - "993"
+      - "24"
+    volumes:
+      - picho_mail_vmail:/var/mail/vhosts
+      - picho_mail_auth_socket:/run/postfix-auth
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: picho
+      POSTGRES_USER: picho
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_ORIGIN_DB_PASSWORD: ${PICHO_ORIGIN_DB_PASSWORD:?Set PICHO_ORIGIN_DB_PASSWORD in deploy/.env}
+      PICHO_MAIL_AUTH_DB_PASSWORD: ${PICHO_MAIL_AUTH_DB_PASSWORD:?Set PICHO_MAIL_AUTH_DB_PASSWORD in deploy/.env}
+    volumes:
+      - picho_pgdata:/var/lib/postgresql/data
+      - ../control-plane/migrations:/migrations:ro
+      - ./migrate.sh:/usr/local/bin/picho-migrate:ro
+    networks:
+      - picho_data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U picho -d picho"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  api:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+      PICHO_BOOTSTRAP_EMAIL: ${PICHO_BOOTSTRAP_EMAIL:?Set PICHO_BOOTSTRAP_EMAIL in deploy/.env}
+      PICHO_BOOTSTRAP_PASSWORD: ${PICHO_BOOTSTRAP_PASSWORD:?Set PICHO_BOOTSTRAP_PASSWORD in deploy/.env}
+      PICHO_AUTH_SECRET: ${PICHO_AUTH_SECRET:?Set PICHO_AUTH_SECRET in deploy/.env}
+      PICHO_CLOUDFLARE_API_TOKEN: ${PICHO_CLOUDFLARE_API_TOKEN:-}
+      PICHO_CLOUDFLARE_ACCOUNT_ID: ${PICHO_CLOUDFLARE_ACCOUNT_ID:-}
+      PICHO_CLOUDFLARE_ZONE_ID: ${PICHO_CLOUDFLARE_ZONE_ID:-}
+      PICHO_BREVO_API_KEY: ${PICHO_BREVO_API_KEY:-}
+      PICHO_MFA_ENCRYPTION_SECRET: ${PICHO_MFA_ENCRYPTION_SECRET:-}
+      PICHO_EMAIL_SMTP_HOST: ${PICHO_EMAIL_SMTP_HOST:-${PICHO_POSTFIX_RELAY_HOST:-}}
+      PICHO_EMAIL_SMTP_PORT: ${PICHO_EMAIL_SMTP_PORT:-${PICHO_POSTFIX_RELAY_PORT:-587}}
+      PICHO_EMAIL_SMTP_USERNAME: ${PICHO_EMAIL_SMTP_USERNAME:-${PICHO_POSTFIX_RELAY_USERNAME:-}}
+      PICHO_EMAIL_SMTP_PASSWORD: ${PICHO_EMAIL_SMTP_PASSWORD:-${PICHO_POSTFIX_RELAY_PASSWORD:-}}
+      PICHO_EMAIL_SMTP_SSL: ${PICHO_EMAIL_SMTP_SSL:-false}
+      PICHO_EMAIL_SMTP_STARTTLS: ${PICHO_EMAIL_SMTP_STARTTLS:-true}
+      PICHO_EMAIL_FROM: ${PICHO_EMAIL_FROM:-mailtest@apsire.co.in}
+      PICHO_PUBLIC_BASE_URL: ${PICHO_PUBLIC_BASE_URL:-}
+      PICHO_MAIL_SERVICE_ENABLED: ${PICHO_MAIL_SERVICE_ENABLED:-false}
+      PICHO_MAIL_DKIM_SELECTOR: ${PICHO_MAIL_DKIM_SELECTOR:-picho}
+      PICHO_MAIL_DKIM_ENCRYPTION_KEY: ${PICHO_MAIL_DKIM_ENCRYPTION_KEY:-}
+      PICHO_MAIL_SPF_RECORD: ${PICHO_MAIL_SPF_RECORD:-v=spf1 mx -all}
+      PICHO_MAIL_DMARC_RECORD: ${PICHO_MAIL_DMARC_RECORD:-v=DMARC1; p=none; adkim=r; aspf=r}
+      PICHO_WEBMAIL_URL: ${PICHO_WEBMAIL_URL:-}
+      PICHO_WEBMAIL_HOSTNAME: ${PICHO_WEBMAIL_HOSTNAME:-webmail.invalid}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - picho_edge
+      - picho_data
+    read_only: true
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  publisher:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "app.publishing"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_ARTIFACT_ROOT: /var/lib/picho/artifacts
+      PICHO_SITE_ROOT: /var/lib/picho/sites
+      PICHO_MAIL_SERVICE_ENABLED: ${PICHO_MAIL_SERVICE_ENABLED:-false}
+      PICHO_WEBMAIL_HOSTNAME: ${PICHO_WEBMAIL_HOSTNAME:-webmail.invalid}
+      PICHO_WEBMAIL_URL: ${PICHO_WEBMAIL_URL:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - picho_data
+    read_only: true
+    volumes:
+      - picho_artifacts:/var/lib/picho/artifacts:ro
+      - picho_sites:/var/lib/picho/sites
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+
+  mail-provisioner-worker:
+    image: ghcr.io/purple-idiot/picho-control-plane:${PICHO_IMAGE_TAG:-latest}
+    profiles: ["mail"]
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    command: ["python", "-m", "app.mail_provisioning"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: picho
+      PGUSER: picho
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      PICHO_MAIL_PROVISIONER_URL: ${PICHO_MAIL_PROVISIONER_URL:-http://mail-adapter:8443}
+      PICHO_MAIL_PROVISIONER_TOKEN: ${PICHO_MAIL_PROVISIONER_TOKEN:-}
+      PICHO_MAIL_DKIM_ENCRYPTION_KEY: ${PICHO_MAIL_DKIM_ENCRYPTION_KEY:-}
+      PICHO_BREVO_API_KEY: ${PICHO_BREVO_API_KEY:-}
+      PICHO_CLOUDFLARE_API_TOKEN: ${PICHO_CLOUDFLARE_API_TOKEN:-}
+      PICHO_CLOUDFLARE_ACCOUNT_ID: ${PICHO_CLOUDFLARE_ACCOUNT_ID:-}
+      PICHO_CLOUDFLARE_ZONE_ID: ${PICHO_CLOUDFLARE_ZONE_ID:-}
+      PICHO_MAIL_WORKER_IDLE_SECONDS: ${PICHO_MAIL_WORKER_IDLE_SECONDS:-3}
+    depends_on:
+      db:
+        condition: service_healthy
+      mail-adapter:
+        condition: service_healthy
+    networks:
+      - picho_data
+      - picho_mail_control
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The queue worker requires the universal internal adapter to be ready.
+    # Disable the inherited API-image health check; queue state is inspected in PostgreSQL.
+    healthcheck:
+      disable: true
+
+  rspamd:
+    profiles: ["mail"]
+    image: rspamd/rspamd:3.11
+    restart: unless-stopped
+    init: true
+    depends_on:
+      mail-adapter:
+        condition: service_healthy
+    expose:
+      - "11332"
+    volumes:
+      - ./rspamd/local.d:/etc/rspamd/local.d:ro
+      - picho_mail_dkim:/var/lib/rspamd/dkim:ro
+    networks:
+      - picho_mail
+    group_add:
+      - "10001"
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+      - /var/log/rspamd
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "rspamc -h 127.0.0.1:11334 stat >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  postfix:
+    image: ghcr.io/purple-idiot/picho-postfix:${PICHO_IMAGE_TAG:-latest}
+    profiles: ["mail"]
+    build:
+      context: ./postfix
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    hostname: ${PICHO_MAIL_PLATFORM_HOSTNAME:-mail.picho.internal}
+    environment:
+      PICHO_POSTFIX_RELAY_HOST: ${PICHO_POSTFIX_RELAY_HOST:-}
+      PICHO_POSTFIX_RELAY_PORT: ${PICHO_POSTFIX_RELAY_PORT:-587}
+      PICHO_POSTFIX_RELAY_MODE: ${PICHO_POSTFIX_RELAY_MODE:-starttls}
+      PICHO_POSTFIX_RELAY_USERNAME: ${PICHO_POSTFIX_RELAY_USERNAME:-}
+      PICHO_POSTFIX_RELAY_PASSWORD: ${PICHO_POSTFIX_RELAY_PASSWORD:-}
+    # Publish SMTP only when the operator explicitly changes PICHO_MAIL_PUBLIC_BIND.
+    # The safe default is loopback; public exposure also requires host/OCI firewall approval.
+    ports:
+      - "${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:25:25"
+      - "${PICHO_MAIL_PUBLIC_BIND:-127.0.0.1}:587:587"
+    expose:
+      - "25"
+      - "587"
+    volumes:
+      - picho_mail_queue:/var/spool/postfix
+      - picho_mail_auth_socket:/var/spool/postfix/private/dovecot-auth
+      - picho_mail_data:/var/lib/postfix
+      - picho_mail_maps:/etc/postfix/maps:ro
+      - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
       - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
       - picho_mail_vmail:/var/mail/vhosts:ro
     networks:
@@ -363,6 +723,7 @@ services:
       - picho_mail_vmail:/var/mail/vhosts
       - picho_mail_auth_socket:/run/postfix-auth
       - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
+      - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
     depends_on:
       db:
         condition: service_healthy
