@@ -1,4 +1,4 @@
-name: Picho — read-only mail VM preflight
+name: Picho — read-only multi-tenant mail preflight
 
 on:
   push:
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   preflight:
-    name: Run read-only VM and mail profile checks
+    name: Validate shared mail platform and customer SNI inventory
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -31,12 +31,13 @@ jobs:
         env:
           VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
           test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Run read-only VM and mail profile checks
+      - name: Run read-only VM and mail checks
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
@@ -55,436 +56,58 @@ jobs:
           test -f "$env_file" && test ! -L "$env_file"
           test "$(stat -c '%a' "$env_file")" = "600"
 
-          echo "PREFLIGHT: branch and protected env file OK"
-          echo "PREFLIGHT: checkout=$(git rev-parse --short HEAD)"
-          echo "PREFLIGHT: VM capacity"
+          echo "PREFLIGHT: branch=$(git branch --show-current) commit=$(git rev-parse --short HEAD)"
+          echo "PREFLIGHT: Docker engine and VM capacity"
+          docker info --format 'Docker={{.ServerVersion}}'
           nproc
           free -h
           df -h "$HOME"
 
-          echo "PREFLIGHT: Docker engine"
-          docker info --format 'Docker={{.ServerVersion}} Storage={{.Driver}}'
-          echo "PREFLIGHT: existing Picho services (read-only)"
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -a
+          echo "PREFLIGHT: Compose rendering"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" config --quiet
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail config --quiet
 
-          echo "PREFLIGHT: read-only container security and mount ownership diagnostics"
-          echo "DOCKER_SECURITY:"
-          docker info --format 'SecurityOptions={{json .SecurityOptions}} RootDir={{.DockerRootDir}}'
-          echo "HOST_UID_MAP:"
-          cat /proc/self/uid_map
-          echo "HOST_GID_MAP:"
-          cat /proc/self/gid_map
+          echo "PREFLIGHT: platform identity and certificate inventory"
+          platform_host="$(sed -n 's/^PICHO_MAIL_PLATFORM_HOSTNAME=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          cert_root="$(sed -n 's/^PICHO_MAIL_CERTS_DIR=//p' "$env_file" | tail -n 1 | tr -d '"')"
+          [[ -n "$cert_root" ]] || cert_root="$deploy/mail-certs"
+          [[ "$cert_root" == /* ]] || cert_root="$deploy/$cert_root"
+          echo "PLATFORM_HOSTNAME=${platform_host:-missing}"
+          if [[ -n "$platform_host" ]]; then
+            dig +time=5 +tries=1 +noall +answer "$platform_host" A || true
+          fi
+          cert_count=0
+          for cert_dir in "$cert_root"/mail.*; do
+            [[ -d "$cert_dir" ]] || continue
+            hostname="${cert_dir##*/}"
+            cert="$cert_dir/fullchain.pem"
+            key="$cert_dir/privkey.pem"
+            if [[ ! -s "$cert" || ! -s "$key" ]]; then
+              echo "CERTIFICATE $hostname=missing-pair"
+              continue
+            fi
+            if openssl x509 -in "$cert" -noout -checkhost "$hostname" >/dev/null 2>&1 &&
+               openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null 2>&1; then
+              echo "CERTIFICATE $hostname=valid"
+            else
+              echo "CERTIFICATE $hostname=invalid-or-expiring"
+            fi
+            cert_count=$((cert_count+1))
+          done
+          echo "CUSTOMER_SNI_CERTIFICATES=$cert_count"
+
+          echo "PREFLIGHT: shared service status and certificate mounts"
+          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a postfix dovecot mail-adapter
           for service in postfix dovecot; do
             id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q "$service" | head -n 1)"
             if [[ -z "$id" ]]; then
-              echo "CONTAINER $service: not-created"
+              echo "MOUNT $service=container-missing"
               continue
             fi
-            echo "CONTAINER $service:"
-            docker inspect --format 'user={{.Config.User}} cap_add={{json .HostConfig.CapAdd}} security_opt={{json .HostConfig.SecurityOpt}} userns={{.HostConfig.UsernsMode}} readonly={{.HostConfig.ReadonlyRootfs}}' "$id"
-            docker inspect --format '{{range .Mounts}}{{printf "MOUNT name=%s type=%s source=%s destination=%s rw=%t\\n" .Name .Type .Source .Destination .RW}}{{end}}' "$id"
-            while IFS= read -r volume; do
-              [[ -n "$volume" ]] || continue
-              mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume" 2>/dev/null || true)"
-              if [[ -n "$mountpoint" ]]; then
-                echo "VOLUME $volume mountpoint=$mountpoint"
-                sudo -n stat -c 'VOLUME_ROOT uid=%u gid=%g mode=%a path=%n' "$mountpoint" 2>&1 || true
-              fi
-            done < <(docker inspect --format '{{range .Mounts}}{{if .Name}}{{println .Name}}{{end}}{{end}}' "$id")
+            docker inspect --format="MOUNT $service: {{range .Mounts}}{{if eq .Destination \"/run/picho-mail/certs\"}}{{.Source}} -> {{.Destination}} (rw={{.RW}}){{end}}{{end}} STATE={{.State.Status}}" "$id"
           done
 
-          echo "PREFLIGHT: base Compose configuration"
-          docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" config --quiet
-          echo "PREFLIGHT: base Compose configuration valid"
-
-          echo "PREFLIGHT: mail profile configuration"
-          if docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail config --quiet; then
-            echo "PREFLIGHT: mail profile configuration valid"
-          else
-            echo "PREFLIGHT: mail profile configuration NOT READY (Compose validation failed)"
-          fi
-
-          echo "PREFLIGHT: mail secret presence (values are never printed)"
-          for key in PICHO_MAIL_SERVICE_ENABLED PICHO_MAIL_INBOUND_READY PICHO_MAIL_HOSTNAME PICHO_MAIL_DKIM_ENCRYPTION_KEY PICHO_WEBMAIL_HOSTNAME PICHO_WEBMAIL_URL PICHO_ROUNDCUBE_DES_KEY PICHO_MAIL_PROVISIONER_URL PICHO_MAIL_ADAPTER_DNS_ALIAS PICHO_MAIL_PROVISIONER_TOKEN PICHO_MAIL_TLS_DIR PICHO_MAIL_ADAPTER_TLS_DIR; do
-            if grep -qE "^${key}=.+" "$env_file"; then
-              echo "$key=present"
-            else
-              echo "$key=missing-or-empty"
-            fi
-          done
-
-          echo "PREFLIGHT: Cloudflare credential and zone API check (secrets never printed)"
-          python3 - "$env_file" <<'PY'
-          import json, pathlib, sys, urllib.request, urllib.error
-          values = {}
-          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-              if not line or line.lstrip().startswith("#") or "=" not in line:
-                  continue
-              key, value = line.split("=", 1)
-              values[key.strip()] = value.strip().strip('"').strip("'")
-          token = values.get("PICHO_CLOUDFLARE_API_TOKEN", "")
-          zone_id = values.get("PICHO_CLOUDFLARE_ZONE_ID", "")
-          print("PICHO_CLOUDFLARE_API_TOKEN=" + ("present" if token else "missing-or-empty"))
-          print("PICHO_CLOUDFLARE_ZONE_ID=" + ("present" if zone_id else "missing-or-empty"))
-          if not token or not zone_id:
-              print("CLOUDFLARE_API=not-tested (credentials incomplete)")
-          else:
-              req = urllib.request.Request(
-                  "https://api.cloudflare.com/client/v4/zones/" + zone_id,
-                  headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=12) as response:
-                      data = json.loads(response.read().decode())
-                  if data.get("success"):
-                      zone = data.get("result") or {}
-                      print("CLOUDFLARE_API=authenticated")
-                      print("CLOUDFLARE_ZONE_NAME=" + str(zone.get("name", "unknown")))
-                      print("CLOUDFLARE_ZONE_STATUS=" + str(zone.get("status", "unknown")))
-                  else:
-                      print("CLOUDFLARE_API=rejected")
-              except urllib.error.HTTPError as exc:
-                  print("CLOUDFLARE_API=http_error_" + str(exc.code))
-              except Exception as exc:
-                  print("CLOUDFLARE_API=unavailable (" + type(exc).__name__ + ")")
-          PY
-
-          echo "PREFLIGHT: mail-related host listeners"
-          if command -v ss >/dev/null 2>&1; then
-            ss -lnt | awk 'NR == 1 || /:(25|465|587|993|80|443)[[:space:]]/'
-          else
-            echo "ss command unavailable"
-          fi
-          echo "PREFLIGHT: VM public IPv4 (read-only)"
-          curl --fail --silent --show-error --max-time 10 -4 https://api.ipify.org || echo "VM_PUBLIC_IPV4=unavailable"
-          echo
-          echo "PREFLIGHT: Cloudflare mail DNS inventory (read-only, paginated)"
-          python3 - "$env_file" <<'PY'
-          import json, pathlib, sys, urllib.parse, urllib.request
-          values = {}
-          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-              if "=" in line and not line.lstrip().startswith("#"):
-                  key, value = line.split("=", 1)
-                  values[key.strip()] = value.strip().strip('"').strip("'")
-          token, zone = values.get("PICHO_CLOUDFLARE_API_TOKEN", ""), values.get("PICHO_CLOUDFLARE_ZONE_ID", "")
-          if not token or not zone:
-              print("CLOUDFLARE_DNS_INVENTORY=skipped (credentials incomplete)")
-              raise SystemExit(0)
-          page = 1
-          count = 0
-          while True:
-              query = urllib.parse.urlencode({"page": page, "per_page": 100})
-              req = urllib.request.Request(
-                  "https://api.cloudflare.com/client/v4/zones/" + zone + "/dns_records?" + query,
-                  headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-              )
-              with urllib.request.urlopen(req, timeout=15) as response:
-                  data = json.loads(response.read().decode())
-              if not data.get("success"):
-                  raise SystemExit("CLOUDFLARE_DNS_INVENTORY=API rejected")
-              records = data.get("result") or []
-              for record in records:
-                  name = record.get("name", "")
-                  if name == "apsire.co.in" or name.endswith(".apsire.co.in"):
-                      print("DNS_RECORD " + str(record.get("type")) + " " + name + " proxied=" + str(record.get("proxied", False)))
-              count += len(records)
-              info = data.get("result_info") or {}
-              if page >= int(info.get("total_pages", page)):
-                  break
-              page += 1
-          print("CLOUDFLARE_DNS_RECORDS_SCANNED=" + str(count))
-          PY
-          echo "PREFLIGHT: public DNS status for configured mail domain"
-          mail_domain="$(sed -n 's/^PICHO_MAIL_DOMAIN=//p' "$env_file" | tail -n 1 | tr -d '"')"
-          if [[ -z "$mail_domain" ]]; then mail_domain="apsire.co.in"; fi
-          echo "MAIL_DOMAIN=$mail_domain"
-          for qtype in MX TXT A AAAA; do
-            echo "DNS $mail_domain $qtype:"
-            dig +short "$qtype" "$mail_domain" || true
-          done
-          for name in "_dmarc.$mail_domain" "mail.$mail_domain" "webmail.$mail_domain"; do
-            echo "DNS $name TXT/A/CNAME:"
-            dig +short TXT "$name" || true
-            dig +short A "$name" || true
-            dig +short CNAME "$name" || true
-          done
-
-          echo "PREFLIGHT: existing Picho mail-domain/mailbox state (read-only, no tenant identifiers)"
-          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
-          if [[ -n "$db_id" ]]; then
-            docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off' <<'SQL' || echo "MAIL_DB_DIAGNOSTIC=unavailable (schema, database, or query error)"
-          BEGIN READ ONLY;
-          SELECT domain_name,status,dns_status,dkim_status FROM picho_mail_domains WHERE lower(domain_name)='apsire.co.in';
-          SELECT d.domain_name,b.local_part,b.status,b.quota_bytes FROM picho_mailboxes b JOIN picho_mail_domains d ON d.id=b.domain_id WHERE lower(d.domain_name)='apsire.co.in' AND b.status NOT IN ('deleted','deleting') ORDER BY b.local_part;
-          SELECT j.status,j.action,count(*) FROM picho_mail_provisioning_jobs j JOIN picho_mail_domains d ON d.id=(j.payload->>'domain_id')::uuid WHERE lower(d.domain_name)='apsire.co.in' GROUP BY j.status,j.action ORDER BY j.status,j.action;
-          ROLLBACK;
-          SQL
-          else
-            echo "MAIL_DB_DIAGNOSTIC=database-container-missing"
-          fi
-          mail_host="$(sed -n 's/^PICHO_MAIL_HOSTNAME=//p' "$env_file" | tail -n 1 | tr -d '"')"
-          adapter_host="$(sed -n 's/^PICHO_MAIL_ADAPTER_DNS_ALIAS=//p' "$env_file" | tail -n 1 | tr -d '"')"
-          mail_tls_dir="$(sed -n 's/^PICHO_MAIL_TLS_DIR=//p' "$env_file" | tail -n 1 | tr -d '"')"
-          adapter_tls_dir="$(sed -n 's/^PICHO_MAIL_ADAPTER_TLS_DIR=//p' "$env_file" | tail -n 1 | tr -d '"')"
-          for host in "$mail_host" "$adapter_host"; do
-            if [[ -z "$host" || "$host" == *example.com* ]]; then echo "DNS $host: skipped (not configured)"; continue; fi
-            mapfile -t ips < <(dig +short A "$host" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
-            if (("${#ips[@]}" == 0)); then echo "DNS $host: no A record"; continue; fi
-            echo "DNS $host: A record present (${#ips[@]} address(es))"
-            for ip in "${ips[@]}"; do
-              ptr="$(dig +short -x "$ip" | sed 's/\\.$//' | tr '[:upper:]' '[:lower:]')"
-              if [[ "$ptr" == "${host,,}" ]]; then echo "DNS $host: PTR matches"; else echo "DNS $host: PTR mismatch or absent"; fi
-            done
-          done
-
-          echo "PREFLIGHT: mail and adapter TLS material"
-          for spec in "mail:$mail_host:$mail_tls_dir" "adapter:$adapter_host:$adapter_tls_dir"; do
-            label="${spec%%:*}"; rest="${spec#*:}"; host="${rest%%:*}"; dir="${rest#*:}"
-            if [[ -z "$host" || -z "$dir" || "$host" == *example.com* ]]; then echo "TLS $label: skipped (hostname/path not configured)"; continue; fi
-            if [[ ! -s "$dir/fullchain.pem" || ! -s "$dir/privkey.pem" ]]; then echo "TLS $label: certificate or key missing"; continue; fi
-            mode="$(stat -c '%a' "$dir/privkey.pem")"
-            if [[ "$mode" != 400 && "$mode" != 600 ]]; then echo "TLS $label: unsafe private-key mode $mode"; continue; fi
-            if openssl x509 -in "$dir/fullchain.pem" -noout -checkhost "$host" >/dev/null 2>&1 && openssl x509 -in "$dir/fullchain.pem" -noout -checkend 2592000 >/dev/null 2>&1; then echo "TLS $label: hostname and expiry OK"; else echo "TLS $label: hostname or expiry failed"; fi
-            cert_hash="$(openssl x509 -in "$dir/fullchain.pem" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
-            key_hash="$(openssl pkey -in "$dir/privkey.pem" -pubout -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
-            if [[ -n "$cert_hash" && "$cert_hash" == "$key_hash" ]]; then echo "TLS $label: certificate/key match"; else echo "TLS $label: certificate/key mismatch"; fi
-          done
-
-          echo "PREFLIGHT: outbound mail connectivity (read-only TCP probes)"
-          python3 - <<'PY'
-          import socket
-          for host, port in (("gmail-smtp-in.l.google.com", 25), ("smtp.gmail.com", 587), ("imap.gmail.com", 993)):
-              try:
-                  with socket.create_connection((host, port), timeout=5):
-                      print(f"OUTBOUND {host}:{port}=reachable")
-              except OSError as exc:
-                  print(f"OUTBOUND {host}:{port}=blocked-or-unavailable ({type(exc).__name__})")
-          PY
-
-          echo "FIREWALL: current UFW rules before change"
-          if command -v ufw >/dev/null 2>&1; then
-            sudo -n ufw status numbered
-            echo "FIREWALL: current UFW rules (read-only)"
-            sudo -n ufw status verbose
-          else
-            echo "FIREWALL: UFW is not installed; no host firewall change made"
-            exit 1
-          fi
-          echo "OCI: checking whether OCI CLI is available (no cloud rules changed)"
-          if command -v oci >/dev/null 2>&1; then oci --version; else echo "OCI_CLI=not-installed"; fi
-          echo "FIREWALL: no firewall rules changed; OCI ingress/NSG status requires separate verification"
-          echo "PREFLIGHT: mail worker runtime diagnostics (read-only)"
-          for service in mail-operations-worker mail-provisioner-worker; do
-            id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q "$service" | head -n 1)"
-            if [[ -z "$id" ]]; then
-              echo "WORKER $service: container missing"
-              continue
-            fi
-            docker inspect --format="WORKER $service: status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}} healthcheck={{if .Config.Healthcheck}}configured{{else}}none{{end}} started={{.State.StartedAt}}" "$id"
-            docker top "$id" -eo pid,comm,args | sed -E 's/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})/[redacted-email]/g' | head -n 8
-            echo "WORKER $service recent operational log signals:"
-            docker logs --since 10m "$id" 2>&1 | grep -Ei 'start|poll|queue|processed|job|error|exception|retry|idle|connect|heartbeat|traceback' | tail -n 25 | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/[redacted-email]/g' || true
-          done
-          echo "PREFLIGHT: effective Postfix relay configuration (no credentials printed)"
-          postfix_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q postfix | head -n 1)"
-          if [[ -n "$postfix_id" ]]; then
-            docker exec "$postfix_id" postconf -c /run/picho-mail/config -h relayhost | sed -E 's#(\[[^]]+\]:[0-9]+)#\1#'
-            echo "POSTFIX_SASL_AUTH=$(docker exec "$postfix_id" postconf -c /run/picho-mail/config -h smtp_sasl_auth_enable)"
-            echo "POSTFIX_TLS_SECURITY=$(docker exec "$postfix_id" postconf -c /run/picho-mail/config -h smtp_tls_security_level)"
-            echo "POSTFIX_SASL_MAP=$(docker exec "$postfix_id" postconf -c /run/picho-mail/config -h smtp_sasl_password_maps | sed 's#^.*/#basename=#')"
-            docker exec "$postfix_id" sh -c 'test -s /run/picho-mail/sasl/sasl_passwd.db && test "$(stat -c %a /run/picho-mail/sasl/sasl_passwd.db)" = 600' && echo "POSTFIX_SASL_MAP_FILE=present-and-private"
-          else
-            echo "POSTFIX_RELAY_RUNTIME=container-missing"
-          fi
-          echo "PREFLIGHT: Brevo SMTP TLS and AUTH verification (credentials never printed)"
-          python3 - "$env_file" <<'PY'
-          import pathlib, smtplib, ssl, sys
-          values = {}
-          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-              if not line or line.lstrip().startswith("#") or "=" not in line:
-                  continue
-              key, value = line.split("=", 1)
-              values[key.strip()] = value.strip().strip('"').strip("'")
-          host = values.get("PICHO_POSTFIX_RELAY_HOST", "")
-          port = int(values.get("PICHO_POSTFIX_RELAY_PORT", "587") or "587")
-          username = values.get("PICHO_POSTFIX_RELAY_USERNAME", "")
-          password = values.get("PICHO_POSTFIX_RELAY_PASSWORD", "")
-          if not all((host, username, password)):
-              print("BREVO_SMTP_AUTH=not-tested (relay credentials incomplete)")
-              raise SystemExit(0)
-          try:
-              with smtplib.SMTP(host, port, timeout=12) as client:
-                  code, _ = client.ehlo()
-                  if code != 250:
-                      raise RuntimeError("EHLO rejected")
-                  client.starttls(context=ssl.create_default_context())
-                  code, _ = client.ehlo()
-                  if code != 250:
-                      raise RuntimeError("EHLO after STARTTLS rejected")
-                  client.login(username, password)
-                  print("BREVO_SMTP_TLS=verified")
-                  print("BREVO_SMTP_AUTH=accepted")
-          except smtplib.SMTPAuthenticationError:
-              print("BREVO_SMTP_AUTH=rejected")
-              raise SystemExit(1)
-          except Exception as exc:
-              print("BREVO_SMTP_AUTH=failed (" + type(exc).__name__ + ")")
-              raise SystemExit(1)
-          PY
-          echo "PREFLIGHT: Brevo domain-management API (read-only GET; key and response bodies never printed)"
-          python3 - "$env_file" <<'PY'
-          import json, pathlib, sys, urllib.error, urllib.parse, urllib.request
-          values = {}
-          for raw_line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-              line = raw_line.strip()
-              if not line or line.startswith("#"):
-                  continue
-              if line.startswith("export "):
-                  line = line[len("export "):].lstrip()
-              if "=" not in line:
-                  continue
-              name, value = line.split("=", 1)
-              values[name.strip()] = value.strip().strip('"').strip("'")
-          key = values.get("PICHO_BREVO_API_KEY", "").strip()
-          print("PICHO_BREVO_API_KEY=" + ("present" if key else "missing-or-empty"))
-          if not key:
-              print("BREVO_DOMAIN_API=not-tested (API key missing)")
-              raise SystemExit(0)
-          base = "https://api.brevo.com/v3/senders/domains/"
-          auth_ok = False
-          for domain in ("apsire.co.in", "axra.co.in"):
-              request = urllib.request.Request(
-                  base + urllib.parse.quote(domain, safe=""),
-                  headers={"api-key": key, "Accept": "application/json"},
-                  method="GET",
-              )
-              try:
-                  with urllib.request.urlopen(request, timeout=15) as response:
-                      data = json.loads(response.read().decode("utf-8"))
-                  if not isinstance(data, dict):
-                      print("BREVO_DOMAIN_" + domain.upper().replace(".", "_") + "=invalid-response")
-                      continue
-                  auth_ok = True
-                  print("BREVO_DOMAIN_" + domain.upper().replace(".", "_") + "=found")
-                  print("BREVO_DOMAIN_VERIFIED=" + str(data.get("verified") is True).lower())
-                  print("BREVO_DOMAIN_AUTHENTICATED=" + str(data.get("authenticated") is True).lower())
-                  records = data.get("dns_records")
-                  print("BREVO_DOMAIN_DNS_RECORD_COUNT=" + str(len(records) if isinstance(records, (list, dict)) else 0))
-              except urllib.error.HTTPError as exc:
-                  if exc.code == 404:
-                      print("BREVO_DOMAIN_" + domain.upper().replace(".", "_") + "=not-registered")
-                  elif exc.code in (401, 403):
-                      print("BREVO_DOMAIN_API=authentication-rejected")
-                      raise SystemExit(1)
-                  elif exc.code == 429:
-                      print("BREVO_DOMAIN_API=rate-limited")
-                      raise SystemExit(1)
-                  else:
-                      print("BREVO_DOMAIN_API=http-error-" + str(exc.code))
-                      raise SystemExit(1)
-              except Exception as exc:
-                  print("BREVO_DOMAIN_API=failed (" + type(exc).__name__ + ")")
-                  raise SystemExit(1)
-          if auth_ok:
-              print("BREVO_DOMAIN_API=authenticated")
-          else:
-              print("BREVO_DOMAIN_API=no-domain-found; API key validity not conclusively established by domain lookups")
-          PY
-          echo "PREFLIGHT: mail relay configuration presence (values never printed)"
-          for key in PICHO_POSTFIX_RELAY_HOST PICHO_POSTFIX_RELAY_PORT PICHO_POSTFIX_RELAY_MODE PICHO_POSTFIX_RELAY_USERNAME PICHO_POSTFIX_RELAY_PASSWORD PICHO_EMAIL_SMTP_HOST PICHO_EMAIL_SMTP_PORT PICHO_EMAIL_SMTP_USERNAME PICHO_EMAIL_SMTP_PASSWORD PICHO_EMAIL_FROM PICHO_SUPPORT_EMAIL; do
-            if grep -qE "^${key}=.+" "$env_file"; then echo "$key=present"; else echo "$key=missing-or-empty"; fi
-          done
-          echo "PH-DOMAIN-12: read-only activation check for the existing test domain"
-          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
-          api_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q api | head -n 1)"
-          if [[ -z "$db_id" || -z "$api_id" ]]; then
-            echo "DOMAIN_ACTIVATION_CHECK=unavailable (database or API container missing)"
-            exit 1
-          fi
-          connection_id="$(docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT id FROM picho_domain_connections WHERE lower(hostname)=lower('\''apsire.co.in'\'') AND connection_type='\''ns'\'' ORDER BY created_at DESC LIMIT 1"')"
-          if [[ -z "$connection_id" ]]; then
-            echo "DOMAIN_ACTIVATION_CHECK=not-run (no NS connection for apsire.co.in)"
-          else
-            docker exec "$api_id" python -c 'from uuid import UUID; from app.domain_activation import check_domain_activation; import json,sys; r=check_domain_activation(UUID(sys.argv[1])); print("DOMAIN_ACTIVATION_RESULT="+json.dumps(r,sort_keys=True))' "$connection_id"
-          fi
-          echo "SAFETY: no registrar settings or DNS records changed; only Picho activation-check state was refreshed"
-
-          echo "PH-DOMAIN-12: read-only activation check for existing test domain"
-          db_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q db | head -n 1)"
-          api_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -q api | head -n 1)"
-          if [[ -z "$db_id" || -z "$api_id" ]]; then
-            echo "DOMAIN_ACTIVATION_CHECK=unavailable (database or API container missing)"
-            exit 1
-          fi
-          connection_id="$(docker exec -i "$db_id" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT id FROM picho_domain_connections WHERE lower(hostname)=lower('\''apsire.co.in'\'') AND connection_type='\''ns'\'' ORDER BY created_at DESC LIMIT 1"')"
-          if [[ -z "$connection_id" ]]; then
-            echo "DOMAIN_ACTIVATION_CHECK=not-run (no NS connection for apsire.co.in)"
-          else
-            docker exec "$api_id" python -c 'from uuid import UUID; from app.domain_activation import check_domain_activation; import json,sys; r=check_domain_activation(UUID(sys.argv[1])); print("DOMAIN_ACTIVATION_RESULT="+json.dumps(r,sort_keys=True))' "$connection_id"
-          fi
-          echo "SAFETY: no registrar settings or DNS records changed; only Picho activation-check state was refreshed"
-
-          echo "SAFETY: no services, containers, volumes, DNS records, TLS files, databases, backups, or customer data changed"
-          REMOTE
-
-      - name: Verify exact axra.co.in Cloudflare zone and public delegation (read-only)
-        env:
-          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
-          VM_USER: ${{ secrets.PICHO_VM_USER }}
-          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
-        run: |
-          set -euo pipefail
-          port="${VM_PORT:-22}"
-          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
-          set -Eeuo pipefail
-          cd "$HOME/Picho"
-          deploy="$HOME/Picho/products/picho/deploy"
-          env_file="$deploy/.env"
-          test -f "$env_file" && test ! -L "$env_file"
-          test "$(stat -c '%a' "$env_file")" = "600"
-          python3 - "$env_file" <<'PY'
-          import json, pathlib, sys, urllib.parse, urllib.request, urllib.error
-          values={}
-          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-              if not line or line.lstrip().startswith("#") or "=" not in line: continue
-              k,v=line.split("=",1); values[k.strip()]=v.strip().strip('"').strip("'")
-          token=values.get("PICHO_CLOUDFLARE_API_TOKEN","")
-          anchor=values.get("PICHO_CLOUDFLARE_ZONE_ID","")
-          account=values.get("PICHO_CLOUDFLARE_ACCOUNT_ID","")
-          if not token or not anchor: raise SystemExit("AXRA_ZONE_CHECK=blocked (Cloudflare credentials incomplete)")
-          base="https://api.cloudflare.com/client/v4"
-          def get(path):
-              req=urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})
-              with urllib.request.urlopen(req,timeout=20) as response: return json.loads(response.read().decode())
-          anchor_data=get("/zones/"+urllib.parse.quote(anchor))
-          az=anchor_data.get("result") or {}
-          if not anchor_data.get("success") or str(az.get("name","")).lower()!="apsire.co.in":
-              raise SystemExit("AXRA_ZONE_CHECK=blocked (configured anchor verification failed)")
-          if not account: account=(az.get("account") or {}).get("id","")
-          if not account: raise SystemExit("AXRA_ZONE_CHECK=blocked (account scope unavailable)")
-          query=urllib.parse.urlencode({"name":"axra.co.in","account.id":account,"per_page":50})
-          listing=get("/zones?"+query)
-          if not listing.get("success"): raise SystemExit("AXRA_ZONE_CHECK=failed (account-scoped lookup rejected)")
-          matches=[z for z in (listing.get("result") or []) if str(z.get("name","")).lower()=="axra.co.in" and str((z.get("account") or {}).get("id",""))==account]
-          if len(matches)!=1: raise SystemExit("AXRA_ZONE_CHECK=failed (exact Axra zone missing or ambiguous)")
-          zone=matches[0]
-          zone_id=str(zone.get("id",""))
-          if not zone_id or zone_id==anchor: raise SystemExit("AXRA_ZONE_CHECK=failed (Axra zone ID invalid or equals anchor)")
-          detail=get("/zones/"+urllib.parse.quote(zone_id))
-          z=detail.get("result") or {}
-          if not detail.get("success") or str(z.get("name","")).lower()!="axra.co.in":
-              raise SystemExit("AXRA_ZONE_CHECK=failed (exact zone detail verification failed)")
-          print("AXRA_ZONE_CHECK=success")
-          print("AXRA_ZONE_NAME="+str(z.get("name")))
-          print("AXRA_ZONE_STATUS="+str(z.get("status","unknown")))
-          print("AXRA_ZONE_NAMESERVERS="+",".join(z.get("name_servers") or []))
-          PY
-          echo "AXRA_PUBLIC_DNS_DELEGATION (recursive resolver):"
-          for qtype in NS SOA; do
-            echo "AXRA_DNS $qtype:"
-            dig +time=5 +tries=1 +noall +answer axra.co.in "$qtype"
-          done
-          echo "AXRA_PUBLIC_PARENT_DELEGATION:"
-          dig +time=5 +tries=1 +noall +authority co.in NS
-          echo "SAFETY: read-only exact Axra zone and public DNS check; no DNS, registrar, customer, database, volume, backup, or service changes"
+          echo "PREFLIGHT: read-only host checks"
+          bash "$deploy/mail-production-preflight.sh"
+          echo "SAFETY: no DNS, TLS, firewall, database, volume, service or customer-data changes made"
           REMOTE
