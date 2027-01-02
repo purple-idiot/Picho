@@ -184,10 +184,12 @@ class BrevoDomainTests(unittest.TestCase):
 
         with patch("app.brevo_domains.connect", return_value=Database()), \
              patch("app.brevo_domains.cloudflare_dns._zone_request") as zone, \
+             patch("app.brevo_domains._domain_config", return_value={}) as lookup, \
              patch("app.brevo_domains._brevo_request", return_value={}) as brevo:
             delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
 
         zone.assert_not_called()
+        lookup.assert_called_once_with("example.com")
         brevo.assert_called_once_with("DELETE", "/senders/domains/example.com")
 
     def test_delete_requires_cloudflare_record_absence_before_brevo_delete(self):
@@ -232,7 +234,12 @@ class BrevoDomainTests(unittest.TestCase):
 
         self.assertEqual(records.call_count, 2)
         delete_record.assert_called_once_with("zone-1", "record-1")
-        brevo.assert_not_called()
+        # Brevo is deleted first; Cloudflare confirmation must also succeed
+        # before the caller is allowed to remove local database state.
+        self.assertEqual(brevo.call_args_list, [
+            unittest.mock.call("GET", "/senders/domains/example.com"),
+            unittest.mock.call("DELETE", "/senders/domains/example.com"),
+        ])
 
     def test_registration_uses_get_before_create_for_idempotency(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
