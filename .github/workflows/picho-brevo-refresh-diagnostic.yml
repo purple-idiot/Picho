@@ -40,13 +40,14 @@ jobs:
         env:
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
           VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           test -n "$VM_HOST"
           test -n "$VM_USER"
           test -n "$VM_KNOWN_HOSTS"
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
           cd "$HOME/Picho"
           test "$(git branch --show-current)" = "feature/picho-hosting"
