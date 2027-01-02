@@ -241,6 +241,60 @@ class BrevoDomainTests(unittest.TestCase):
             unittest.mock.call("DELETE", "/senders/domains/example.com"),
         ])
 
+    def test_delete_removes_complete_mail_dns_set_but_preserves_web_records(self):
+        from app.brevo_domains import delete_brevo_sender_domain_and_owned_dns
+
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): self.query, self.params = query, params
+            def fetchone(self):
+                return {
+                    "domain_name": "example.com",
+                    "dkim_selector": "picho",
+                    "spf_record": "v=spf1 include:mail.example.net ~all",
+                    "dns_publication_records": [],
+                    "provider_name": "cloudflare",
+                    "provider_zone_id": "zone-1",
+                    "provider_domain_name": None,
+                    "dns_records": {"provider": [
+                        {"type": "CNAME", "name": "brevo1._domainkey.example.com", "value": "b1.brevo.com"},
+                        {"type": "CNAME", "name": "brevo2._domainkey.example.com", "value": "b2.brevo.com"},
+                        {"type": "TXT", "name": "example.com", "value": "brevo-code:abc"},
+                    ]},
+                }
+
+        class Database:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        mail_records = [
+            {"id": "mx", "type": "MX", "name": "example.com", "content": "mail.example.net"},
+            {"id": "spf", "type": "TXT", "name": "example.com", "content": "v=spf1 include:mail.example.net ~all"},
+            {"id": "dkim", "type": "TXT", "name": "picho._domainkey.example.com", "content": "v=DKIM1; p=key"},
+            {"id": "dmarc", "type": "TXT", "name": "_dmarc.example.com", "content": "v=DMARC1; p=none"},
+            {"id": "brevo1", "type": "CNAME", "name": "brevo1._domainkey.example.com", "content": "b1.brevo.com"},
+            {"id": "brevo2", "type": "CNAME", "name": "brevo2._domainkey.example.com", "content": "b2.brevo.com"},
+            {"id": "brevo-code", "type": "TXT", "name": "example.com", "content": "brevo-code:abc"},
+        ]
+        web_record = {"id": "web", "type": "A", "name": "www.example.com", "content": "192.0.2.10"}
+        remaining = mail_records + [web_record]
+        def list_records(zone_id):
+            return list(remaining)
+        def delete_record(zone_id, record_id):
+            remaining[:] = [record for record in remaining if record["id"] != record_id]
+
+        with patch("app.brevo_domains.connect", return_value=Database()), \
+             patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+                 "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+             }), \
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", side_effect=list_records), \
+             patch("app.brevo_domains.cloudflare_dns.delete_zone_record", side_effect=delete_record):
+            delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
+
+        self.assertEqual([record["id"] for record in remaining], ["web"])
+
     def test_registration_uses_get_before_create_for_idempotency(self):
         with patch("app.brevo_domains._domain_config", side_effect=BrevoError("not_found", 404)), \
              patch("app.brevo_domains._brevo_request", return_value={"id": "brevo-1", "domain_name": "example.com"} ) as request:
