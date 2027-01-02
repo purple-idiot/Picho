@@ -1,0 +1,70 @@
+name: Picho — read-only Brevo Refresh 500 diagnostics
+
+on:
+  push:
+    branches: [feature/picho-hosting]
+    paths:
+      - "products/picho/deploy/BREVO-REFRESH-DIAGNOSTIC-REQUEST"
+      - ".github/workflows/picho-brevo-refresh-diagnostic.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-brevo-refresh-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Read API logs for Brevo Refresh failures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: picho-vm
+    steps:
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Read API runtime logs without changing services or data
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST" && test -n "$VM_USER" && test -n "$VM_KNOWN_HOSTS"
+          ssh -p "${VM_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          cd "$HOME/Picho"
+          test "$(git branch --show-current)" = "feature/picho-hosting"
+          deploy="$HOME/Picho/products/picho/deploy"
+          env_file="$deploy/.env"
+          test -f "$env_file" && test ! -L "$env_file"
+          test "$(stat -c '%a' "$env_file")" = "600"
+          compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
+          echo "BREVO_REFRESH_DIAGNOSTIC_BEGIN"
+          echo "VM_BRANCH=$(git branch --show-current)"
+          echo "VM_HEAD=$(git rev-parse HEAD)"
+          echo "API_CONTAINER_STATE:"
+          "${compose[@]}" ps -a api
+          echo "API_IMAGE:"
+          api_id="$("${compose[@]}" ps -q api | head -n 1)"
+          if [ -n "$api_id" ]; then docker inspect --format '{{.Config.Image}}' "$api_id"; fi
+          echo "BREVO_REFRESH_RELATED_API_LOGS_LAST_6H:"
+          "${compose[@]}" logs --no-color --since=6h --timestamps api 2>&1 |
+            sed -E 's/(api-key|authorization|token|password|secret)([=: ]+)[^ ,;]+/\1\2[REDACTED]/Ig; s/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[A-Za-z]{2,}/[redacted-email]/g' |
+            grep -Ei -C 8 'brevo/refresh|reconcile_brevo_sender_domain|Traceback|Internal Server Error|Exception|ERROR|cloudflare|brevo_' |
+            tail -n 500 || true
+          echo "BREVO_REFRESH_DIAGNOSTIC_END"
+          REMOTE
