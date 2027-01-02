@@ -279,14 +279,24 @@
     host.innerHTML='<div class="panel"><div class="empty">Loading mail activation…</div></div>';
     const current=()=>state.page==="f_mail"&&state.mode==="customer"&&document.getElementById("f-mail-root")===host;
     try{
-      const [connections,domains]=await Promise.all([
+      const [connections,domains,mailboxes]=await Promise.all([
         api("/api/v1/customer/domain-connections"),
-        api("/api/v1/customer/mail/domains")
+        api("/api/v1/customer/mail/domains"),
+        api("/api/v1/customer/mail/mailboxes")
       ]);
       if(!current())return;
       const verified=[...new Map(connections.filter(d=>d.status==="active"&&d.connection_type==="ns"&&d.hostname).map(d=>[String(d.hostname).toLowerCase(),String(d.hostname)])).values()].sort((a,b)=>a.localeCompare(b));
       const enrolled=new Set(domains.filter(d=>d.status!=="deleted").map(d=>String(d.domain_name).toLowerCase()));
       const available=verified.filter(d=>!enrolled.has(d.toLowerCase()));
+      // Match the backend mailbox-creation readiness contract.
+      const mailboxReadyDomains=domains.filter(d=>
+        ["verified","active"].includes(d.status) &&
+        d.dns_status==="verified" &&
+        d.registration_status==="registered" &&
+        d.dns_publication_status==="prepared" &&
+        d.brevo_verified===true &&
+        d.brevo_authenticated===true
+      );
       const options=available.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
       const statusLabel=d=>{
         if(d.status==="deleting")return "Deleting";
@@ -315,7 +325,43 @@
         '<div class="form-row" style="padding:0 18px 18px;align-items:end"><div class="field"><label for="f-mail-domain">Verified NS domain</label><select id="f-mail-domain" required><option value="">Select a verified domain</option>'+options+'</select></div><button class="btn primary" id="f-mail-activate" type="button" disabled>Activate</button></div>'+
         (verified.length?'': '<div class="notice">No active NS-verified domains are available. Verify a domain using NS delegation in Hosting → Domains.</div>')+
         (available.length?'':'<div class="notice">All eligible NS-verified domains are already enrolled in Mail.</div>')+'</div>'+
-        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mail domains</div><div class="panel-sub">Mail and DNS readiness for each activated domain.</div></div></div>'+rows+'<div id="f-mail-feedback" class="notice" hidden></div><div id="f-mail-brevo-json" class="notice" hidden></div></div>';
+        '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mail domains</div><div class="panel-sub">Mail and DNS readiness for each activated domain.</div></div></div>'+rows+'<div id="f-mail-feedback" class="notice" hidden></div></div>'+
+        (mailboxReadyDomains.length
+          ? '<div class="panel"><div class="panel-head"><div><div class="panel-title">Create mailbox</div><div class="panel-sub">Available because at least one domain is verified and fully activated.</div></div></div>'+
+            '<form id="f-mailbox-create-form" class="form-row" style="align-items:end;flex-wrap:wrap">'+
+            '<div class="field"><label for="f-mailbox-domain">Active mail domain</label><select id="f-mailbox-domain" required>'+mailboxReadyDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+'</option>').join("")+'</select></div>'+
+            '<div class="field"><label for="f-mailbox-local">Mailbox name</label><input id="f-mailbox-local" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9._+-]{0,63}" placeholder="hello" required></div>'+
+            '<div class="field"><label for="f-mailbox-password">Password (minimum 14 characters)</label><input id="f-mailbox-password" type="password" minlength="14" maxlength="256" autocomplete="new-password" required></div>'+
+            '<div class="field"><label for="f-mailbox-quota">Quota (GB)</label><input id="f-mailbox-quota" type="number" min="0.01" max="1024" step="0.01" value="5" required></div>'+
+            '<button class="btn primary" id="f-mailbox-create" type="submit">Create mailbox</button></form></div>'
+          : '')+
+        (mailboxes.length
+          ? '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mailboxes</div><div class="panel-sub">Provisioning status for your mailboxes.</div></div></div><div class="table-wrap"><table><thead><tr><th>MAILBOX</th><th>QUOTA</th><th>STATUS</th></tr></thead><tbody>'+
+            mailboxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"":"pending")+'">'+esc(b.status)+'</span></td></tr>').join("")+
+            '</tbody></table></div></div>'
+          : (mailboxReadyDomains.length ? '<div class="panel"><div class="empty"><h3>No mailboxes yet</h3><p>Create your first mailbox using the form above.</p></div></div>' : ''));
+      const mailboxForm=document.getElementById("f-mailbox-create-form");
+      mailboxForm?.addEventListener("submit",async event=>{
+        event.preventDefault();
+        const domainId=document.getElementById("f-mailbox-domain")?.value;
+        const localPart=document.getElementById("f-mailbox-local")?.value.trim().toLowerCase();
+        const password=document.getElementById("f-mailbox-password")?.value||"";
+        const quotaGb=Number(document.getElementById("f-mailbox-quota")?.value);
+        const submit=document.getElementById("f-mailbox-create");
+        if(!domainId||!localPart||password.length<14||!Number.isFinite(quotaGb)||quotaGb<0.01||quotaGb>1024)return;
+        submit.disabled=true;submit.textContent="Creating…";
+        try{
+          await api("/api/v1/customer/mail/domains/"+encodeURIComponent(domainId)+"/mailboxes",{
+            method:"POST",
+            body:JSON.stringify({local_part:localPart,password,quota_bytes:Math.round(quotaGb*1073741824)})
+          });
+          notify("Mailbox creation queued. It will appear as active after the mail provisioner confirms it.");
+          await renderFMail();
+        }catch(err){
+          notify("Mailbox creation failed: "+err.message,true);
+          submit.disabled=false;submit.textContent="Create mailbox";
+        }
+      });
       const select=document.getElementById("f-mail-domain"),activate=document.getElementById("f-mail-activate");
       select?.addEventListener("change",()=>{activate.disabled=!select.value;});
       activate?.addEventListener("click",async()=>{
