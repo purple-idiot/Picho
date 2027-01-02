@@ -279,10 +279,11 @@
     host.innerHTML='<div class="panel"><div class="empty">Loading mail activation…</div></div>';
     const current=()=>state.page==="f_mail"&&state.mode==="customer"&&document.getElementById("f-mail-root")===host;
     try{
-      const [connections,domains,mailboxes]=await Promise.all([
+      const [connections,domains,mailboxes,mailSettings]=await Promise.all([
         api("/api/v1/customer/domain-connections"),
         api("/api/v1/customer/mail/domains"),
-        api("/api/v1/customer/mail/mailboxes")
+        api("/api/v1/customer/mail/mailboxes"),
+        api("/api/v1/customer/mail/settings")
       ]);
       if(!current())return;
       const verified=[...new Map(connections.filter(d=>d.status==="active"&&d.connection_type==="ns"&&d.hostname).map(d=>[String(d.hostname).toLowerCase(),String(d.hostname)])).values()].sort((a,b)=>a.localeCompare(b));
@@ -339,10 +340,24 @@
             '<button class="btn primary" id="f-mailbox-create" type="submit">Create mailbox</button></form></div>'
           : '<div class="notice">'+esc(mailboxReadinessMessage)+'</div>')+
         (mailboxes.length
-          ? '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mailboxes</div><div class="panel-sub">Provisioning status for your mailboxes.</div></div></div><div class="table-wrap"><table><thead><tr><th>MAILBOX</th><th>QUOTA</th><th>STATUS</th></tr></thead><tbody>'+
-            mailboxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"":"pending")+'">'+esc(b.status)+'</span></td></tr>').join("")+
-            '</tbody></table></div></div>'
+          ? '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mailboxes</div><div class="panel-sub">Provisioning status and connection details for your mailboxes.</div></div></div><div class="table-wrap"><table><thead><tr><th>MAILBOX</th><th>QUOTA</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
+            mailboxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"":"pending")+'">'+esc(b.status)+'</span></td><td><button class="btn" type="button" data-f-mailbox-details="'+esc(b.id)+'">Details</button></td></tr>').join("")+
+            '</tbody></table></div><div id="f-mailbox-details" class="notice" hidden style="margin:0 18px 18px"></div></div>'
           : (mailboxReadyDomains.length ? '<div class="panel"><div class="empty"><h3>No mailboxes yet</h3><p>Create your first mailbox using the form above.</p></div></div>' : ''));
+      host.querySelectorAll("[data-f-mailbox-details]").forEach(button=>button.addEventListener("click",()=>{
+        const panel=document.getElementById("f-mailbox-details");
+        const mailbox=mailboxes.find(b=>String(b.id)===button.getAttribute("data-f-mailbox-details"));
+        if(!panel||!mailbox)return;
+        if(!panel.hidden&&panel.getAttribute("data-mailbox-id")===String(mailbox.id)){panel.hidden=true;return;}
+        panel.hidden=false;panel.setAttribute("data-mailbox-id",String(mailbox.id));
+        const address=mailbox.local_part+"@"+mailbox.domain_name;
+        panel.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><b>Mail client details · '+esc(address)+'</b><button class="btn" type="button" data-f-mailbox-details-close>Close</button></div>'+
+          (mailSettings.service_configured
+            ? '<div class="quick-list"><div class="quick-row"><div><b>Username</b><small>'+esc(address)+'</small></div></div><div class="quick-row"><div><b>Incoming · IMAP</b><small>'+esc(mailSettings.imap_host)+' · Port '+esc(mailSettings.imap_port)+' · '+esc(mailSettings.imap_security)+'</small></div></div><div class="quick-row"><div><b>Outgoing · SMTP</b><small>'+esc(mailSettings.smtp_host)+' · Port '+esc(mailSettings.smtp_port)+' · '+esc(mailSettings.smtp_security)+'</small></div></div></div>'+
+              (mailSettings.webmail_url?'<p><a class="btn primary" href="'+esc(mailSettings.webmail_url)+'" target="_blank" rel="noopener noreferrer">Open webmail</a></p>':'')
+            : '<p>Mail client connection settings are not configured on this Picho server yet. Ask the operator to configure the mail service hostname.</p>');
+        panel.querySelector("[data-f-mailbox-details-close]")?.addEventListener("click",()=>{panel.hidden=true;});
+      }));
       const mailboxForm=document.getElementById("f-mailbox-create-form");
       mailboxForm?.addEventListener("submit",async event=>{
         event.preventDefault();
