@@ -5,7 +5,6 @@ on:
     branches: [feature/picho-hosting]
     paths:
       - "products/picho/deploy/MAIL-PREFLIGHT-REQUEST"
-      - ".github/workflows/picho-mail-preflight.yml"
 
 concurrency:
   group: picho-vm-mail-preflight
