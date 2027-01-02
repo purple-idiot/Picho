@@ -181,11 +181,11 @@
       if(b.dataset.mailDomainDelete||b.dataset.mailDomainRetry){
         const retry=Boolean(b.dataset.mailDomainRetry);
         const domainName=b.closest("tr")?.querySelector("td b")?.textContent||"this mail domain";
-        const message=retry?"Resume cleanup for "+domainName+"? This retries unfinished mail-resource cleanup only.":"Delete "+domainName+" and all mailboxes and aliases under it? Hosting, website and DNS zone will remain untouched.";
+        const message=retry?"Resume provider cleanup for "+domainName+"?":"Delete "+domainName+" and its local mail records after Brevo and Cloudflare confirm cleanup? Hosting and website data will remain untouched.";
         if(!window.confirm(message))return;
         b.disabled=true;b.textContent=retry?"Retrying…":"Deleting…";
         const result=await api("/api/v1/customer/mail/domains/"+id,{method:"DELETE"});
-        notify(retry?"Mail domain cleanup retry queued.":"Mail domain deletion started; "+(result.mailboxes_queued||0)+" mailbox deletions queued.");
+        notify(retry?"Mail domain provider cleanup retry queued.":"Mail domain deletion started; Brevo and Cloudflare cleanup queued.");
         renderMail();
       }
       else if(b.dataset.mailBrevoRegister){const r=await api("/api/v1/customer/mail/domains/"+id+"/brevo/register",{method:"POST"});notify("Brevo sender domain registered; DNS preparation: "+r.dns_publication_status);renderMail();}
