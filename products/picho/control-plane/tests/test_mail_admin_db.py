@@ -160,10 +160,12 @@ class MailboxDatabaseTests(unittest.TestCase):
             with db.cursor() as c:
                 c.execute(
                     """UPDATE picho_brevo_sender_domains
-                       SET dns_publication_status='prepared'
+                       SET dns_publication_status='prepared',verified=TRUE,authenticated=TRUE
                        WHERE id=%s AND tenant_id=%s""",
                     (sender_domain_id, self.tenant),
                 )
+        # The customer-facing mailbox form accepts an eight-character password.
+        mailbox_payload["password"] = "mailpass"
         created = self.client.post(mailbox_url, headers=self.headers, json=mailbox_payload)
         self.assertEqual(created.status_code,201,created.text)
         mailbox = created.json()
