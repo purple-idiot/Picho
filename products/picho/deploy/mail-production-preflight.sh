@@ -42,8 +42,7 @@ set -a
 source .env
 set +a
 
-required PICHO_MAIL_HOSTNAME
-required PICHO_MAIL_ADAPTER_DNS_ALIAS
+required PICHO_MAIL_PLATFORM_HOSTNAME
 required PICHO_MAIL_PROVISIONER_TOKEN
 required PICHO_MAIL_INGRESS_SECRET
 required PICHO_POSTFIX_RELAY_HOST
@@ -83,18 +82,23 @@ if len(raw) != 32:
     raise SystemExit("FAIL: PICHO_MAIL_DKIM_ENCRYPTION_KEY must decode to exactly 32 bytes")
 PY
 
-mail_tls_dir="${PICHO_MAIL_TLS_DIR:-./mail-tls}"
-adapter_tls_dir="${PICHO_MAIL_ADAPTER_TLS_DIR:-./mail-adapter-tls}"
-check_keypair "$mail_tls_dir/fullchain.pem" "$mail_tls_dir/privkey.pem" "$PICHO_MAIL_HOSTNAME" "mail"
-check_keypair "$adapter_tls_dir/fullchain.pem" "$adapter_tls_dir/privkey.pem" "$PICHO_MAIL_ADAPTER_DNS_ALIAS" "adapter"
+# Customer-facing mail hostnames are derived per tenant and served by SNI.
+cert_root="${PICHO_MAIL_CERTS_DIR:-./mail-certs}"
+cert_count=0
+for cert_dir in "$cert_root"/*; do
+  [[ -d "$cert_dir" ]] || continue
+  hostname="${cert_dir##*/}"
+  [[ "$hostname" == mail.* ]] || fail "invalid customer mail certificate directory: $hostname"
+  check_keypair "$cert_dir/fullchain.pem" "$cert_dir/privkey.pem" "$hostname" "customer mail"
+  cert_count=$((cert_count+1))
+done
 
-# Verify the canonical mail hostname has at least one public IPv4 address and
-# that each address has a PTR back to the same canonical hostname.
-mapfile -t addresses < <(dig +short A "$PICHO_MAIL_HOSTNAME" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/')
-(("${#addresses[@]}" > 0)) || fail "no public A record found for $PICHO_MAIL_HOSTNAME"
+# Only the shared platform identity owns the server reverse-DNS/PTR identity.
+mapfile -t addresses < <(dig +short A "$PICHO_MAIL_PLATFORM_HOSTNAME" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
+(( "${#addresses[@]}" > 0 )) || fail "no public A record found for $PICHO_MAIL_PLATFORM_HOSTNAME"
 for address in "${addresses[@]}"; do
-  ptr="$(dig +short -x "$address" | sed 's/\.$//' | tr '[:upper:]' '[:lower:]')"
-  [[ "$ptr" == "${PICHO_MAIL_HOSTNAME,,}" ]] || fail "PTR for $address does not match $PICHO_MAIL_HOSTNAME"
+  ptr="$(dig +short -x "$address" | sed 's/\\.$//' | tr '[:upper:]' '[:lower:]')"
+  [[ "$ptr" == "${PICHO_MAIL_PLATFORM_HOSTNAME,,}" ]] || fail "PTR for $address does not match platform identity $PICHO_MAIL_PLATFORM_HOSTNAME"
 done
 
 docker compose config --quiet || fail "base Compose configuration failed"
