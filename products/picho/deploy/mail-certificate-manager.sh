@@ -30,16 +30,21 @@ acme() {
     -v "$acme_home:/acme.sh" neilpang/acme.sh:latest "$@"
 }
 install_one() {
-  local hostname="$1" final stage backup cert_hash key_hash
+  local hostname="$1" final export_dir stage backup cert_hash key_hash
   final="$cert_root/$hostname"
-  stage="$(mktemp -d "$cert_root/.$hostname.stage.XXXXXX")"
-  # Export into an isolated staging directory before promoting the keypair.
-  docker run --rm -v "$acme_home:/acme.sh" -v "$stage:/cert-out" \
+  # Keep ACME's configured install target stable so --cron can renew into it.
+  export_dir="$cert_root/.$hostname.acme-export"
+  mkdir -p "$export_dir"
+  chmod 0700 "$export_dir"
+  docker run --rm -v "$acme_home:/acme.sh" -v "$export_dir:/cert-out" \
     neilpang/acme.sh:latest --install-cert -d "$hostname" --ecc \
     --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
-  [[ -s "$stage/fullchain.pem" && -s "$stage/privkey.pem" ]] || {
-    rm -rf -- "$stage"; echo "FAIL: incomplete ACME certificate for $hostname" >&2; exit 1;
+  [[ -s "$export_dir/fullchain.pem" && -s "$export_dir/privkey.pem" ]] || {
+    echo "FAIL: incomplete ACME certificate for $hostname" >&2; exit 1;
   }
+  stage="$(mktemp -d "$cert_root/.$hostname.stage.XXXXXX")"
+  cp -- "$export_dir/fullchain.pem" "$stage/fullchain.pem"
+  cp -- "$export_dir/privkey.pem" "$stage/privkey.pem"
   openssl x509 -in "$stage/fullchain.pem" -noout -checkhost "$hostname" >/dev/null
   openssl x509 -in "$stage/fullchain.pem" -noout -checkend 2592000 >/dev/null
   cert_hash="$(openssl x509 -in "$stage/fullchain.pem" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
