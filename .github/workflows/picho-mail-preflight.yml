@@ -95,6 +95,21 @@ jobs:
           done
           echo "CUSTOMER_SNI_CERTIFICATES=$cert_count"
 
+          echo "PREFLIGHT: AXRA mail DNS and Caddy storage (read-only; no TLS handshake)"
+          dig +time=5 +tries=1 +noall +answer mail.axra.co.in A || true
+          dig +time=5 +tries=1 +noall +answer mail.axra.co.in AAAA || true
+          ss -ltn 2>/dev/null | awk 'NR==1 || /:443[[:space:]]/'
+          caddy_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" ps -a -q caddy | head -n 1)"
+          if [[ -n "$caddy_id" ]]; then
+            docker inspect --format='CADDY_STATE={{.State.Status}} IMAGE={{.Config.Image}}' "$caddy_id"
+            docker inspect --format='CADDY_DATA_MOUNT={{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}} -> {{.Destination}} (rw={{.RW}}){{end}}{{end}}' "$caddy_id"
+            if [[ "$(docker inspect --format='{{.State.Running}}' "$caddy_id")" == "true" ]]; then
+              docker exec "$caddy_id" sh -c 'find /data/caddy/certificates -maxdepth 4 -type f \( -name "*.crt" -o -name "*.key" \) -print 2>/dev/null | grep -E "/mail\\.axra\\.co\\.in/" | sed "s#\\(/mail\\.axra\\.co\\.in/\\).*#\\1[certificate-file]#" || true'
+            fi
+          else
+            echo "CADDY_CONTAINER=missing"
+          fi
+
           echo "PREFLIGHT: shared service status and certificate mounts"
           docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a postfix dovecot mail-adapter
           for service in postfix dovecot; do
