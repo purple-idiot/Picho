@@ -302,74 +302,10 @@ def process_one(worker_id):
         if job["action"] == "domain_setup":
             process_domain_setup(job)
         elif job["action"] == "domain_delete":
-            # Domain deletion has exactly two external dependencies: Brevo and
-            # the Picho-owned Cloudflare DNS records. Mailbox/alias adapter jobs
-            # and DKIM setup jobs must never block this provider-confirmed flow.
-            with connect() as db:
-                with db.cursor() as cur:
-                    cur.execute(
-                        """SELECT id,domain_name FROM picho_mail_domains
-                           WHERE id=%s AND tenant_id=%s AND status='deleting'""",
-                        (job["resource_id"], job["tenant_id"]),
-                    )
-                    domain_row=cur.fetchone()
-            if domain_row:
-                from app.brevo_domains import delete_brevo_sender_domain_and_owned_dns
-                delete_brevo_sender_domain_and_owned_dns(
-                    str(job["resource_id"]), str(job["tenant_id"])
-                )
-                # Both providers have confirmed absence. Clear only this mail
-                # domain's local mail metadata; never touch hosting domains,
-                # website records, releases, or customer files.
-                with connect() as cleanup_db:
-                    with cleanup_db.cursor() as cleanup_cur:
-                        cleanup_cur.execute(
-                            """UPDATE picho_mail_provisioning_jobs
-                               SET status='succeeded',lease_owner=NULL,lease_expires_at=NULL,
-                                   last_error_code=NULL,completed_at=NOW(),updated_at=NOW()
-                               WHERE tenant_id=%s AND id<>%s
-                                 AND resource_id IN (
-                                   SELECT id FROM picho_mailboxes
-                                   WHERE domain_id=%s AND tenant_id=%s
-                                   UNION
-                                   SELECT id FROM picho_mail_aliases
-                                   WHERE domain_id=%s AND tenant_id=%s
-                                 )""",
-                            (job["tenant_id"], job["id"], job["resource_id"], job["tenant_id"],
-                             job["resource_id"], job["tenant_id"]),
-                        )
-                        cleanup_cur.execute(
-                            "DELETE FROM picho_mail_aliases WHERE domain_id=%s AND tenant_id=%s",
-                            (job["resource_id"], job["tenant_id"]),
-                        )
-                        cleanup_cur.execute(
-                            """DELETE FROM picho_mail_abuse_reports
-                               WHERE tenant_id=%s AND (
-                                 domain_id=%s OR mailbox_id IN (
-                                   SELECT id FROM picho_mailboxes
-                                   WHERE domain_id=%s AND tenant_id=%s
-                                 )
-                               )""",
-                            (job["tenant_id"], job["resource_id"],
-                             job["resource_id"], job["tenant_id"]),
-                        )
-                        cleanup_cur.execute(
-                            "DELETE FROM picho_mailboxes WHERE domain_id=%s AND tenant_id=%s",
-                            (job["resource_id"], job["tenant_id"]),
-                        )
-                        cleanup_cur.execute(
-                            """DELETE FROM picho_mail_provisioning_jobs
-                               WHERE tenant_id=%s AND resource_id=%s AND id<>%s""",
-                            (job["tenant_id"], job["resource_id"], job["id"]),
-                        )
-                        cleanup_cur.execute(
-                            """DELETE FROM picho_mail_domains
-                               WHERE id=%s AND tenant_id=%s AND status='deleting'""",
-                            (job["resource_id"], job["tenant_id"]),
-                        )
-                        if cleanup_cur.rowcount != 1:
-                            raise RuntimeError("mail_domain_delete_not_ready")
-            finish_job(job,worker_id)
+            # Legacy queued domain-delete jobs are retired. Customer deletion
+            # now runs synchronously through app.delete_mail after the Brevo
+            # confirmation handshake; never invoke the old Cloudflare workflow.
+            finish_job(job, worker_id)
         else:
             create_action = {"mailbox_delete": "mailbox_create", "alias_delete": "alias_create"}.get(job["action"])
             if create_action and delete_resource_was_never_provisioned(job, create_action):
