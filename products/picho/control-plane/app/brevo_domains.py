@@ -631,6 +631,107 @@ def _merge_provider_dns_status(saved_dns_records: Any, records: list[dict[str, s
     return {**current, "provider": records}
 
 
+def reconcile_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
+    """Resume the Brevo lifecycle in order, retrying only incomplete stages.
+
+    Brevo registration is GET-first and creates only after an authoritative 404.
+    DNS publication uses the existing additive/conflict-aware Cloudflare path.
+    Authentication is attempted only after live DNS verification.
+    """
+    context = _domain_context(domain_id, tenant_id)
+    _require_ns_managed(context)
+    domain_name = context["domain_name"].strip().rstrip(".").lower()
+
+    # Stage 1: confirm or create the Brevo sender-domain association.
+    try:
+        provider_response = _register_or_reuse(domain_name)
+    except BrevoError as exc:
+        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+        raise HTTPException(status, "brevo_registration_failed:" + exc.code) from exc
+
+    # Stage 2: fetch and validate the current provider DNS instructions.
+    try:
+        records = normalize_brevo_dns_records(domain_name, provider_response.get("dns_records"))
+    except BrevoError as exc:
+        raise HTTPException(502, "brevo_dns_instructions_failed:" + exc.code) from exc
+    if not records:
+        raise HTTPException(409, "brevo_dns_instructions_unavailable")
+
+    # Persist the latest instructions without discarding the publication ledger.
+    with connect() as db:
+        with db.cursor() as cur:
+            cur.execute(
+                """SELECT id,dns_records FROM picho_brevo_sender_domains
+                   WHERE tenant_id=%s AND mail_domain_id=%s FOR UPDATE""",
+                (tenant_id, str(domain_id)),
+            )
+            saved = cur.fetchone()
+            if saved is None:
+                _save_registration(
+                    context, provider_response, records, "instructions_required",
+                    [{**record, "publication_status": "customer_action_required"} for record in records],
+                    actor,
+                )
+            else:
+                current = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
+                merged = {**current, "provider": records}
+                cur.execute(
+                    """UPDATE picho_brevo_sender_domains
+                       SET verified=%s,authenticated=%s,registration_status='registered',
+                           provider_domain_name=%s,
+                           brevo_domain_id=COALESCE(%s,brevo_domain_id),
+                           dns_records=%s::jsonb,updated_by=%s,updated_at=NOW()
+                       WHERE id=%s AND tenant_id=%s""",
+                    (
+                        provider_response.get("verified") is True,
+                        provider_response.get("authenticated") is True,
+                        str(provider_response.get("domain_name") or provider_response.get("domain") or domain_name).lower(),
+                        str(provider_response["id"]) if provider_response.get("id") is not None else None,
+                        json.dumps(merged), actor, str(saved["id"]), tenant_id,
+                    ),
+                )
+
+    # Stage 3: reconcile Cloudflare. Existing exact records are reused;
+    # missing records are created additively; conflicting customer records stop.
+    try:
+        publication = publish_brevo_sender_domain_dns(domain_id, tenant_id, actor)
+    except HTTPException:
+        raise
+    except cloudflare_dns.CloudflareError as exc:
+        raise HTTPException(503, "cloudflare_dns_publication_failed:" + str(exc)) from exc
+
+    publication_status = publication.get("dns_publication_status")
+    if publication_status != "prepared":
+        return {
+            "domain": domain_name,
+            "stage": "cloudflare_dns_publication",
+            "lifecycle_status": "blocked",
+            "registration_status": "registered",
+            "dns_publication_status": publication_status,
+            "publication": publication.get("publication", []),
+            "authentication": publication.get("authentication"),
+            "message": "Brevo registration and DNS instructions are ready, but Cloudflare publication requires review.",
+        }
+
+    # Stage 4: publish function verifies live DNS, requests authentication only
+    # when needed, and performs a provider read-back before persisting the result.
+    authentication = publication.get("authentication") or {}
+    authenticated = authentication.get("authenticated") is True
+    return {
+        "domain": domain_name,
+        "stage": "complete" if authenticated else "brevo_authentication",
+        "lifecycle_status": "complete" if authenticated else "pending",
+        "registration_status": "registered",
+        "dns_publication_status": "prepared",
+        "verified": authentication.get("verified") is True,
+        "authenticated": authenticated,
+        "authentication_status": authentication.get("authentication_status", "pending"),
+        "missing_records": authentication.get("missing_records", []),
+        "publication": publication.get("publication", []),
+        "message": "Brevo authentication confirmed." if authenticated else "DNS is published and Brevo authentication is pending; retry Refresh to recheck and resume.",
+    }
+
+
 def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
     _require_ns_managed(context)
@@ -885,8 +986,8 @@ def customer_register_brevo_domain(domain_id: UUID, who=Depends(customer)):
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/refresh")
 def customer_refresh_brevo_domain(domain_id: UUID, who=Depends(customer)):
-    """Retry Brevo authentication; Brevo itself validates the published DNS."""
-    return trigger_brevo_sender_domain_authentication(domain_id, str(who["tenant_id"]), who["sub"])
+    """Resume incomplete Brevo registration, DNS publication, and authentication stages."""
+    return reconcile_brevo_sender_domain(domain_id, str(who["tenant_id"]), who["sub"])
 
 
 @router.post("/api/v1/customer/mail/domains/{domain_id}/brevo/publish")
