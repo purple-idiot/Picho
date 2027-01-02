@@ -46,7 +46,7 @@ jobs:
           test -n "$VM_HOST"
           test -n "$VM_USER"
           port="${VM_PORT:-22}"
-          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-rsa "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
           cd "$HOME/Picho"
           test "$(git branch --show-current)" = "feature/picho-hosting"
