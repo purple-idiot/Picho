@@ -57,7 +57,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check deployment and migration shell syntax
-        run: bash -n products/picho/deploy/mail-production-preflight.sh && bash -n products/picho/deploy/mail-certificate-manager.sh && sh -n products/picho/deploy/postfix/picho-entrypoint.sh && sh -n products/picho/deploy/dovecot/picho-entrypoint.sh && bash -n products/picho/deploy/migrate.sh && bash -n products/picho/deploy/ops/preflight.sh && bash -n products/picho/deploy/ops/deploy-release.sh
+        run: bash -n products/picho/deploy/mail-production-preflight.sh && bash -n products/picho/deploy/mail-certificate-manager.sh && bash -n products/picho/deploy/caddy-mail-certificate-export.sh && sh -n products/picho/deploy/postfix/picho-entrypoint.sh && sh -n products/picho/deploy/dovecot/picho-entrypoint.sh && bash -n products/picho/deploy/migrate.sh && bash -n products/picho/deploy/ops/preflight.sh && bash -n products/picho/deploy/ops/deploy-release.sh
       - name: Verify backup and restore safety gates without touching customer data
         run: bash products/picho/deploy/ops/test-ops.sh
       - name: Install Restic for disposable backup rehearsal
