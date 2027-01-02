@@ -227,6 +227,8 @@ services:
       - picho_mail_maps:/etc/postfix/maps:ro
       - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
       - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
+      - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
+      - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
       - picho_mail_vmail:/var/mail/vhosts:ro
     networks:
       - picho_mail
