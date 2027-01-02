@@ -722,9 +722,10 @@ def _verify_live_brevo_dns(context: dict[str, Any], provider_records: list[dict[
 
 
 def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
-    """Refresh Brevo status first; authenticate only when Brevo says it is unauthenticated.
+    """Check Brevo's current instructions and live Cloudflare DNS before acting.
 
-    Cloudflare is inspected read-only only on the unauthenticated path. Refresh
+    If all required DNS is present, persist status when Brevo is already
+    authenticated; otherwise request authentication and re-read Brevo. Refresh
     never publishes, edits, or deletes DNS records.
     """
     context = _domain_context(domain_id, tenant_id)
@@ -743,37 +744,42 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
         raise HTTPException(409, "brevo_sender_domain_not_registered")
 
     try:
-        # Brevo is the source of truth. Always check it before looking at DNS.
+        # Fetch Brevo first so Cloudflare is checked against current provider
+        # instructions, not a stale local copy.
         before = _domain_config(domain_name)
         provider_records = normalize_brevo_dns_records(
             domain_name, before.get("dns_records")
         )
-        if not provider_records:
-            stored_dns = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
-            stored_records = stored_dns.get("provider") if isinstance(stored_dns.get("provider"), list) else []
-            provider_records = stored_records
     except BrevoError as exc:
         status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
         raise HTTPException(status, exc.code) from exc
+
+    if not provider_records:
+        stored_dns = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
+        stored_records = stored_dns.get("provider") if isinstance(stored_dns.get("provider"), list) else []
+        provider_records = stored_records
+    if not provider_records:
+        raise HTTPException(409, "brevo_dns_records_not_available")
+
+    # Always verify the current Brevo requirements against the assigned
+    # Cloudflare zone, even if Brevo currently reports authenticated.
+    try:
+        missing = _verify_live_brevo_dns(context, provider_records)
+    except cloudflare_dns.CloudflareError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if missing:
+        return {
+            "domain": domain_name,
+            "verified": before.get("verified") is True,
+            "authenticated": before.get("authenticated") is True,
+            "authentication_status": "blocked_dns_records_missing",
+            "missing_records": missing,
+        }
 
     if before.get("authenticated") is True:
         after = before
         attempt_status = "already_authenticated"
     else:
-        if not provider_records:
-            raise HTTPException(409, "brevo_dns_records_not_available")
-        try:
-            missing = _verify_live_brevo_dns(context, provider_records)
-        except cloudflare_dns.CloudflareError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        if missing:
-            return {
-                "domain": domain_name,
-                "verified": before.get("verified") is True,
-                "authenticated": False,
-                "authentication_status": "blocked_dns_records_missing",
-                "missing_records": missing,
-            }
         try:
             try:
                 _brevo_request(
@@ -782,7 +788,7 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
                 )
             except BrevoError as exc:
                 # Brevo can return 400 when an authentication request is
-                # already pending. Re-read the provider state before deciding.
+                # already pending. Re-read provider state before deciding.
                 if exc.status_code != 400:
                     raise
             after = _domain_config(domain_name)
@@ -813,6 +819,7 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
                    VALUES(%s,%s,%s,'status_refreshed',%s,%s::jsonb,%s)""",
                 (str(uuid4()), tenant_id, str(saved["id"]), attempt_status,
                  json.dumps({"verified": verified, "authenticated": authenticated,
+                             "live_dns_verified": True,
                              "provider_record_count": len(provider_records)}), actor),
             )
     return {
