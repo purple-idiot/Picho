@@ -261,17 +261,24 @@
       const options=available.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
       const statusLabel=d=>{
         if(d.status==="deleting")return "Deleting";
-        if(d.registration_status==="registered"&&d.verified&&d.authenticated)return "Active";
+        if(d.registration_status==="registered"&&d.brevo_verified&&d.brevo_authenticated)return "Active";
+        if(d.registration_status==="registered"&&d.dns_publication_status==="prepared")return "Awaiting Brevo authentication";
         return "Pending";
       };
+      const brevoLabel=d=>{
+        if(d.registration_status!=="registered")return "Not registered";
+        if(d.brevo_authenticated)return "Authenticated";
+        if(d.brevo_verified)return "Verified · authentication pending";
+        return "Not authenticated";
+      };
       const dnsLabel=d=>{
-        if(d.dns_publication_status==="prepared")return "Published · awaiting verification";
+        if(d.dns_publication_status==="prepared")return "Published";
         if(d.dns_publication_status==="conflict")return "Conflict · review required";
         if(d.dns_publication_status==="unavailable")return "Unavailable";
         return "Pending";
       };
-      const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+
-        domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+
+      const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>BREVO AUTHENTICATION</th><th>ACTIONS</th></tr></thead><tbody>'+
+        domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+esc(brevoLabel(d))+'</td><td>'+
           (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Deploy</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
           '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
       host.innerHTML=
