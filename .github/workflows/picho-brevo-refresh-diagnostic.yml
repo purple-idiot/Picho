@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Read API runtime logs without changing services or data
