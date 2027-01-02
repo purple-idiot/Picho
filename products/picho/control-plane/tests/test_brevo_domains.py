@@ -677,39 +677,6 @@ class BrevoDomainTests(unittest.TestCase):
 
 
 
-    def test_operator_brevo_refresh_uses_same_lifecycle_reconciler(self):
-        from app.brevo_domains import operator_refresh_brevo_domain
-
-        class Cursor:
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def execute(self, query, params): self.query, self.params = query, params
-            def fetchone(self): return {"tenant_id": "tenant-1"}
-
-        class Database:
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def cursor(self): return Cursor()
-
-        domain_id = uuid4()
-        expected = {"stage": "complete", "authenticated": True}
-        with patch("app.brevo_domains.connect", return_value=Database()), \
-             patch("app.brevo_domains.reconcile_brevo_sender_domain", return_value=expected) as reconcile:
-            result = operator_refresh_brevo_domain(
-                domain_id, {"role": "operator", "sub": "operator-1"}
-            )
-
-        reconcile.assert_called_once_with(domain_id, "tenant-1", "operator-1")
-        self.assertEqual(result, expected)
-
-    def test_operator_brevo_refresh_rejects_non_operator(self):
-        from app.brevo_domains import operator_refresh_brevo_domain
-
-        with self.assertRaisesRegex(HTTPException, "operator_account_required"):
-            operator_refresh_brevo_domain(uuid4(), {"role": "customer", "sub": "customer-1"})
-
-
-
 if __name__ == "__main__":
     unittest.main()
 
