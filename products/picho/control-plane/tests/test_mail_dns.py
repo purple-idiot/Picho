@@ -26,7 +26,6 @@ class MailDnsBoundaryTests(unittest.TestCase):
             "PICHO_AUTH_SECRET": SECRET,
             "PICHO_BOOTSTRAP_EMAIL": "operator@example.test",
             "PICHO_BOOTSTRAP_PASSWORD": "test-only-password",
-            "PICHO_MAIL_HOSTNAME": "mx.picho.example",
             "PICHO_MAIL_SPF_RECORD": "v=spf1 mx -all",
         })
         self.env.start()
@@ -161,7 +160,7 @@ class MailDnsBoundaryTests(unittest.TestCase):
         result = response.json()
         self.assertEqual(result["domain"], "customer.example")
         by_type = {(r["type"], r["name"]): r for r in result["records"]}
-        self.assertEqual(by_type[("MX", "customer.example")]["value"], "mx.picho.example.")
+        self.assertEqual(by_type[("MX", "customer.example")]["value"], "mail.customer.example.")
         self.assertEqual(by_type[("TXT", "customer.example")]["value"], "v=spf1 mx include:sender.example -all")
         self.assertIn(("TXT", "picho._domainkey.customer.example"), by_type)
         self.assertNotIn("private_key", response.text)
@@ -269,7 +268,7 @@ class MailDnsBoundaryTests(unittest.TestCase):
                  SimpleNamespace(exchange="mx.picho.example.")
              ]), \
              patch("app.mail_dns.txt_values", side_effect=txt), \
-             patch.dict(os.environ, {"PICHO_MAIL_HOSTNAME": "mx.picho.example"}):
+             patch.dict(os.environ, {}):
             result = mail_dns_status(uuid4(), {"tenant_id": self.tenant_id})
 
         self.assertTrue(result["verified"])
