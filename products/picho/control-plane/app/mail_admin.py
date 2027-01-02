@@ -164,61 +164,16 @@ def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
                        WHERE id=%s AND tenant_id=%s""",
                     (domain_id, who["tenant_id"]),
                 )
-            # Include mailboxes already marked deleting: their original job may
-            # be missing, dead, or waiting behind an earlier failed operation.
-            c.execute(
-                """SELECT id FROM picho_mailboxes
-                   WHERE domain_id=%s AND tenant_id=%s
-                     AND status <> 'deleted' FOR UPDATE""",
-                (domain_id, who["tenant_id"]),
-            )
-            mailbox_ids = [row["id"] for row in c.fetchall()]
-            for mailbox_id in mailbox_ids:
-                c.execute(
-                    """UPDATE picho_mailboxes SET status='deleting',updated_at=NOW()
-                       WHERE id=%s AND tenant_id=%s AND status <> 'deleted'""",
-                    (mailbox_id, who["tenant_id"]),
-                )
-                if first_request:
-                    audit(c, who, "mailbox_deleted", mailbox_id, {"reason": "mail_domain_deleted"})
-                enqueue_provisioning(
-                    c, who["tenant_id"], "mailbox_delete", mailbox_id, {}, retry_dead=True
-                )
-            # Keep alias rows until the adapter confirms each alias has been
-            # removed from Postfix. Replay a dead create first (same idempotency
-            # key), then queue its delete so a late create cannot leave an orphan.
-            c.execute(
-                """SELECT id,local_part,destination FROM picho_mail_aliases
-                   WHERE domain_id=%s AND tenant_id=%s FOR UPDATE""",
-                (domain_id, who["tenant_id"]),
-            )
-            alias_rows = c.fetchall()
-            for alias in alias_rows:
-                address = alias["local_part"].lower() + "@" + domain["domain_name"]
-                alias_payload = {
-                    "tenant_id": str(who["tenant_id"]),
-                    "domain_id": str(domain_id),
-                    "address": address,
-                    "destination": alias["destination"],
-                }
-                enqueue_provisioning(
-                    c, who["tenant_id"], "alias_create", alias["id"],
-                    alias_payload, retry_dead=True
-                )
-                enqueue_provisioning(
-                    c, who["tenant_id"], "alias_delete", alias["id"],
-                    {"address": address}, retry_dead=True
-                )
+            # Queue one domain cleanup job. It checks Brevo and Cloudflare,
+            # then clears this domain's local mail rows after both are confirmed.
             if first_request:
                 audit(c, who, "mail_domain_deletion_requested", domain_id,
-                      {"domain_name": domain["domain_name"], "mailboxes_queued": len(mailbox_ids),
-                       "aliases_queued": len(alias_rows)})
+                      {"domain_name": domain["domain_name"]})
             enqueue_provisioning(
                 c, who["tenant_id"], "domain_delete", domain_id,
                 {"domain_name": domain["domain_name"]}, retry_dead=True
             )
     return {"status": "deleting", "domain_name": domain["domain_name"],
-            "mailboxes_queued": len(mailbox_ids), "aliases_queued": len(alias_rows),
             "resumed": not first_request}
 
 @router.get("/api/v1/customer/mail/domains")
