@@ -84,9 +84,9 @@ jobs:
           port="${VM_PORT:-22}"
           if [[ "$EVENT_NAME" == "schedule" ]]; then OPERATION="renew-all"; fi
           if [[ "$OPERATION" == "domain" ]]; then
-            remote_command="bash ~/Picho/products/picho/deploy/mail-certificate-manager.sh --domain '$DOMAIN_NAME'"
+            remote_command="bash ~/Picho/products/picho/deploy/caddy-mail-certificate-export.sh --domain '$DOMAIN_NAME'"
           else
-            remote_command="bash ~/Picho/products/picho/deploy/mail-certificate-manager.sh --renew-all"
+            remote_command="bash ~/Picho/products/picho/deploy/caddy-mail-certificate-export.sh --renew-all"
           fi
           ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$VM_USER@$VM_HOST" "$remote_command"
