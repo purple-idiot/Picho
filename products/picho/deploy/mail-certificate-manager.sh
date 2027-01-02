@@ -22,7 +22,7 @@ valid_domain() {
 assert_domain_is_owned() {
   local domain="$1" found
   found="$("${compose[@]}" exec -T db psql -U picho -d picho -v domain="$domain" -Atqc \
-    "SELECT EXISTS (SELECT 1 FROM picho_mail_domains WHERE lower(domain_name)=lower(:'domain') AND status IN ('verified','active'))")"
+    "SELECT EXISTS (SELECT 1 FROM picho_mail_domains m JOIN picho_domain_connections d ON d.tenant_id=m.tenant_id AND d.hostname=m.domain_name WHERE lower(m.domain_name)=lower(:'domain') AND m.status IN ('verified','active') AND d.connection_type='ns' AND d.status='active' AND d.provider_name='cloudflare' AND d.provider_zone_id IS NOT NULL)")"
   [[ "$found" == "t" ]] || { echo "FAIL: no verified Picho mail-domain record for $domain" >&2; exit 1; }
 }
 acme() {
@@ -34,7 +34,7 @@ install_one() {
   final="$cert_root/$hostname"
   stage="$(mktemp -d "$cert_root/.$hostname.stage.XXXXXX")"
   # Export into an isolated staging directory before promoting the keypair.
-  docker run --rm -v "$acme_home:/acme.sh:ro" -v "$stage:/cert-out" \
+  docker run --rm -v "$acme_home:/acme.sh" -v "$stage:/cert-out" \
     neilpang/acme.sh:latest --install-cert -d "$hostname" --ecc \
     --key-file /cert-out/privkey.pem --fullchain-file /cert-out/fullchain.pem
   [[ -s "$stage/fullchain.pem" && -s "$stage/privkey.pem" ]] || {
