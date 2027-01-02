@@ -45,6 +45,35 @@ sasl_dir="/run/picho-mail/sasl"
 install -d -m 0755 "$config_dir" "$sasl_dir"
 cp /etc/postfix/main.cf /etc/postfix/master.cf "$config_dir/"
 
+# Build Postfix's SNI map from the shared, read-only per-customer certificate
+# store. Directory names are exact client-facing hostnames (mail.customer.tld).
+sni_map="$config_dir/tls_server_sni"
+: > "$sni_map"
+for cert_dir in /run/picho-mail/certs/*; do
+  [ -d "$cert_dir" ] || continue
+  hostname="${cert_dir##*/}"
+  case "$hostname" in
+    ''|*[!A-Za-z0-9.-]*|.*|*.) echo "picho-postfix: invalid certificate hostname directory" >&2; exit 1 ;;
+  esac
+  cert="$cert_dir/fullchain.pem"
+  key="$cert_dir/privkey.pem"
+  test -s "$cert" && test -s "$key" || {
+    echo "picho-postfix: incomplete certificate pair for $hostname" >&2
+    exit 1
+  }
+  openssl x509 -in "$cert" -noout -checkhost "$hostname" >/dev/null 2>&1 || {
+    echo "picho-postfix: certificate does not cover $hostname" >&2
+    exit 1
+  }
+  key_mode="$(stat -c "%a" "$key")"
+  case "$key_mode" in 400|600) ;; *) echo "picho-postfix: invalid private-key mode for $hostname" >&2; exit 1 ;; esac
+  printf '%s %s,%s\n' "$hostname" "$cert" "$key" >> "$sni_map"
+done
+if [ -s "$sni_map" ]; then
+  postmap "hash:$sni_map"
+  postconf -c "$config_dir" -e "tls_server_sni_maps = hash:$sni_map"
+fi
+
 if [ -n "$relay_host$relay_username$relay_password" ]; then
   if [ -z "$relay_host" ] || [ -z "$relay_username" ] || [ -z "$relay_password" ]; then
     echo "picho-postfix: relay host, username and password must all be configured" >&2
