@@ -95,10 +95,6 @@ def delete_mail_domain(domain_id: UUID, who: dict, confirm_brevo_delete: bool, c
                 (tenant_id, tenant_id, domain_id),
             )
             cur.execute(
-                "DELETE FROM picho_mail_aliases WHERE tenant_id=%s AND domain_id=%s",
-                (tenant_id, domain_id),
-            )
-            cur.execute(
                 """DELETE FROM picho_mail_provisioning_jobs
                    WHERE tenant_id=%s AND resource_id IN (
                      SELECT id FROM picho_mailboxes WHERE tenant_id=%s AND domain_id=%s
@@ -106,6 +102,10 @@ def delete_mail_domain(domain_id: UUID, who: dict, confirm_brevo_delete: bool, c
                      SELECT id FROM picho_mail_aliases WHERE tenant_id=%s AND domain_id=%s
                    )""",
                 (tenant_id, tenant_id, domain_id, tenant_id, domain_id),
+            )
+            cur.execute(
+                "DELETE FROM picho_mail_aliases WHERE tenant_id=%s AND domain_id=%s",
+                (tenant_id, domain_id),
             )
             cur.execute(
                 "DELETE FROM picho_mailboxes WHERE tenant_id=%s AND domain_id=%s",
