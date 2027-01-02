@@ -1,6 +1,8 @@
 name: Picho — customer mail TLS certificates
 
 on:
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       operation:
@@ -24,7 +26,7 @@ concurrency:
 
 jobs:
   certificates:
-    if: github.ref == 'refs/heads/feature/picho-hosting'
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/feature/picho-hosting'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
@@ -34,6 +36,7 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           DOMAIN_NAME: ${{ inputs.domain_name }}
+          EVENT_NAME: ${{ github.event_name }}
           VM_HOST: ${{ secrets.PICHO_VM_HOST }}
           VM_USER: ${{ secrets.PICHO_VM_USER }}
           VM_KEY: ${{ secrets.PICHO_VM_SSH_KEY }}
@@ -44,6 +47,9 @@ jobs:
           test -n "$VM_USER"
           test -n "$VM_KEY"
           test -n "$VM_KNOWN_HOSTS"
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            OPERATION="renew-all"
+          fi
           if [[ "$OPERATION" == "domain" ]]; then
             [[ "$DOMAIN_NAME" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]
           elif [[ "$OPERATION" != "renew-all" ]]; then
@@ -72,9 +78,11 @@ jobs:
           VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
           OPERATION: ${{ inputs.operation }}
           DOMAIN_NAME: ${{ inputs.domain_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           port="${VM_PORT:-22}"
+          if [[ "$EVENT_NAME" == "schedule" ]]; then OPERATION="renew-all"; fi
           if [[ "$OPERATION" == "domain" ]]; then
             remote_command="bash ~/Picho/products/picho/deploy/mail-certificate-manager.sh --domain '$DOMAIN_NAME'"
           else
