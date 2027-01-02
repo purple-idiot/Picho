@@ -59,7 +59,7 @@ jobs:
           BEGIN;
           DO $$
           DECLARE
-            target_id uuid := '44c5d025-c643-4aa5-b38b-52b3fe3b14c4';
+            target_id uuid := 'a244ed06-39a5-4dc3-9417-d7a8d1550f64';
             target_tenant uuid;
             target_name text;
           BEGIN
@@ -89,12 +89,12 @@ jobs:
             END IF;
           END $$;
           SELECT 'AXRA_MAIL_CLEAN_RESULT=' || json_build_object(
-            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
-            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
-            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
-            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'),
-            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'
-              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='44c5d025-c643-4aa5-b38b-52b3fe3b14c4'))
+            'domains', (SELECT count(*) FROM picho_mail_domains WHERE id='a244ed06-39a5-4dc3-9417-d7a8d1550f64'),
+            'mailboxes', (SELECT count(*) FROM picho_mailboxes WHERE domain_id='a244ed06-39a5-4dc3-9417-d7a8d1550f64'),
+            'aliases', (SELECT count(*) FROM picho_mail_aliases WHERE domain_id='a244ed06-39a5-4dc3-9417-d7a8d1550f64'),
+            'brevo_sender_domains', (SELECT count(*) FROM picho_brevo_sender_domains WHERE mail_domain_id='a244ed06-39a5-4dc3-9417-d7a8d1550f64'),
+            'provisioning_jobs', (SELECT count(*) FROM picho_mail_provisioning_jobs WHERE resource_id='a244ed06-39a5-4dc3-9417-d7a8d1550f64'
+              OR resource_id IN (SELECT id FROM picho_mailboxes WHERE domain_id='a244ed06-39a5-4dc3-9417-d7a8d1550f64'))
           )::text;
           COMMIT;
           SQL_EOF
