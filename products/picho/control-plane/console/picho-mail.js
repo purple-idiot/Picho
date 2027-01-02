@@ -288,18 +288,11 @@
       const verified=[...new Map(connections.filter(d=>d.status==="active"&&d.connection_type==="ns"&&d.hostname).map(d=>[String(d.hostname).toLowerCase(),String(d.hostname)])).values()].sort((a,b)=>a.localeCompare(b));
       const enrolled=new Set(domains.filter(d=>d.status!=="deleted").map(d=>String(d.domain_name).toLowerCase()));
       const available=verified.filter(d=>!enrolled.has(d.toLowerCase()));
-      // Match the backend mailbox-creation readiness contract.
-      const mailboxReadyDomains=domains.filter(d=>
-        ["verified","active"].includes(d.status) &&
-        d.dns_status==="verified" &&
-        d.registration_status==="registered" &&
-        d.dns_publication_status==="prepared"
-      );
       const options=available.map(d=>'<option value="'+esc(d)+'">'+esc(d)+'</option>').join("");
       const statusLabel=d=>{
         if(d.status==="deleting")return "Deleting";
-        if(d.registration_status==="registered"&&d.brevo_verified&&d.brevo_authenticated)return "Active";
-        if(d.registration_status==="registered"&&d.dns_publication_status==="prepared")return "Awaiting Brevo authentication";
+        if(["verified","active"].includes(d.status)&&d.dns_status==="verified"&&d.registration_status==="registered")return "Active";
+        if(d.registration_status==="registered"&&d.dns_publication_status==="prepared")return "Awaiting activation";
         return "Pending";
       };
       const brevoLabel=d=>{
@@ -314,6 +307,15 @@
         if(d.dns_publication_status==="unavailable")return "Unavailable";
         return "Pending";
       };
+      // Gate creation on the same three states displayed in the domain table.
+      const mailboxReadyDomains=domains.filter(d=>
+        statusLabel(d)==="Active" &&
+        dnsLabel(d)==="Published" &&
+        brevoLabel(d)==="Authenticated"
+      );
+      const mailboxReadinessMessage=domains.length
+        ? "Mailbox creation requires Active, Published and Authenticated on the same domain. Current states: "+domains.map(d=>d.domain_name+": "+statusLabel(d)+" / "+dnsLabel(d)+" / "+brevoLabel(d)).join("; ")+"."
+        : "Add a mail domain first. Mailbox creation appears after a domain is Active, Published and Authenticated.";
       const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>BREVO AUTHENTICATION</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+esc(brevoLabel(d))+'</td><td>'+
           (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Deploy</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-auth-check="'+esc(d.id)+'">Test Auth API</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
@@ -332,7 +334,7 @@
             '<div class="field"><label for="f-mailbox-password">Password (minimum 14 characters)</label><input id="f-mailbox-password" type="password" minlength="14" maxlength="256" autocomplete="new-password" required></div>'+
             '<div class="field"><label for="f-mailbox-quota">Quota (GB)</label><input id="f-mailbox-quota" type="number" min="0.01" max="1024" step="0.01" value="5" required></div>'+
             '<button class="btn primary" id="f-mailbox-create" type="submit">Create mailbox</button></form></div>'
-          : '')+
+          : '<div class="notice">'+esc(mailboxReadinessMessage)+'</div>')+
         (mailboxes.length
           ? '<div class="panel"><div class="panel-head"><div><div class="panel-title">Mailboxes</div><div class="panel-sub">Provisioning status for your mailboxes.</div></div></div><div class="table-wrap"><table><thead><tr><th>MAILBOX</th><th>QUOTA</th><th>STATUS</th></tr></thead><tbody>'+
             mailboxes.map(b=>'<tr><td><b>'+esc(b.local_part+"@"+b.domain_name)+'</b></td><td>'+esc((Number(b.quota_bytes)/1073741824).toFixed(2))+' GB</td><td><span class="status '+(b.status==="active"?"":"pending")+'">'+esc(b.status)+'</span></td></tr>').join("")+
