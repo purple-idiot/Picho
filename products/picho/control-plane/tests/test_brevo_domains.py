@@ -512,6 +512,99 @@ class BrevoDomainTests(unittest.TestCase):
         self.assertEqual(db.cursor_value.params, ("tenant-1",))
 
 
+    def test_authentication_verifies_live_cloudflare_records_even_when_saved_flag_is_stale(self):
+        from app.brevo_domains import trigger_brevo_sender_domain_authentication
+
+        class Cursor:
+            def __init__(self, saved=None): self.saved = saved; self.statements = []
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): self.statements.append((query, params))
+            def fetchone(self): return self.saved
+
+        class Database:
+            def __init__(self, saved=None): self.cursor_value = Cursor(saved)
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return self.cursor_value
+
+        domain_id = uuid4()
+        provider_records = [
+            {"type": "CNAME", "name": "brevo1._domainkey.axra.co.in",
+             "value": "b1.axra-co-in.dkim.brevo.com"},
+            {"type": "CNAME", "name": "brevo2._domainkey.axra.co.in",
+             "value": "b2.axra-co-in.dkim.brevo.com"},
+            {"type": "TXT", "name": "axra.co.in",
+             "value": "brevo-code:token"},
+        ]
+        first_db = Database({"id": "sender-1", "dns_publication_status": "instructions_required",
+                             "dns_records": {"provider": provider_records, "publication": []}})
+        second_db = Database()
+        live = [
+            {"id": "1", "type": "CNAME", "name": "brevo1._domainkey.axra.co.in",
+             "content": "b1.axra-co-in.dkim.brevo.com"},
+            {"id": "2", "type": "CNAME", "name": "brevo2._domainkey.axra.co.in",
+             "content": "b2.axra-co-in.dkim.brevo.com"},
+            {"id": "3", "type": "TXT", "name": "axra.co.in", "content": "brevo-code:token"},
+            {"id": "4", "type": "MX", "name": "axra.co.in", "content": "mail.apsire.co.in", "priority": 10},
+        ]
+        context = {"connection_type": "ns", "domain_name": "axra.co.in",
+                   "provider_zone_id": "zone-axra"}
+        with patch("app.brevo_domains._domain_context", return_value=context), \\
+             patch("app.brevo_domains.connect", side_effect=[first_db, second_db]), \\
+             patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+                 "result": {"id": "zone-axra", "name": "axra.co.in", "status": "active"}
+             }), \\
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=live), \\
+             patch("app.brevo_domains._domain_config", side_effect=[
+                 {"authenticated": False}, {"verified": True, "authenticated": True}
+             ]), \\
+             patch("app.brevo_domains._brevo_request") as request:
+            result = trigger_brevo_sender_domain_authentication(domain_id, "tenant-1", "operator-1")
+
+        request.assert_called_once_with("PUT", "/senders/domains/axra.co.in/authenticate")
+        self.assertTrue(result["authenticated"])
+        self.assertEqual(result["dns_publication_status"], "prepared")
+        self.assertIn("dns_publication_status='prepared'", second_db.cursor_value.statements[0][0])
+
+    def test_authentication_does_not_call_brevo_when_live_required_dns_is_missing(self):
+        from app.brevo_domains import trigger_brevo_sender_domain_authentication
+
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, query, params): pass
+            def fetchone(self):
+                return {"id": "sender-1", "dns_publication_status": "instructions_required",
+                        "dns_records": {"provider": [
+                            {"type": "CNAME", "name": "brevo1._domainkey.example.com",
+                             "value": "target.brevo.com"}
+                        ]}}
+
+        class Database:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def cursor(self): return Cursor()
+
+        context = {"connection_type": "ns", "domain_name": "example.com",
+                   "provider_zone_id": "zone-1"}
+        with patch("app.brevo_domains._domain_context", return_value=context), \\
+             patch("app.brevo_domains.connect", return_value=Database()), \\
+             patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+                 "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+             }), \\
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=[]), \\
+             patch("app.brevo_domains._domain_config") as config, \\
+             patch("app.brevo_domains._brevo_request") as request:
+            result = trigger_brevo_sender_domain_authentication(uuid4(), "tenant-1", "operator-1")
+
+        self.assertEqual(result["authentication_status"], "blocked_dns_records_missing")
+        self.assertEqual(result["missing_records"], [{"type": "CNAME", "name": "brevo1._domainkey.example.com"}])
+        config.assert_not_called()
+        request.assert_not_called()
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
