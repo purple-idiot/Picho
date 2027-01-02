@@ -349,7 +349,7 @@
             const missing=Array.isArray(result.missing_records)?result.missing_records:[];
             message="Brevo authentication blocked for "+domain+": "+missing.length+" required DNS record(s) are missing.";
           }else if(result.authentication_status==="pending"){
-            message="Brevo authentication was triggered for "+domain}, but Brevo still reports it as pending. Refresh again after DNS/provider propagation.";
+            message="Brevo authentication was triggered for "+domain+", but Brevo still reports it as pending. Refresh again after DNS/provider propagation.";
           }else{
             message="Brevo authentication status for "+domain+": "+(result.authentication_status||"unknown")+".";
           }
