@@ -33,9 +33,6 @@ install_one() {
   local hostname="$1" final stage backup cert_hash key_hash
   final="$cert_root/$hostname"
   stage="$(mktemp -d "$cert_root/.$hostname.stage.XXXXXX")"
-  acme --install-cert -d "$hostname" --ecc \
-    --key-file "/cert-out/privkey.pem" --fullchain-file "/cert-out/fullchain.pem" \
-    --home /acme.sh --config-home /acme.sh --cert-home /acme.sh
   # Export into an isolated staging directory before promoting the keypair.
   docker run --rm -v "$acme_home:/acme.sh:ro" -v "$stage:/cert-out" \
     neilpang/acme.sh:latest --install-cert -d "$hostname" --ecc \
