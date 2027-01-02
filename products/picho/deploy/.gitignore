@@ -1,0 +1,9 @@
+# Operator-only configuration and secrets; never commit these files.
+.env
+.env.*
+!.env.example
+
+# Runtime certificates and private keys are provisioned on the VM.
+mail-tls/
+mail-adapter-tls/
+mail-certs/
