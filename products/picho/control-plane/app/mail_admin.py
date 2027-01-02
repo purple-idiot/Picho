@@ -430,11 +430,35 @@ def configured_webmail_url() -> str | None:
 
 
 @router.get("/api/v1/customer/mail/settings")
-def customer_mail_settings(who=Depends(customer)):
+def customer_mail_settings(domain_id: UUID | None = None, who=Depends(customer)):
     enabled = os.getenv("PICHO_MAIL_SERVICE_ENABLED", "false").lower() == "true"
-    mail_hostname = os.getenv("PICHO_MAIL_HOSTNAME") if enabled else None
+    mail_hostname = None
+    domain_name = None
+    if enabled:
+        with connect() as db:
+            with db.cursor() as cur:
+                if domain_id is not None:
+                    cur.execute(
+                        """SELECT domain_name FROM picho_mail_domains
+                           WHERE id=%s AND tenant_id=%s AND status='active'""",
+                        (domain_id, who["tenant_id"]),
+                    )
+                else:
+                    cur.execute(
+                        """SELECT domain_name FROM picho_mail_domains
+                           WHERE tenant_id=%s AND status='active'
+                           ORDER BY created_at LIMIT 1""",
+                        (who["tenant_id"],),
+                    )
+                domain = cur.fetchone()
+                if domain:
+                    candidate = str(domain["domain_name"]).strip().rstrip(".").lower()
+                    if DOMAIN.fullmatch(candidate):
+                        domain_name = candidate
+                        mail_hostname = "mail." + candidate
     webmail_url = configured_webmail_url()
     return {
+        "domain_name": domain_name,
         "imap_host":mail_hostname,
         "imap_port":993,
         "imap_security":"SSL/TLS",
