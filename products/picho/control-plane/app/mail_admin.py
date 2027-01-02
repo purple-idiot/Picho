@@ -144,37 +144,17 @@ def add_domain(req:DomainIn,who=Depends(customer)):
                 return record(row)
     except psycopg.errors.UniqueViolation as e: raise HTTPException(409,"mail_domain_already_registered") from e
 
-@router.delete("/api/v1/customer/mail/domains/{domain_id}",status_code=202)
-def delete_mail_domain(domain_id: UUID, who=Depends(customer)):
-    """Delete only this tenant's mail domain and resume any unfinished cleanup."""
-    with connect() as db:
-        with db.cursor() as c:
-            c.execute(
-                """SELECT id,domain_name,status FROM picho_mail_domains
-                   WHERE id=%s AND tenant_id=%s FOR UPDATE""",
-                (domain_id, who["tenant_id"]),
-            )
-            domain = c.fetchone()
-            if not domain:
-                raise HTTPException(404, "mail_domain_not_found")
-            first_request = domain["status"] != "deleting"
-            if first_request:
-                c.execute(
-                    """UPDATE picho_mail_domains SET status='deleting',updated_at=NOW()
-                       WHERE id=%s AND tenant_id=%s""",
-                    (domain_id, who["tenant_id"]),
-                )
-            # Queue one domain cleanup job. It checks Brevo and Cloudflare,
-            # then clears this domain's local mail rows after both are confirmed.
-            if first_request:
-                audit(c, who, "mail_domain_deletion_requested", domain_id,
-                      {"domain_name": domain["domain_name"]})
-            enqueue_provisioning(
-                c, who["tenant_id"], "domain_delete", domain_id,
-                {"domain_name": domain["domain_name"]}, retry_dead=True
-            )
-    return {"status": "deleting", "domain_name": domain["domain_name"],
-            "resumed": not first_request}
+@router.delete("/api/v1/customer/mail/domains/{domain_id}")
+def delete_mail_domain(
+    domain_id: UUID,
+    confirm_brevo_delete: bool = False,
+    who=Depends(customer),
+):
+    """Run the explicit Brevo-first deletion handshake and local cleanup."""
+    from app.delete_mail import delete_mail_domain as run_mail_deletion
+    return run_mail_deletion(
+        domain_id, who, confirm_brevo_delete, connect, audit
+    )
 
 @router.get("/api/v1/customer/mail/domains")
 def domains(who=Depends(customer)):
