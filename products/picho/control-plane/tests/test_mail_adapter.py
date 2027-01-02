@@ -180,7 +180,11 @@ class MailAdapterTests(unittest.TestCase):
         postfix_block = compose.split("\n  postfix:\n", 1)[1].split("\n  mail-adapter:\n", 1)[0]
         self.assertIn('profiles: ["mail"]', adapter_block)
         self.assertIn("picho_mail_maps:/var/lib/picho-mail/maps", adapter_block)
+        self.assertIn("- picho_mail_control", adapter_block)
+        self.assertNotIn("depends_on:", adapter_block)
+        self.assertNotIn("TLS", adapter_block)
         self.assertNotIn("\n    ports:", adapter_block)
+        self.assertIn("picho_mail_control:\n    driver: bridge\n    internal: true", compose)
         self.assertIn("picho_mail_maps:/etc/postfix/maps:ro", postfix_block)
 
     def test_dkim_key_is_written_with_private_permissions(self):
