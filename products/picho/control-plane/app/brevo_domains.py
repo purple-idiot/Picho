@@ -455,14 +455,23 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
              str(item.get("name") or "").rstrip(".").lower())
             for item in provider_records if isinstance(item, dict)
         }
+        brevo_txt_values = {
+            (str(item.get("name") or "").rstrip(".").lower(),
+             str(item.get("value") or "").strip().lower().rstrip("."))
+            for item in provider_records
+            if isinstance(item, dict) and str(item.get("type") or "").upper() == "TXT"
+        }
         # Also include persisted publication entries for cases where Brevo's
         # current instructions have changed since the records were published.
         for item in saved_brevo.get("publication") or []:
             if isinstance(item, dict):
-                brevo_owners.add((
-                    str(item.get("type") or "").upper(),
-                    str(item.get("name") or "").rstrip(".").lower(),
-                ))
+                item_type = str(item.get("type") or "").upper()
+                item_name = str(item.get("name") or "").rstrip(".").lower()
+                brevo_owners.add((item_type, item_name))
+                if item_type == "TXT":
+                    brevo_txt_values.add((
+                        item_name, str(item.get("value") or "").strip().lower().rstrip(".")
+                    ))
 
         def is_mail_dns_record(record: dict[str, Any]) -> bool:
             record_type = str(record.get("type") or "").upper()
@@ -479,7 +488,9 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
             # Picho DKIM plus every Brevo-provided DNS owner (TXT/CNAME).
             if dkim_owner and owner == dkim_owner and record_type in {"TXT", "CNAME"}:
                 return True
-            if (record_type, owner) in brevo_owners and record_type in {"TXT", "CNAME"}:
+            if record_type == "CNAME" and (record_type, owner) in brevo_owners:
+                return True
+            if record_type == "TXT" and (owner, content) in brevo_txt_values:
                 return True
             # A legacy SPF value may differ in formatting; use the saved value
             # only at the apex and only when it is explicitly a mail SPF record.
