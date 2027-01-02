@@ -722,18 +722,19 @@ def _verify_live_brevo_dns(context: dict[str, Any], provider_records: list[dict[
 
 
 def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
-    """Verify live Brevo DNS in Cloudflare, then ask Brevo to authenticate.
+    """Refresh Brevo status first; authenticate only when Brevo says it is unauthenticated.
 
-    A stale local publication flag is not proof that DNS is absent. The exact
-    assigned zone is checked read-only before the Brevo authentication call.
+    Cloudflare is inspected read-only only on the unauthenticated path. Refresh
+    never publishes, edits, or deletes DNS records.
     """
     context = _domain_context(domain_id, tenant_id)
     _require_ns_managed(context)
     domain_name = context["domain_name"].strip().rstrip(".").lower()
+
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT id,dns_publication_status,dns_records FROM picho_brevo_sender_domains
+                """SELECT id,dns_records FROM picho_brevo_sender_domains
                    WHERE tenant_id=%s AND mail_domain_id=%s""",
                 (tenant_id, str(domain_id)),
             )
@@ -741,68 +742,83 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
     if saved is None:
         raise HTTPException(409, "brevo_sender_domain_not_registered")
 
-    stored = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
-    provider_records = stored.get("provider") if isinstance(stored.get("provider"), list) else []
-    if not provider_records:
-        raise HTTPException(409, "brevo_dns_records_not_available")
     try:
-        missing = _verify_live_brevo_dns(context, provider_records)
-    except cloudflare_dns.CloudflareError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    if missing:
-        return {
-            "domain": domain_name,
-            "authentication_status": "blocked_dns_records_missing",
-            "verified": False,
-            "authenticated": False,
-            "missing_records": missing,
-        }
-
-    try:
+        # Brevo is the source of truth. Always check it before looking at DNS.
         before = _domain_config(domain_name)
-        if before.get("authenticated") is True:
-            after = before
-            attempt_status = "already_authenticated"
-        else:
+        provider_records = normalize_brevo_dns_records(
+            domain_name, before.get("dns_records")
+        )
+    except BrevoError as exc:
+        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+        raise HTTPException(status, exc.code) from exc
+
+    if before.get("authenticated") is True:
+        after = before
+        attempt_status = "already_authenticated"
+    else:
+        if not provider_records:
+            raise HTTPException(409, "brevo_dns_records_not_available")
+        try:
+            missing = _verify_live_brevo_dns(context, provider_records)
+        except cloudflare_dns.CloudflareError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        if missing:
+            return {
+                "domain": domain_name,
+                "verified": before.get("verified") is True,
+                "authenticated": False,
+                "authentication_status": "blocked_dns_records_missing",
+                "missing_records": missing,
+            }
+        try:
             try:
                 _brevo_request(
                     "PUT",
                     "/senders/domains/" + urllib.parse.quote(domain_name, safe="") + "/authenticate",
                 )
             except BrevoError as exc:
+                # Brevo can return 400 when an authentication request is
+                # already pending. Re-read the provider state before deciding.
                 if exc.status_code != 400:
                     raise
-                after = _domain_config(domain_name)
-                attempt_status = "pending"
-            else:
-                after = _domain_config(domain_name)
-                attempt_status = "authenticated" if after.get("authenticated") is True else "pending"
-    except BrevoError as exc:
-        status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
-        raise HTTPException(status, exc.code) from exc
+            after = _domain_config(domain_name)
+            attempt_status = "authenticated" if after.get("authenticated") is True else "pending"
+            provider_records = normalize_brevo_dns_records(
+                domain_name, after.get("dns_records")
+            ) or provider_records
+        except BrevoError as exc:
+            status = 503 if exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429 else 502
+            raise HTTPException(status, exc.code) from exc
 
     verified = after.get("verified") is True
     authenticated = after.get("authenticated") is True
+    current_dns = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
+    merged_dns = {**current_dns, "provider": provider_records}
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
                 """UPDATE picho_brevo_sender_domains
-                   SET dns_publication_status='prepared',verified=%s,authenticated=%s,
+                   SET verified=%s,authenticated=%s,dns_records=%s::jsonb,
                        updated_by=%s,updated_at=NOW()
                    WHERE id=%s AND tenant_id=%s""",
-                (verified, authenticated, actor, str(saved["id"]), tenant_id),
+                (verified, authenticated, json.dumps(merged_dns), actor, str(saved["id"]), tenant_id),
             )
             cur.execute(
                 """INSERT INTO picho_brevo_sender_domain_events
                    (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
-                   VALUES(%s,%s,%s,'authentication_triggered',%s,%s::jsonb,%s)""",
+                   VALUES(%s,%s,%s,'status_refreshed',%s,%s::jsonb,%s)""",
                 (str(uuid4()), tenant_id, str(saved["id"]), attempt_status,
                  json.dumps({"verified": verified, "authenticated": authenticated,
-                             "live_dns_verified": True}), actor),
+                             "provider_record_count": len(provider_records)}), actor),
             )
-    return {"domain": domain_name, "verified": verified, "authenticated": authenticated,
-            "dns_publication_status": "prepared",
-            "authentication_status": "authenticated" if authenticated else "pending"}
+    return {
+        "domain": domain_name,
+        "verified": verified,
+        "authenticated": authenticated,
+        "dns_publication_status": "prepared",
+        "authentication_status": "authenticated" if authenticated else "pending",
+        "missing_records": [],
+    }
 
 
 def _saved_brevo_status_rows(tenant_id: str | None = None) -> list[dict[str, Any]]:
