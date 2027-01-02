@@ -456,7 +456,7 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
         try:
             zone=cloudflare_dns._zone_request("GET",zone_id).get("result") or {}
         except cloudflare_dns.CloudflareError as exc:
-            if str(exc) != "cloudflare_api_error:404":
+            if not str(exc).startswith("cloudflare_api_error:404:"):
                 raise
             zone = None  # The associated Cloudflare zone is already absent.
         if zone is not None:
