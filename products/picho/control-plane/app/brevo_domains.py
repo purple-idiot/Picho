@@ -661,11 +661,45 @@ def refresh_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> 
         raise HTTPException(status, exc.code) from exc
 
 
-def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
-    """Ask Brevo to authenticate after Picho has published its DNS records.
+def _verify_live_brevo_dns(context: dict[str, Any], provider_records: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Verify Brevo's required records exist in the assigned Cloudflare zone.
 
-    Brevo performs all DNS validation. Picho does not parse or compare provider
-    DNS records; a provider 400 is represented as pending and can be retried.
+    This is read-only. DMARC is excluded because Picho may safely merge its
+    reporting policy, while Brevo authentication depends on its own DKIM and
+    domain-verification records. Existing MX records are deliberately ignored.
+    """
+    domain_name = str(context["domain_name"]).strip().rstrip(".").lower()
+    zone_id = str(context.get("provider_zone_id") or "")
+    zone = cloudflare_dns._zone_request("GET", zone_id).get("result") or {}
+    if (str(zone.get("id") or "") != zone_id
+            or str(zone.get("name") or "").rstrip(".").lower() != domain_name
+            or zone.get("status") != "active"):
+        raise HTTPException(409, "cloudflare_zone_identity_mismatch")
+
+    live_records = cloudflare_dns.list_zone_records(zone_id)
+    missing: list[dict[str, str]] = []
+    required = [item for item in provider_records
+                if not (item.get("type") == "TXT" and item.get("name") == "_dmarc." + domain_name)]
+    for expected in required:
+        name = str(expected.get("name") or "").rstrip(".").lower()
+        record_type = str(expected.get("type") or "").upper()
+        value = str(expected.get("value") or "").strip()
+        matches = [
+            item for item in live_records
+            if str(item.get("name") or "").rstrip(".").lower() == name
+            and str(item.get("type") or "").upper() == record_type
+        ]
+        if not any(str(item.get("content") or "").strip().rstrip(".").lower()
+                   == value.rstrip(".").lower() for item in matches):
+            missing.append({"type": record_type, "name": name})
+    return missing
+
+
+def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
+    """Verify live Brevo DNS in Cloudflare, then ask Brevo to authenticate.
+
+    A stale local publication flag is not proof that DNS is absent. The exact
+    assigned zone is checked read-only before the Brevo authentication call.
     """
     context = _domain_context(domain_id, tenant_id)
     _require_ns_managed(context)
@@ -673,16 +707,30 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
-                """SELECT id,dns_publication_status FROM picho_brevo_sender_domains
+                """SELECT id,dns_publication_status,dns_records FROM picho_brevo_sender_domains
                    WHERE tenant_id=%s AND mail_domain_id=%s""",
                 (tenant_id, str(domain_id)),
             )
             saved = cur.fetchone()
     if saved is None:
         raise HTTPException(409, "brevo_sender_domain_not_registered")
-    if saved["dns_publication_status"] != "prepared":
-        return {"domain": domain_name, "authentication_status": "blocked_dns_not_published",
-                "verified": False, "authenticated": False}
+
+    stored = saved.get("dns_records") if isinstance(saved.get("dns_records"), dict) else {}
+    provider_records = stored.get("provider") if isinstance(stored.get("provider"), list) else []
+    if not provider_records:
+        raise HTTPException(409, "brevo_dns_records_not_available")
+    try:
+        missing = _verify_live_brevo_dns(context, provider_records)
+    except cloudflare_dns.CloudflareError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if missing:
+        return {
+            "domain": domain_name,
+            "authentication_status": "blocked_dns_records_missing",
+            "verified": False,
+            "authenticated": False,
+            "missing_records": missing,
+        }
 
     try:
         before = _domain_config(domain_name)
@@ -696,8 +744,6 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
                     "/senders/domains/" + urllib.parse.quote(domain_name, safe="") + "/authenticate",
                 )
             except BrevoError as exc:
-                # Brevo owns DNS verification. A 400 means it has not accepted
-                # authentication yet; do not inspect DNS or alter Cloudflare.
                 if exc.status_code != 400:
                     raise
                 after = _domain_config(domain_name)
@@ -715,7 +761,8 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
         with db.cursor() as cur:
             cur.execute(
                 """UPDATE picho_brevo_sender_domains
-                   SET verified=%s,authenticated=%s,updated_by=%s,updated_at=NOW()
+                   SET dns_publication_status='prepared',verified=%s,authenticated=%s,
+                       updated_by=%s,updated_at=NOW()
                    WHERE id=%s AND tenant_id=%s""",
                 (verified, authenticated, actor, str(saved["id"]), tenant_id),
             )
@@ -724,9 +771,11 @@ def trigger_brevo_sender_domain_authentication(domain_id: UUID, tenant_id: str, 
                    (id,tenant_id,sender_domain_id,action,outcome,metadata,actor_identifier)
                    VALUES(%s,%s,%s,'authentication_triggered',%s,%s::jsonb,%s)""",
                 (str(uuid4()), tenant_id, str(saved["id"]), attempt_status,
-                 json.dumps({"verified": verified, "authenticated": authenticated}), actor),
+                 json.dumps({"verified": verified, "authenticated": authenticated,
+                             "live_dns_verified": True}), actor),
             )
     return {"domain": domain_name, "verified": verified, "authenticated": authenticated,
+            "dns_publication_status": "prepared",
             "authentication_status": "authenticated" if authenticated else "pending"}
 
 
