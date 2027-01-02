@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test -n "$VM_KNOWN_HOSTS"
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Run read-only TLS inspection on Oracle VM
@@ -46,7 +46,7 @@ jobs:
           test -n "$VM_HOST"
           test -n "$VM_USER"
           port="${VM_PORT:-22}"
-          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-rsa "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256,ssh-rsa "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
           cd "$HOME/Picho"
           test "$(git branch --show-current)" = "feature/picho-hosting"
