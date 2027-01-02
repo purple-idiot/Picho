@@ -53,6 +53,12 @@ class CloudflareDnsTests(unittest.TestCase):
         request.assert_called_once()
         self.assertEqual(request.call_args.args[0], "POST")
 
+    @patch("app.cloudflare_dns._zone_request", side_effect=cloudflare_dns.CloudflareError("cloudflare_api_error:404"))
+    def test_delete_of_already_missing_record_is_confirmed(self, request):
+        result = cloudflare_dns.delete_zone_record("zone-1", "record-404")
+        self.assertEqual(result, {"id": "record-404", "already_absent": True})
+        request.assert_called_once()
+
     def test_missing_credentials_fail_closed(self):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(cloudflare_dns.CloudflareError, "not_configured"):
