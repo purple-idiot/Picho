@@ -404,6 +404,24 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
     if not row:
         return
 
+    # Inspect Brevo first. The persisted sender-domain association is the
+    # authority for whether Picho owns a Brevo resource. A provider 404 is
+    # already-clean; authentication and transient errors remain visible.
+    provider_domain = row.get("provider_domain_name")
+    if provider_domain:
+        name = str(provider_domain).strip().rstrip(".").lower()
+        try:
+            _domain_config(name)
+        except BrevoError as exc:
+            if exc.status_code != 404:
+                raise
+        else:
+            try:
+                _brevo_request("DELETE", "/senders/domains/" + urllib.parse.quote(name, safe=""))
+            except BrevoError as exc:
+                if exc.status_code != 404:
+                    raise
+
     # Both the current Brevo publication ledger and the legacy mail-domain
     # ledger are authoritative ownership records. Never enumerate/delete all
     # records in a zone; only exact provider IDs saved by Picho are eligible.
@@ -463,16 +481,6 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
         if still_present:
             raise RuntimeError("mail_delete_cloudflare_records_not_confirmed")
 
-    # A Brevo DELETE is issued only when the persisted linkage proves that
-    # Picho registered a sender domain. Provider 404 is treated as already gone.
-    provider_domain=row.get("provider_domain_name")
-    if provider_domain:
-        name=str(provider_domain).strip().rstrip(".").lower()
-        try:
-            _brevo_request("DELETE","/senders/domains/"+urllib.parse.quote(name,safe=""))
-        except BrevoError as exc:
-            if exc.status_code!=404:
-                raise
 
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
     context = _domain_context(domain_id, tenant_id)
