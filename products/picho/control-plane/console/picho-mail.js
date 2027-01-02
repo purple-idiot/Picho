@@ -351,11 +351,12 @@
         if(!panel.hidden&&panel.getAttribute("data-mailbox-id")===String(mailbox.id)){panel.hidden=true;return;}
         panel.hidden=false;panel.setAttribute("data-mailbox-id",String(mailbox.id));
         const address=mailbox.local_part+"@"+mailbox.domain_name;
+        const mailboxHost="mail."+String(mailbox.domain_name||"").trim().toLowerCase();
         panel.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><b>Mail client details · '+esc(address)+'</b><button class="btn" type="button" data-f-mailbox-details-close>Close</button></div>'+
           (mailSettings.service_configured
-            ? '<div class="quick-list"><div class="quick-row"><div><b>Username</b><small>'+esc(address)+'</small></div></div><div class="quick-row"><div><b>Incoming · IMAP</b><small>'+esc(mailSettings.imap_host)+' · Port '+esc(mailSettings.imap_port)+' · '+esc(mailSettings.imap_security)+'</small></div></div><div class="quick-row"><div><b>Outgoing · SMTP</b><small>'+esc(mailSettings.smtp_host)+' · Port '+esc(mailSettings.smtp_port)+' · '+esc(mailSettings.smtp_security)+'</small></div></div></div>'+
+            ? '<div class="quick-list"><div class="quick-row"><div><b>Username</b><small>'+esc(address)+'</small></div></div><div class="quick-row"><div><b>Incoming · IMAP</b><small>'+esc(mailboxHost)+' · Port '+esc(mailSettings.imap_port)+' · '+esc(mailSettings.imap_security)+'</small></div></div><div class="quick-row"><div><b>Outgoing · SMTP</b><small>'+esc(mailboxHost)+' · Port '+esc(mailSettings.smtp_port)+' · '+esc(mailSettings.smtp_security)+'</small></div></div></div>'+
               (mailSettings.webmail_url?'<p><a class="btn primary" href="'+esc(mailSettings.webmail_url)+'" target="_blank" rel="noopener noreferrer">Open webmail</a></p>':'')
-            : '<p>Mail client connection settings are not configured on this Picho server yet. Ask the operator to configure the mail service hostname.</p>');
+            : '<p>Mail client connection settings are not configured on this Picho server yet. Ask the operator to enable the mail service.</p>');
         panel.querySelector("[data-f-mailbox-details-close]")?.addEventListener("click",()=>{panel.hidden=true;});
       }));
       const mailboxForm=document.getElementById("f-mailbox-create-form");
