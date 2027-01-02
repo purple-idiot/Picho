@@ -70,7 +70,7 @@ class DomainIn(BaseModel):
     domain_name: str=Field(min_length=3,max_length=253)
 class MailboxIn(BaseModel):
     local_part: str=Field(min_length=1,max_length=64)
-    password: str=Field(min_length=14,max_length=256)
+    password: str=Field(min_length=8,max_length=256)
     quota_bytes: int=Field(default=1073741824,ge=10485760,le=1099511627776)
 class PasswordIn(BaseModel):
     password: str=Field(min_length=14,max_length=256)
@@ -187,7 +187,9 @@ def add_mailbox(domain_id:UUID,req:MailboxIn,who=Depends(customer)):
             c.execute(
                 """SELECT m.id,m.status,m.dns_status,
                           COALESCE(b.registration_status,'not_registered') AS registration_status,
-                          COALESCE(b.dns_publication_status,'not_started') AS dns_publication_status
+                          COALESCE(b.dns_publication_status,'not_started') AS dns_publication_status,
+                          COALESCE(b.verified,FALSE) AS brevo_verified,
+                          COALESCE(b.authenticated,FALSE) AS brevo_authenticated
                    FROM picho_mail_domains m
                    LEFT JOIN picho_brevo_sender_domains b
                      ON b.tenant_id=m.tenant_id AND b.mail_domain_id=m.id
@@ -196,10 +198,10 @@ def add_mailbox(domain_id:UUID,req:MailboxIn,who=Depends(customer)):
             )
             domain=c.fetchone()
             if not domain: raise HTTPException(404,"mail_domain_not_found")
-            if domain["status"] not in ("verified","active"): raise HTTPException(409,"mail_domain_not_ready")
-            if domain["dns_status"]!="verified": raise HTTPException(409,"mail_domain_dns_not_ready")
             if domain["registration_status"]!="registered": raise HTTPException(409,"mail_domain_brevo_not_registered")
             if domain["dns_publication_status"]!="prepared": raise HTTPException(409,"mail_domain_brevo_dns_not_published")
+            if not domain["brevo_verified"] or not domain["brevo_authenticated"]:
+                raise HTTPException(409,"mail_domain_brevo_not_authenticated")
             c.execute("SELECT 1 FROM picho_mail_aliases WHERE domain_id=%s AND local_part=%s",(domain_id,local))
             if c.fetchone(): raise HTTPException(409,"mail_address_already_exists")
             try:
