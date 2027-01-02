@@ -453,33 +453,37 @@ def delete_brevo_sender_domain_and_owned_dns(domain_id: str, tenant_id: str) -> 
             raise RuntimeError("mail_delete_cloudflare_zone_unavailable")
         zone_id=str(zone_id)
         domain_name=str(row["domain_name"]).rstrip(".").lower()
-        zone=cloudflare_dns._zone_request("GET",zone_id).get("result") or {}
-        if (str(zone.get("id") or "")!=zone_id
-            or str(zone.get("name") or "").rstrip(".").lower()!=domain_name
-            or zone.get("status")!="active"):
-            raise RuntimeError("mail_delete_cloudflare_zone_identity_mismatch")
-        records=cloudflare_dns.list_zone_records(zone_id)
-        for item in owned:
-            current=next((r for r in records if str(r.get("id"))==item["id"]),None)
-            if not current:
-                continue  # Provider confirms this owned record is already absent.
-            if (str(current.get("name") or "").rstrip(".").lower()!=item["name"].rstrip(".").lower()
-                or str(current.get("type") or "").upper()!=item["type"].upper()
-                or str(current.get("content") or "").strip()!=item["content"].strip()):
-                raise RuntimeError("mail_delete_dns_record_changed_requires_review")
-            cloudflare_dns.delete_zone_record(zone_id,item["id"])
+        try:
+            zone=cloudflare_dns._zone_request("GET",zone_id).get("result") or {}
+        except cloudflare_dns.CloudflareError as exc:
+            if str(exc) != "cloudflare_api_error:404":
+                raise
+            zone = None  # The associated Cloudflare zone is already absent.
+        if zone is not None:
+            if (str(zone.get("id") or "")!=zone_id
+                or str(zone.get("name") or "").rstrip(".").lower()!=domain_name
+                or zone.get("status")!="active"):
+                raise RuntimeError("mail_delete_cloudflare_zone_identity_mismatch")
+            records=cloudflare_dns.list_zone_records(zone_id)
+            for item in owned:
+                current=next((r for r in records if str(r.get("id"))==item["id"]),None)
+                if not current:
+                    continue  # Provider confirms this owned record is already absent.
+                if (str(current.get("name") or "").rstrip(".").lower()!=item["name"].rstrip(".").lower()
+                    or str(current.get("type") or "").upper()!=item["type"].upper()
+                    or str(current.get("content") or "").strip()!=item["content"].strip()):
+                    raise RuntimeError("mail_delete_dns_record_changed_requires_review")
+                cloudflare_dns.delete_zone_record(zone_id,item["id"])
 
-        # A successful DELETE response is not enough to complete the lifecycle.
-        # Re-read the zone and require every Picho-owned record ID to be absent.
-        # If Cloudflare is eventually consistent or the API is unavailable, raise
-        # and let the durable domain_delete job retry without deleting local state.
-        remaining_ids = {
-            str(record.get("id"))
-            for record in cloudflare_dns.list_zone_records(zone_id)
-        }
-        still_present = [item["id"] for item in owned if item["id"] in remaining_ids]
-        if still_present:
-            raise RuntimeError("mail_delete_cloudflare_records_not_confirmed")
+            # Re-read Cloudflare after deletion and require every Picho-owned
+            # record ID to be absent before clearing local state.
+            remaining_ids = {
+                str(record.get("id"))
+                for record in cloudflare_dns.list_zone_records(zone_id)
+            }
+            still_present = [item["id"] for item in owned if item["id"] in remaining_ids]
+            if still_present:
+                raise RuntimeError("mail_delete_cloudflare_records_not_confirmed")
 
 
 def register_brevo_sender_domain(domain_id: UUID, tenant_id: str, actor: str) -> dict[str, Any]:
