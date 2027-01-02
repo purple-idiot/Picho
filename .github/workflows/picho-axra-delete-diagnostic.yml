@@ -45,28 +45,24 @@ jobs:
           env_file="$deploy/.env"
           test -f "$env_file" && test ! -L "$env_file"
           compose=(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml")
-          # Restore only the adapter and its required Postfix dependency.
-          # Do not enable the entire mail profile.
+          # Read the existing Postfix failure without restarting or changing mail services.
           "${compose[@]}" config --quiet
-          echo "Starting only postfix and mail-adapter."
-          "${compose[@]}" --profile mail up -d postfix mail-adapter
-          wait_for_service() {
-            local service="$1" id status attempt
-            for attempt in $(seq 1 36); do
-              id="$("${compose[@]}" ps -q "$service")"
-              if [[ -n "$id" ]]; then
-                status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")"
-                if [[ "$status" == "healthy" || "$status" == "running" ]]; then echo "PASS: $service is $status"; return 0; fi
-                if [[ "$status" == "unhealthy" || "$status" == "exited" || "$status" == "dead" ]]; then "${compose[@]}" logs --tail=80 "$service" >&2 || true; return 1; fi
-              fi
-              sleep 5
-            done
-            "${compose[@]}" logs --tail=80 "$service" >&2 || true
-            echo "Timed out waiting for $service" >&2
-            return 1
-          }
-          wait_for_service postfix
-          wait_for_service mail-adapter
+          echo "POSTFIX_CONTAINER_STATE_BEGIN"
+          "${compose[@]}" ps --all postfix
+          postfix_id="$("${compose[@]}" ps -aq postfix | head -n 1)"
+          if test -n "$postfix_id"; then
+            docker inspect --format 'POSTFIX_STATE={{.State.Status}} EXIT={{.State.ExitCode}} ERROR={{.State.Error}} RESTARTS={{.RestartCount}} HEALTH={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} HEALTH_LOG={{if .State.Health}}{{json .State.Health.Log}}{{else}}none{{end}}' "$postfix_id"
+            echo "POSTFIX_LOGS_BEGIN"
+            docker logs --since 2h --tail 200 "$postfix_id" 2>&1 | sed -E 's/(password|secret|token)([=: ]+)[^ ]+/\\1\\2[REDACTED]/Ig'
+            echo "POSTFIX_LOGS_END"
+          else
+            echo "POSTFIX_CONTAINER=not_created"
+          fi
+          echo "POSTFIX_CONTAINER_STATE_END"
+          echo "POSTFIX_IMAGE_AND_CONFIG_BEGIN"
+          "${compose[@]}" config --format json | python -c 'import json,sys; d=json.load(sys.stdin); s=d.get("services",{}).get("postfix",{}); print(json.dumps({"image":s.get("image"),"entrypoint":s.get("entrypoint"),"command":s.get("command"),"healthcheck":s.get("healthcheck"),"environment_names":sorted((s.get("environment") or {}).keys()),"volumes":s.get("volumes"),"networks":s.get("networks")},sort_keys=True))'
+          echo "POSTFIX_IMAGE_AND_CONFIG_END"
+          exit 0
           worker_id="$("${compose[@]}" ps -q mail-provisioner-worker | head -n 1)"
           test -n "$worker_id"
           docker exec -i "$worker_id" python - <<'PY'
