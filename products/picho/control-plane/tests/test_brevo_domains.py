@@ -625,7 +625,8 @@ class BrevoDomainTests(unittest.TestCase):
         request.assert_called_once_with("PUT", "/senders/domains/axra.co.in/authenticate")
         self.assertTrue(result["authenticated"])
         self.assertEqual(result["dns_publication_status"], "prepared")
-        self.assertIn("dns_publication_status='prepared'", second_db.cursor_value.statements[0][0])
+        # Refresh records provider status only; DNS publication history is not rewritten.
+        self.assertNotIn("dns_publication_status=", second_db.cursor_value.statements[0][0])
 
     def test_authentication_does_not_call_brevo_when_live_required_dns_is_missing(self):
         from app.brevo_domains import trigger_brevo_sender_domain_authentication
