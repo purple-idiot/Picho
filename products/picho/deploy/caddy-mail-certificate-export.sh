@@ -27,7 +27,7 @@ export_one() {
   # receive a certificate. Caddy independently enforces the same check at
   # issuance time through /internal/tls/authorize.
   owned="$("${compose[@]}" exec -T db psql -U picho -d picho -v domain="$domain" -Atqc \
-    "SELECT EXISTS (SELECT 1 FROM picho_mail_domains WHERE lower(domain_name)=lower(:'domain') AND status IN ('verified','active'))")"
+    "SELECT EXISTS (SELECT 1 FROM picho.picho_mail_domains WHERE lower(domain_name)=lower(:'domain') AND status IN ('verified','active'))")"
   [[ "$owned" == "t" ]] || { echo "FAIL: $domain is not a verified/active Picho mail domain" >&2; return 1; }
 
   storage="/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/$hostname"
@@ -96,7 +96,7 @@ case "$mode" in
     ;;
   --renew-all)
     mapfile -t domains < <("${compose[@]}" exec -T db psql -U picho -d picho -Atqc \
-      "SELECT lower(domain_name) FROM picho_mail_domains WHERE status IN ('verified','active') ORDER BY lower(domain_name)")
+      "SELECT lower(domain_name) FROM picho.picho_mail_domains WHERE status IN ('verified','active') ORDER BY lower(domain_name)")
     for domain in "${domains[@]}"; do
       [[ -n "$domain" ]] || continue
       export_one "$domain"
@@ -108,9 +108,6 @@ case "$mode" in
     ;;
 esac
 
-# SNI maps are generated at daemon startup. Restart only the mail daemons
-# that are already running; no queues, mailbox volumes or DB rows are touched.
-postfix="$("${compose[@]}" --profile mail ps --status running -q postfix 2>/dev/null || true)"
-dovecot="$("${compose[@]}" --profile mail ps --status running -q dovecot 2>/dev/null || true)"
-[[ -z "$postfix" ]] || "${compose[@]}" --profile mail restart postfix
-[[ -z "$dovecot" ]] || "${compose[@]}" --profile mail restart dovecot
+# Certificate publication is deliberately separate from service activation.
+# A later, explicitly approved mail-stack operation can restart daemons after
+# the live queue and mailbox volumes have been backed up and checked.
