@@ -68,8 +68,12 @@ def _dmarc_is_valid(records: list[str]) -> bool:
     return tags.get("v") == "dmarc1" and tags.get("p") in ("none", "quarantine", "reject")
 
 
-def _mail_hostname() -> str:
-    return os.getenv("PICHO_MAIL_HOSTNAME", "").strip().rstrip(".").lower()
+def _mail_hostname(domain_name: str) -> str:
+    """Return the customer-facing mail endpoint for this exact tenant domain."""
+    domain = str(domain_name or "").strip().rstrip(".").lower()
+    if not DOMAIN.fullmatch(domain):
+        return ""
+    return "mail." + domain
 
 
 class SPFPolicyIn(BaseModel):
@@ -326,7 +330,7 @@ def propagate_initial_mail_dns(domain_id: UUID, who=Depends(customer)):
                 name = domain["domain_name"].rstrip(".").lower()
                 if str(zone.get("id") or "") != zone_id or str(zone.get("name") or "").rstrip(".").lower() != name or zone.get("status") != "active":
                     raise HTTPException(409, "customer_cloudflare_zone_identity_mismatch")
-                mail_host = _mail_hostname()
+                mail_host = _mail_hostname(domain["domain_name"])
                 if not mail_host:
                     raise HTTPException(503, "mail_hostname_not_configured")
                 initial = [
@@ -523,7 +527,7 @@ def mail_dns_status(domain_id: UUID, who=Depends(customer)):
     dkim_records = txt_values(selector + "._domainkey." + name)
     expected_public_key = (domain["dkim_public_key"] or "").replace(" ", "")
     dkim = [value for value in dkim_records if dkim_txt_matches(value, expected_public_key)]
-    expected_mx = _mail_hostname()
+    expected_mx = _mail_hostname(name)
     cloudflare_view = {
         "ok": provider_error is None,
         "available": provider_error is None,
