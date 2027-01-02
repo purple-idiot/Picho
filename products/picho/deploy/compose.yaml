@@ -51,7 +51,6 @@ services:
       PICHO_EMAIL_SMTP_STARTTLS: ${PICHO_EMAIL_SMTP_STARTTLS:-true}
       PICHO_EMAIL_FROM: ${PICHO_EMAIL_FROM:-mailtest@apsire.co.in}
       PICHO_PUBLIC_BASE_URL: ${PICHO_PUBLIC_BASE_URL:-}
-      PICHO_MAIL_HOSTNAME: ${PICHO_MAIL_HOSTNAME:-}
       PICHO_MAIL_SERVICE_ENABLED: ${PICHO_MAIL_SERVICE_ENABLED:-false}
       PICHO_MAIL_DKIM_SELECTOR: ${PICHO_MAIL_DKIM_SELECTOR:-picho}
       PICHO_MAIL_DKIM_ENCRYPTION_KEY: ${PICHO_MAIL_DKIM_ENCRYPTION_KEY:-}
@@ -206,7 +205,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     init: true
-    hostname: ${PICHO_MAIL_HOSTNAME:-mail.example.invalid}
+    hostname: ${PICHO_MAIL_PLATFORM_HOSTNAME:-mail.picho.internal}
     environment:
       PICHO_POSTFIX_RELAY_HOST: ${PICHO_POSTFIX_RELAY_HOST:-}
       PICHO_POSTFIX_RELAY_PORT: ${PICHO_POSTFIX_RELAY_PORT:-587}
@@ -227,6 +226,7 @@ services:
       - picho_mail_data:/var/lib/postfix
       - picho_mail_maps:/etc/postfix/maps:ro
       - ${PICHO_MAIL_TLS_DIR:-./mail-tls}:/run/picho-mail/tls:ro
+      - ${PICHO_MAIL_CERTS_DIR:-./mail-certs}:/run/picho-mail/certs:ro
       - picho_mail_vmail:/var/mail/vhosts:ro
     networks:
       - picho_mail
@@ -445,7 +445,6 @@ services:
       ROUNDCUBEMAIL_SMTP_SERVER: tls://postfix
       ROUNDCUBEMAIL_SMTP_PORT: "587"
       ROUNDCUBEMAIL_DES_KEY: ${PICHO_ROUNDCUBE_DES_KEY:-replace-this-key-24chars}
-      PICHO_MAIL_HOSTNAME: ${PICHO_MAIL_HOSTNAME:-mail.example.invalid}
       PICHO_WEBMAIL_HOSTNAME: ${PICHO_WEBMAIL_HOSTNAME:-webmail.invalid}
     expose:
       - "80"
