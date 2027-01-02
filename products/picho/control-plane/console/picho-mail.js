@@ -333,7 +333,7 @@
           ? '<div class="panel"><div class="panel-head"><div><div class="panel-title">Create mailbox</div><div class="panel-sub">Available because at least one domain is verified and fully activated.</div></div></div>'+
             '<form id="f-mailbox-create-form" class="form-row" style="align-items:end;flex-wrap:wrap">'+
             '<div class="field"><label for="f-mailbox-domain">Active mail domain</label><select id="f-mailbox-domain" required>'+mailboxReadyDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+'</option>').join("")+'</select></div>'+
-            '<div class="field"><label for="f-mailbox-local">Mailbox name</label><input id="f-mailbox-local" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9._+-]{0,63}" placeholder="hello" required></div>'+
+            '<div class="field"><label for="f-mailbox-local">Mailbox name</label><input id="f-mailbox-local" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9._+\\-]{0,63}" placeholder="hello" required></div>'+
             '<div class="field"><label for="f-mailbox-password">Password (minimum 8 characters)</label><input id="f-mailbox-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" required></div>'+
             '<div class="field"><label for="f-mailbox-quota">Quota (GB)</label><input id="f-mailbox-quota" type="number" min="0.01" max="1024" step="0.01" value="5" required></div>'+
             '<button class="btn primary" id="f-mailbox-create" type="submit">Create mailbox</button></form></div>'
