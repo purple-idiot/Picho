@@ -71,7 +71,7 @@ class MailProvisionerAdapterTests(unittest.TestCase):
              "public_key":"PUBLIC","private_key_nonce":base64.b64encode(nonce).decode(),
              "private_key_ciphertext":base64.b64encode(encrypted).decode()}}
         encoded=base64.urlsafe_b64encode(key).decode()
-        with patch.dict(os.environ,{"PICHO_MAIL_PROVISIONER_URL":"https://mail-adapter.example.test",
+        with patch.dict(os.environ,{"PICHO_MAIL_PROVISIONER_URL":"http://mail-adapter:8443",
             "PICHO_MAIL_PROVISIONER_TOKEN":"unit-test-secret-at-least-32-bytes","PICHO_MAIL_DKIM_ENCRYPTION_KEY":encoded}):
             with patch.object(module.urllib.request,"urlopen",side_effect=fake_open):
                 adapter_request(job)
@@ -97,11 +97,11 @@ class MailProvisionerAdapterTests(unittest.TestCase):
         job={"action":"mailbox_create","resource_id":"00000000-0000-0000-0000-000000000001",
              "payload":{"email":"info@example.test","quota_bytes":10485760},
              "idempotency_key":"mail-test-1"}
-        with patch.dict(os.environ,{"PICHO_MAIL_PROVISIONER_URL":"https://mail-adapter.example.test",
+        with patch.dict(os.environ,{"PICHO_MAIL_PROVISIONER_URL":"http://mail-adapter:8443",
                                     "PICHO_MAIL_PROVISIONER_TOKEN":"unit-test-secret-at-least-32-bytes"}):
             with patch.object(module.urllib.request,"urlopen",side_effect=fake_open):
                 adapter_request(job)
-        self.assertEqual(captured["url"],"https://mail-adapter.example.test/v1/mailboxes")
+        self.assertEqual(captured["url"],"http://mail-adapter:8443/v1/mailboxes")
         self.assertEqual(captured["headers"]["idempotency-key"],"mail-test-1")
         self.assertEqual(captured["timeout"],15)
         timestamp=captured["headers"]["x-picho-timestamp"]
@@ -109,17 +109,21 @@ class MailProvisionerAdapterTests(unittest.TestCase):
         self.assertEqual(captured["headers"]["x-picho-signature"],expected)
         self.assertEqual(json.loads(captured["body"]),job["payload"])
 
-    def test_adapter_rejects_plain_http_before_sending_credentials(self):
-        with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL":"http://mail-adapter.example.test",
-                                     "PICHO_MAIL_PROVISIONER_TOKEN":"unit-test-secret-at-least-32-bytes"}):
-            with self.assertRaisesRegex(RuntimeError,"mail_provisioner_url_must_be_trusted_https"):
-                adapter_request({"action":"mailbox_create","resource_id":"00000000-0000-0000-0000-000000000001",
-                    "payload":{},"idempotency_key":"mail-test"})
+    def test_adapter_rejects_public_or_customer_domain_endpoints(self):
+        for endpoint in ("https://mail-adapter.example.test", "http://mail-adapter.apsire.co.in:8443",
+                         "http://10.0.0.4:8443", "http://other-service:8443"):
+            with self.subTest(endpoint=endpoint), patch.dict(os.environ, {
+                "PICHO_MAIL_PROVISIONER_URL": endpoint,
+                "PICHO_MAIL_PROVISIONER_TOKEN":"unit-test-secret-at-least-32-bytes"
+            }):
+                with self.assertRaisesRegex(RuntimeError,"mail_provisioner_url_must_be_internal_adapter"):
+                    adapter_request({"action":"mailbox_create","resource_id":"00000000-0000-0000-0000-000000000001",
+                        "payload":{},"idempotency_key":"mail-test"})
 
     def test_adapter_rejects_credentials_embedded_in_url(self):
-        with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL":"https://user:pass@mail-adapter.example.test",
+        with patch.dict(os.environ, {"PICHO_MAIL_PROVISIONER_URL":"http://user:pass@mail-adapter:8443",
                                      "PICHO_MAIL_PROVISIONER_TOKEN":"unit-test-secret-at-least-32-bytes"}):
-            with self.assertRaisesRegex(RuntimeError,"mail_provisioner_url_must_be_trusted_https"):
+            with self.assertRaisesRegex(RuntimeError,"mail_provisioner_url_must_be_internal_adapter"):
                 adapter_request({"action":"mailbox_create","resource_id":"00000000-0000-0000-0000-000000000001",
                     "payload":{},"idempotency_key":"mail-test"})
 
