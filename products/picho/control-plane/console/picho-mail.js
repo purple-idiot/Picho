@@ -334,7 +334,7 @@
             '<form id="f-mailbox-create-form" class="form-row" style="align-items:end;flex-wrap:wrap">'+
             '<div class="field"><label for="f-mailbox-domain">Active mail domain</label><select id="f-mailbox-domain" required>'+mailboxReadyDomains.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.domain_name)+'</option>').join("")+'</select></div>'+
             '<div class="field"><label for="f-mailbox-local">Mailbox name</label><input id="f-mailbox-local" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9._+-]{0,63}" placeholder="hello" required></div>'+
-            '<div class="field"><label for="f-mailbox-password">Password (minimum 14 characters)</label><input id="f-mailbox-password" type="password" minlength="14" maxlength="256" autocomplete="new-password" required></div>'+
+            '<div class="field"><label for="f-mailbox-password">Password (minimum 8 characters)</label><input id="f-mailbox-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" required></div>'+
             '<div class="field"><label for="f-mailbox-quota">Quota (GB)</label><input id="f-mailbox-quota" type="number" min="0.01" max="1024" step="0.01" value="5" required></div>'+
             '<button class="btn primary" id="f-mailbox-create" type="submit">Create mailbox</button></form></div>'
           : '<div class="notice">'+esc(mailboxReadinessMessage)+'</div>')+
@@ -351,7 +351,7 @@
         const password=document.getElementById("f-mailbox-password")?.value||"";
         const quotaGb=Number(document.getElementById("f-mailbox-quota")?.value);
         const submit=document.getElementById("f-mailbox-create");
-        if(!domainId||!localPart||password.length<14||!Number.isFinite(quotaGb)||quotaGb<0.01||quotaGb>1024)return;
+        if(!domainId||!localPart||password.length<8||!Number.isFinite(quotaGb)||quotaGb<0.01||quotaGb>1024)return;
         submit.disabled=true;submit.textContent="Creating…";
         try{
           await api("/api/v1/customer/mail/domains/"+encodeURIComponent(domainId)+"/mailboxes",{
