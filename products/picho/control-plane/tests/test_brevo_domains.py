@@ -155,8 +155,8 @@ class BrevoDomainTests(unittest.TestCase):
              patch("app.brevo_domains._brevo_request") as brevo:
             delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
 
-        zone.assert_not_called()
-        records.assert_not_called()
+        zone.assert_called_once_with("GET", "zone-1")
+        self.assertEqual(records.call_count, 2)
         delete_record.assert_not_called()
         brevo.assert_not_called()
 
@@ -183,12 +183,16 @@ class BrevoDomainTests(unittest.TestCase):
             def cursor(self): return Cursor()
 
         with patch("app.brevo_domains.connect", return_value=Database()), \
-             patch("app.brevo_domains.cloudflare_dns._zone_request") as zone, \
+             patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+                 "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+             }) as zone, \
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=[]) as records, \
              patch("app.brevo_domains._domain_config", return_value={}) as lookup, \
              patch("app.brevo_domains._brevo_request", return_value={}) as brevo:
             delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
 
-        zone.assert_not_called()
+        zone.assert_called_once_with("GET", "zone-1")
+        self.assertEqual(records.call_count, 2)
         lookup.assert_called_once_with("example.com")
         brevo.assert_called_once_with("DELETE", "/senders/domains/example.com")
 
