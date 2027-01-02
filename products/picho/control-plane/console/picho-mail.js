@@ -337,11 +337,36 @@
         }
       }));
       host.querySelectorAll("[data-f-mail-refresh]").forEach(button=>button.addEventListener("click",async()=>{
-        const id=button.getAttribute("data-f-mail-refresh");button.disabled=true;button.textContent="Checking…";
+        const id=button.getAttribute("data-f-mail-refresh");
+        const domain=button.closest("tr")?.querySelector("td b")?.textContent||"this domain";
+        button.disabled=true;button.textContent="Authenticating…";
         try{
-          await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id)+"/brevo/refresh",{method:"POST"});
-          notify("Brevo status refreshed. DNS records were not changed.");await renderFMail();
-        }catch(err){notify("Status refresh failed: "+err.message,true);button.disabled=false;button.textContent="Refresh";}
+          const result=await api("/api/v1/customer/mail/domains/"+encodeURIComponent(id)+"/brevo/refresh",{method:"POST"});
+          let message;
+          if(result.authenticated===true){
+            message="Brevo authentication confirmed for "+domain+".";
+          }else if(result.authentication_status==="blocked_dns_records_missing"){
+            const missing=Array.isArray(result.missing_records)?result.missing_records:[];
+            message="Brevo authentication blocked for "+domain+": "+missing.length+" required DNS record(s) are missing.";
+          }else if(result.authentication_status==="pending"){
+            message="Brevo authentication was triggered for "+domain}, but Brevo still reports it as pending. Refresh again after DNS/provider propagation.";
+          }else{
+            message="Brevo authentication status for "+domain+": "+(result.authentication_status||"unknown")+".";
+          }
+          await renderFMail();
+          const output=document.getElementById("f-mail-feedback");
+          if(output){
+            output.hidden=false;
+            const missing=Array.isArray(result.missing_records)?result.missing_records:[];
+            output.innerHTML="<b>"+esc(message)+"</b>"+
+              (missing.length?'<ul>'+missing.map(record=>"<li>"+esc(record.type)+" · "+esc(record.name)+"</li>").join("")+"</ul>":"")+
+              '<p class="muted">DNS records were not changed by Refresh.</p>';
+          }
+          notify(message,result.authenticated!==true);
+        }catch(err){
+          notify("Brevo authentication refresh failed for "+domain+": "+err.message,true);
+          button.disabled=false;button.textContent="Refresh";
+        }
       }));
       const queueDomainDeletion=async(button,id,retry)=>{
         const promptText=retry?"Retry unfinished cleanup for this mail domain? Only linked mail resources and DNS records Picho recorded as created will be processed.":"Delete this mail-domain setup? Only linked mail resources and DNS records Picho recorded as created will be processed; hosting and website resources remain untouched.";
