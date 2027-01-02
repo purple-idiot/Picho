@@ -625,6 +625,13 @@ class BrevoDomainTests(unittest.TestCase):
         request.assert_called_once_with("PUT", "/senders/domains/axra.co.in/authenticate")
         self.assertTrue(result["authenticated"])
         self.assertEqual(result["dns_publication_status"], "prepared")
+        # The database outcome uses the migration allowed vocabulary; retain
+        # the detailed provider/authentication state in event metadata.
+        event_query, event_params = second_db.cursor_value.statements[1]
+        self.assertIn("INSERT INTO picho_brevo_sender_domain_events", event_query)
+        self.assertEqual(event_params[3], "succeeded")
+        self.assertEqual(json.loads(event_params[4])["authentication_status"], "already_authenticated")
+        self.assertTrue(json.loads(event_params[4])["authenticated"])
         # Refresh records provider status only; DNS publication history is not rewritten.
         self.assertNotIn("dns_publication_status=", second_db.cursor_value.statements[0][0])
 
