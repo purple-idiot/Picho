@@ -149,8 +149,10 @@ class BrevoDomainTests(unittest.TestCase):
             def cursor(self): return Cursor()
 
         with patch("app.brevo_domains.connect", return_value=Database()), \
-             patch("app.brevo_domains.cloudflare_dns._zone_request") as zone, \
-             patch("app.brevo_domains.cloudflare_dns.list_zone_records") as records, \
+             patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
+                 "result": {"id": "zone-1", "name": "example.com", "status": "active"}
+             }) as zone, \
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=[]) as records, \
              patch("app.brevo_domains.cloudflare_dns.delete_zone_record") as delete_record, \
              patch("app.brevo_domains._brevo_request") as brevo:
             delete_brevo_sender_domain_and_owned_dns("domain-1", "tenant-1")
