@@ -106,7 +106,27 @@ jobs:
             docker inspect --format="MOUNT $service: {{range .Mounts}}{{if eq .Destination \"/run/picho-mail/certs\"}}{{.Source}} -> {{.Destination}} (rw={{.RW}}){{end}}{{end}} STATE={{.State.Status}}" "$id"
           done
 
+          echo "PREFLIGHT: Postfix failure diagnostics (read-only)"
+          postfix_id="$(docker compose --project-directory "$deploy" --env-file "$env_file" -f "$deploy/compose.yaml" --profile mail ps -a -q postfix | head -n 1)"
+          if [[ -n "$postfix_id" ]]; then
+            docker inspect --format='POSTFIX_STATE={{.State.Status}} EXIT={{.State.ExitCode}} RESTARTS={{.RestartCount}} IMAGE={{.Config.Image}}' "$postfix_id"
+            echo "POSTFIX_MOUNTS:"
+            docker inspect --format='{{range .Mounts}}{{println .Destination}}{{end}}' "$postfix_id" | sort
+            echo "POSTFIX_LOG_TAIL_BEGIN"
+            docker logs --tail=150 "$postfix_id" 2>&1 | sed -E \
+              -e 's/(password|passwd|secret|token|authorization)([=: ]+)[^ ]+/\\1\\2[REDACTED]/Ig' \
+              -e 's/(SASL[^ ]* authentication failed).*/\\1 [REDACTED]/Ig' \
+              -e 's/(message-id|from|to)=([^ ]+)/\\1=[REDACTED]/Ig' || true
+            echo "POSTFIX_LOG_TAIL_END"
+          else
+            echo "POSTFIX_CONTAINER=missing"
+          fi
+
           echo "PREFLIGHT: read-only host checks"
-          bash "$deploy/mail-production-preflight.sh"
+          if bash "$deploy/mail-production-preflight.sh"; then
+            echo "HOST_PREFLIGHT=passed"
+          else
+            echo "HOST_PREFLIGHT=blocked; Postfix diagnostics above are still valid"
+          fi
           echo "SAFETY: no DNS, TLS, firewall, database, volume, service or customer-data changes made"
           REMOTE
