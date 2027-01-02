@@ -550,15 +550,15 @@ class BrevoDomainTests(unittest.TestCase):
         ]
         context = {"connection_type": "ns", "domain_name": "axra.co.in",
                    "provider_zone_id": "zone-axra"}
-        with patch("app.brevo_domains._domain_context", return_value=context), \\
-             patch("app.brevo_domains.connect", side_effect=[first_db, second_db]), \\
+        with patch("app.brevo_domains._domain_context", return_value=context), \
+             patch("app.brevo_domains.connect", side_effect=[first_db, second_db]), \
              patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
                  "result": {"id": "zone-axra", "name": "axra.co.in", "status": "active"}
-             }), \\
-             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=live), \\
+             }), \
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=live), \
              patch("app.brevo_domains._domain_config", side_effect=[
                  {"authenticated": False}, {"verified": True, "authenticated": True}
-             ]), \\
+             ]), \
              patch("app.brevo_domains._brevo_request") as request:
             result = trigger_brevo_sender_domain_authentication(domain_id, "tenant-1", "operator-1")
 
@@ -588,13 +588,13 @@ class BrevoDomainTests(unittest.TestCase):
 
         context = {"connection_type": "ns", "domain_name": "example.com",
                    "provider_zone_id": "zone-1"}
-        with patch("app.brevo_domains._domain_context", return_value=context), \\
-             patch("app.brevo_domains.connect", return_value=Database()), \\
+        with patch("app.brevo_domains._domain_context", return_value=context), \
+             patch("app.brevo_domains.connect", return_value=Database()), \
              patch("app.brevo_domains.cloudflare_dns._zone_request", return_value={
                  "result": {"id": "zone-1", "name": "example.com", "status": "active"}
-             }), \\
-             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=[]), \\
-             patch("app.brevo_domains._domain_config") as config, \\
+             }), \
+             patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=[]), \
+             patch("app.brevo_domains._domain_config") as config, \
              patch("app.brevo_domains._brevo_request") as request:
             result = trigger_brevo_sender_domain_authentication(uuid4(), "tenant-1", "operator-1")
 
