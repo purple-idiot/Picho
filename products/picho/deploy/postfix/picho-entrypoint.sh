@@ -14,24 +14,6 @@ for map in virtual_domains virtual_mailboxes virtual_aliases; do
   }
 done
 
-# Do not run a mail listener without a mounted certificate and matching private key.
-test -s /run/picho-mail/tls/fullchain.pem || {
-  echo "picho-postfix: missing /run/picho-mail/tls/fullchain.pem" >&2
-  exit 1
-}
-test -s /run/picho-mail/tls/privkey.pem || {
-  echo "picho-postfix: missing /run/picho-mail/tls/privkey.pem" >&2
-  exit 1
-}
-key_mode="$(stat -c "%a" /run/picho-mail/tls/privkey.pem)"
-case "$key_mode" in
-  400|600) ;;
-  *)
-    echo "picho-postfix: TLS private key must have mode 0400 or 0600" >&2
-    exit 1
-    ;;
-esac
-
 # Optional authenticated outbound smarthost. Credentials are supplied through
 # the protected deploy/.env file, written only to a root-readable Postfix map,
 # and never included in command arguments or logs.
@@ -43,6 +25,17 @@ relay_mode="${PICHO_POSTFIX_RELAY_MODE:-starttls}"
 config_dir="/run/picho-mail/config"
 sasl_dir="/run/picho-mail/sasl"
 install -d -m 0755 "$config_dir" "$sasl_dir"
+# SNI certificates are tenant-specific. This self-signed fallback is
+# deliberately non-public and is used only by clients that omit TLS SNI.
+if [ ! -s "$config_dir/default-fullchain.pem" ] || [ ! -s "$config_dir/default-privkey.pem" ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -subj "/CN=picho-mail.invalid" \
+    -addext "subjectAltName=DNS:picho-mail.invalid" \
+    -keyout "$config_dir/default-privkey.pem" \
+    -out "$config_dir/default-fullchain.pem" >/dev/null 2>&1
+  chmod 0600 "$config_dir/default-privkey.pem"
+  chmod 0644 "$config_dir/default-fullchain.pem"
+fi
 cp /etc/postfix/main.cf /etc/postfix/master.cf "$config_dir/"
 
 # Build Postfix's SNI map from the shared, read-only per-customer certificate
