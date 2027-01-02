@@ -54,7 +54,6 @@ class MailApiBoundaryTests(unittest.TestCase):
 
     def test_customer_mail_settings_hide_endpoints_when_service_disabled(self):
         with patch.dict(os.environ, {"PICHO_MAIL_SERVICE_ENABLED":"false",
-                "PICHO_MAIL_HOSTNAME":"mail.example.test",
                 "PICHO_WEBMAIL_HOSTNAME":"webmail.example.test",
                 "PICHO_WEBMAIL_URL":"https://webmail.example.test"}):
             response=self.client.get("/api/v1/customer/mail/settings",headers=self.customer_headers)
