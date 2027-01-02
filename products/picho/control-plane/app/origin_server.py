@@ -115,6 +115,28 @@ def authorize_certificate(domain: str = Query(min_length=3, max_length=253)):
         if not webmail_valid:
             raise HTTPException(status_code=404, detail="domain_not_authorized")
         return Response(status_code=204)
+    # Customer mail endpoints use the same universal Postfix/Dovecot
+    # infrastructure, but each tenant owns mail.<their-domain>. Authorize
+    # only the exact hostname derived from a verified Picho mail-domain row.
+    if hostname.startswith("mail."):
+        mail_domain = hostname[5:]
+        try:
+            with _connect() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT 1
+                           FROM picho.picho_mail_domains
+                           WHERE lower(domain_name) = %s
+                             AND status IN ('verified', 'active')
+                           LIMIT 1""",
+                        (mail_domain,),
+                    )
+                    mail_domain_exists = cursor.fetchone() is not None
+        except psycopg.Error:
+            raise HTTPException(status_code=503, detail="authorization_unavailable")
+        if not mail_domain_exists:
+            raise HTTPException(status_code=404, detail="domain_not_authorized")
+        return Response(status_code=204)
     try:
         site = resolve_site(hostname)
     except psycopg.Error:
