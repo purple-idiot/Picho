@@ -1,26 +1,20 @@
 #!/bin/sh
 set -eu
 
-test -s /run/picho-mail/tls/fullchain.pem || {
-  echo "picho-dovecot: missing TLS certificate" >&2
-  exit 1
-}
-test -s /run/picho-mail/tls/privkey.pem || {
-  echo "picho-dovecot: missing TLS private key" >&2
-  exit 1
-}
-key_mode="$(stat -c "%a" /run/picho-mail/tls/privkey.pem)"
-case "$key_mode" in
-  400|600) ;;
-  *)
-    echo "picho-dovecot: TLS private key must have mode 0400 or 0600" >&2
-    exit 1
-    ;;
-esac
-
 # Generate Dovecot local_name blocks from the same per-domain certificate
 # inventory used by Postfix. The directory is ephemeral and rebuilt at startup.
 install -d -o root -g root -m 0755 /run/dovecot /run/picho-mail/config
+# Non-public fallback for clients that omit SNI. Customer clients receive
+# their trusted per-domain certificate from the local_name blocks below.
+if [ ! -s /run/picho-mail/config/default-fullchain.pem ] || [ ! -s /run/picho-mail/config/default-privkey.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -subj "/CN=picho-mail.invalid" \
+    -addext "subjectAltName=DNS:picho-mail.invalid" \
+    -keyout /run/picho-mail/config/default-privkey.pem \
+    -out /run/picho-mail/config/default-fullchain.pem >/dev/null 2>&1
+  chmod 0600 /run/picho-mail/config/default-privkey.pem
+  chmod 0644 /run/picho-mail/config/default-fullchain.pem
+fi
 sni_config="/run/picho-mail/config/dovecot-sni.conf"
 : > "$sni_config"
 for cert_dir in /run/picho-mail/certs/*; do
