@@ -279,7 +279,7 @@
       };
       const rows=domains.length?'<div class="table-wrap"><table><thead><tr><th>DOMAIN</th><th>MAIL STATUS</th><th>DNS STATUS</th><th>BREVO AUTHENTICATION</th><th>ACTIONS</th></tr></thead><tbody>'+
         domains.map(d=>'<tr><td><b>'+esc(d.domain_name)+'</b></td><td>'+esc(statusLabel(d))+'</td><td>'+esc(dnsLabel(d))+'</td><td>'+esc(brevoLabel(d))+'</td><td>'+
-          (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Deploy</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
+          (d.status==="deleting"?'<span class="muted">Deletion in progress</span> · <button class="btn" data-f-mail-retry="'+esc(d.id)+'">Retry cleanup</button>':'<button class="btn primary" data-f-mail-deploy="'+esc(d.id)+'">Deploy</button> <button class="btn" data-f-mail-refresh="'+esc(d.id)+'">Refresh</button> <button class="btn" data-f-mail-auth-check="'+esc(d.id)+'">Test Auth API</button> <button class="btn" data-f-mail-delete="'+esc(d.id)+'">Delete</button>')+
           '</td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><p>No mail domains activated yet.</p></div>';
       host.innerHTML=
         '<div class="panel"><div class="panel-head"><div><div class="panel-title">Activate mail for a domain</div><div class="panel-sub">Select an active NS-verified domain. Picho will publish its mail records and Brevo authentication records. The current Brevo shared-IP relay does not require a new SPF record; existing customer SPF is preserved.</div></div></div>'+
@@ -342,6 +342,30 @@
           notify("DNS publication failed: "+err.message,true);
           button.disabled=false;button.textContent="Deploy";
         }
+      }));
+      host.querySelectorAll("[data-f-mail-auth-check]").forEach(button=>button.addEventListener("click",async()=>{
+        const id=button.getAttribute("data-f-mail-auth-check");
+        const domain=button.closest("tr")?.querySelector("td b")?.textContent||"this domain";
+        button.disabled=true;button.textContent="Checking…";
+        const output=document.getElementById("f-mail-feedback");
+        try{
+          const headers=new Headers();
+          if(token())headers.set("Authorization","Bearer "+token());
+          const response=await fetch("/api/v1/customer/mail/domains/"+encodeURIComponent(id)+"/brevo/raw",{method:"GET",headers});
+          const raw=await response.text();
+          let body=raw;
+          try{body=raw?JSON.parse(raw):null;}catch(_){}
+          if(output){
+            output.hidden=false;
+            output.innerHTML='<b>Brevo authentication status check · '+esc(domain)+' · HTTP '+response.status+'</b>'+
+              '<p class="muted">Read-only GET to Brevo configuration. No authentication request and no DNS changes.</p>'+
+              '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:560px;overflow:auto;padding:12px;border-radius:8px;background:var(--surface-muted,#f3f4f6)">'+esc(typeof body==="string"?body:JSON.stringify(body,null,2))+'</pre>';
+          }
+          notify("Brevo status check returned HTTP "+response.status,!response.ok);
+        }catch(err){
+          if(output){output.hidden=false;output.innerHTML='<b>Brevo status check failed · '+esc(domain)+'</b><pre>'+esc(err.message)+'</pre>';}
+          notify("Brevo status check failed: "+err.message,true);
+        }finally{button.disabled=false;button.textContent="Test Auth API";}
       }));
       host.querySelectorAll("[data-f-mail-refresh]").forEach(button=>button.addEventListener("click",async()=>{
         const id=button.getAttribute("data-f-mail-refresh");
