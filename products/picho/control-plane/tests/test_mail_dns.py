@@ -265,7 +265,7 @@ class MailDnsBoundaryTests(unittest.TestCase):
 
         with patch("app.mail_dns.connect", side_effect=[Connection(), Connection()]), \
              patch("app.mail_dns.dns.resolver.resolve", return_value=[
-                 SimpleNamespace(exchange="mx.picho.example.")
+                 SimpleNamespace(exchange="mail.customer.example.")
              ]), \
              patch("app.mail_dns.txt_values", side_effect=txt), \
              patch.dict(os.environ, {}):
