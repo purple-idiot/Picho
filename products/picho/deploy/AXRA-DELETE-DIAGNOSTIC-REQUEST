@@ -9,3 +9,4 @@ Read-only post-deployment verification after release ed7a0fd2923527172585c33edb0
 Read-only adapter connectivity diagnosis: inspect worker adapter URL host, DNS, TCP and TLS plus adapter container state/logs. No mutations.
 
 Restore adapter service and verify worker connectivity.
+postfix-health-inspection-2027-01-02
