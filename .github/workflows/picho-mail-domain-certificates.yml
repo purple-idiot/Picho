@@ -1,0 +1,84 @@
+name: Picho — customer mail TLS certificates
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Issue/refresh one verified customer domain, or renew all active domains
+        required: true
+        type: choice
+        options:
+          - domain
+          - renew-all
+      domain_name:
+        description: Customer domain (required for domain operation; e.g. axra.co.in)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: picho-customer-mail-certificates
+  cancel-in-progress: false
+
+jobs:
+  certificates:
+    if: github.ref == 'refs/heads/feature/picho-hosting'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: picho-vm
+    steps:
+      - name: Validate request and SSH secrets
+        env:
+          OPERATION: ${{ inputs.operation }}
+          DOMAIN_NAME: ${{ inputs.domain_name }}
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_KEY: ${{ secrets.PICHO_VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VM_HOST"
+          test -n "$VM_USER"
+          test -n "$VM_KEY"
+          test -n "$VM_KNOWN_HOSTS"
+          if [[ "$OPERATION" == "domain" ]]; then
+            [[ "$DOMAIN_NAME" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]
+          elif [[ "$OPERATION" != "renew-all" ]]; then
+            echo "Unsupported operation" >&2
+            exit 2
+          fi
+
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PICHO_VM_SSH_KEY }}
+
+      - name: Install pinned VM host key
+        env:
+          VM_KNOWN_HOSTS: ${{ secrets.PICHO_VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Issue or renew customer certificates
+        env:
+          VM_HOST: ${{ secrets.PICHO_VM_HOST }}
+          VM_USER: ${{ secrets.PICHO_VM_USER }}
+          VM_PORT: ${{ secrets.PICHO_VM_SSH_PORT }}
+          OPERATION: ${{ inputs.operation }}
+          DOMAIN_NAME: ${{ inputs.domain_name }}
+        run: |
+          set -euo pipefail
+          port="${VM_PORT:-22}"
+          if [[ "$OPERATION" == "domain" ]]; then
+            remote_command="bash ~/Picho/products/picho/deploy/mail-certificate-manager.sh --domain '$DOMAIN_NAME'"
+          else
+            remote_command="bash ~/Picho/products/picho/deploy/mail-certificate-manager.sh --renew-all"
+          fi
+          ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" "$remote_command"
