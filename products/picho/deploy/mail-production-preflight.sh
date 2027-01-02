@@ -94,10 +94,10 @@ for cert_dir in "$cert_root"/*; do
 done
 
 # Only the shared platform identity owns the server reverse-DNS/PTR identity.
-mapfile -t addresses < <(dig +short A "$PICHO_MAIL_PLATFORM_HOSTNAME" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
+mapfile -t addresses < <(dig +short A "$PICHO_MAIL_PLATFORM_HOSTNAME" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/')
 (( "${#addresses[@]}" > 0 )) || fail "no public A record found for $PICHO_MAIL_PLATFORM_HOSTNAME"
 for address in "${addresses[@]}"; do
-  ptr="$(dig +short -x "$address" | sed 's/\\.$//' | tr '[:upper:]' '[:lower:]')"
+  ptr="$(dig +short -x "$address" | sed 's/\.$//' | tr '[:upper:]' '[:lower:]')"
   [[ "$ptr" == "${PICHO_MAIL_PLATFORM_HOSTNAME,,}" ]] || fail "PTR for $address does not match platform identity $PICHO_MAIL_PLATFORM_HOSTNAME"
 done
 
@@ -105,7 +105,7 @@ docker compose config --quiet || fail "base Compose configuration failed"
 docker compose --profile mail config --quiet || fail "mail-profile Compose configuration failed"
 
 printf 'PASS: secrets are present and structurally valid (values not displayed)\n'
-printf 'PASS: mail and adapter TLS certificates cover configured hostnames, match keys and have >30 days validity\n'
-printf 'PASS: %s A record(s) have matching PTR records\n' "${#addresses[@]}"
+printf 'PASS: %s customer SNI certificate(s) validated\n' "$cert_count"
+printf 'PASS: platform identity has %s A record(s) with matching PTR records\n' "${#addresses[@]}"
 printf 'PASS: base and mail-profile Compose configurations render\n'
 printf 'SAFE: no services started; mail remains disabled; no firewall or DNS changes made\n'
