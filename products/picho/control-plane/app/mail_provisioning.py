@@ -342,6 +342,17 @@ def process_one(worker_id):
                             (job["resource_id"], job["tenant_id"]),
                         )
                         cleanup_cur.execute(
+                            """DELETE FROM picho_mail_abuse_reports
+                               WHERE tenant_id=%s AND (
+                                 domain_id=%s OR mailbox_id IN (
+                                   SELECT id FROM picho_mailboxes
+                                   WHERE domain_id=%s AND tenant_id=%s
+                                 )
+                               )""",
+                            (job["tenant_id"], job["resource_id"],
+                             job["resource_id"], job["tenant_id"]),
+                        )
+                        cleanup_cur.execute(
                             "DELETE FROM picho_mailboxes WHERE domain_id=%s AND tenant_id=%s",
                             (job["resource_id"], job["tenant_id"]),
                         )
