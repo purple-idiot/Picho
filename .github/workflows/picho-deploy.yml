@@ -141,7 +141,7 @@ jobs:
               path="${entry:3}"
               if [[ "$status" == "??" ]]; then
                 case "$path" in
-                  products/picho/deploy/.env|products/picho/deploy/.env.backup-*|products/picho/deploy/.env.pre-mail-hostname.*|products/picho/deploy/.env.pre-mail-certificates.*|products/picho/deploy/Caddyfile.domain-tls-backup|products/picho/deploy/mail-adapter-tls/*|products/picho/deploy/mail-tls/*) continue ;;
+                  products/picho/deploy/.env|products/picho/deploy/.env.backup-*|products/picho/deploy/.env.pre-mail-hostname.*|products/picho/deploy/.env.pre-mail-certificates.*|products/picho/deploy/Caddyfile.domain-tls-backup|products/picho/deploy/mail-adapter-tls/*|products/picho/deploy/mail-tls/*|products/picho/deploy/mail-certs/*) continue ;;
                 esac
               fi
               printf '%s\\n' "$entry"
