@@ -654,13 +654,15 @@ class BrevoDomainTests(unittest.TestCase):
                  "result": {"id": "zone-1", "name": "example.com", "status": "active"}
              }), \
              patch("app.brevo_domains.cloudflare_dns.list_zone_records", return_value=[]), \
-             patch("app.brevo_domains._domain_config") as config, \
+             patch("app.brevo_domains._domain_config", return_value={"verified": False, "authenticated": False, "dns_records": {
+                 "dkim": {"type": "CNAME", "host_name": "brevo1._domainkey", "value": "target.brevo.com"}
+             }}) as config, \
              patch("app.brevo_domains._brevo_request") as request:
             result = trigger_brevo_sender_domain_authentication(uuid4(), "tenant-1", "operator-1")
 
         self.assertEqual(result["authentication_status"], "blocked_dns_records_missing")
         self.assertEqual(result["missing_records"], [{"type": "CNAME", "name": "brevo1._domainkey.example.com"}])
-        config.assert_not_called()
+        config.assert_called_once_with("example.com")
         request.assert_not_called()
 
 
