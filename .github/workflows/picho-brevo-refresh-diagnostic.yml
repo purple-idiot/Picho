@@ -66,7 +66,7 @@ jobs:
           if [ -n "$api_id" ]; then docker inspect --format '{{.Config.Image}}' "$api_id"; fi
           echo "BREVO_REFRESH_RELATED_API_LOGS_LAST_6H:"
           "${compose[@]}" logs --no-color --since=6h --timestamps api 2>&1 |
-            sed -E 's/(api-key|authorization|token|password|secret)([=: ]+)[^ ,;]+/\\1\\2[REDACTED]/Ig; s/[[:alnum:]._%+-]+@[[:alnum:].-]+\\.[A-Za-z]{2,}/[redacted-email]/g' |
+            sed -E 's/(api-key|authorization|token|password|secret)([=: ]+)[^ ,;]+/\1\2[REDACTED]/Ig; s/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[A-Za-z]{2,}/[redacted-email]/g' |
             grep -Ei -C 8 'brevo/refresh|reconcile_brevo_sender_domain|Traceback|Internal Server Error|Exception|ERROR|cloudflare|brevo_' |
             tail -n 500 || true
           echo "BREVO_REFRESH_DIAGNOSTIC_END"
