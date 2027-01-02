@@ -59,9 +59,24 @@ jobs:
             echo "POSTFIX_CONTAINER=not_created"
           fi
           echo "POSTFIX_CONTAINER_STATE_END"
-          echo "POSTFIX_IMAGE_AND_CONFIG_BEGIN"
-          "${compose[@]}" config --format json | python -c 'import json,sys; d=json.load(sys.stdin); s=d.get("services",{}).get("postfix",{}); print(json.dumps({"image":s.get("image"),"entrypoint":s.get("entrypoint"),"command":s.get("command"),"healthcheck":s.get("healthcheck"),"environment_names":sorted((s.get("environment") or {}).keys()),"volumes":s.get("volumes"),"networks":s.get("networks")},sort_keys=True))'
-          echo "POSTFIX_IMAGE_AND_CONFIG_END"
+          echo "MAIL_TLS_FILES_BEGIN"
+          tls_dir="$(awk -F= '$1=="PICHO_MAIL_TLS_DIR"{print substr($0,index($0,"=")+1); exit}' "$env_file")"
+          adapter_tls_dir="$(awk -F= '$1=="PICHO_MAIL_ADAPTER_TLS_DIR"{print substr($0,index($0,"=")+1); exit}' "$env_file")"
+          tls_dir="${tls_dir:-/etc/picho/mail/tls}"
+          adapter_tls_dir="${adapter_tls_dir:-/etc/picho/mail/adapter-tls}"
+          for entry in "postfix:$tls_dir" "adapter:$adapter_tls_dir"; do
+            name="${entry%%:*}"; dir="${entry#*:}"
+            echo "${name}_TLS_DIR=$dir"
+            if test -d "$dir"; then
+              find "$dir" -maxdepth 1 -type f -printf '%f mode=%m size=%s bytes\\n' | sort
+              for file in fullchain.pem privkey.pem; do
+                if test -s "$dir/$file"; then echo "${name}_${file}=present"; else echo "${name}_${file}=missing_or_empty"; fi
+              done
+            else
+              echo "${name}_TLS_DIR=missing"
+            fi
+          done
+          echo "MAIL_TLS_FILES_END"
           exit 0
           worker_id="$("${compose[@]}" ps -q mail-provisioner-worker | head -n 1)"
           test -n "$worker_id"
