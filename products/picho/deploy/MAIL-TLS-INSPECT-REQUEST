@@ -1,3 +1,5 @@
 Run read-only inspection of the live configured mail hostname, TLS directory, existing certificate/key metadata, Postfix and Dovecot mount sources, DNS records, and service states. Do not issue certificates, modify files, restart services, change DNS/firewall, or touch databases, volumes, backups, or customer data.
 
 Retry read-only inspection after correcting pinned SSH host-key selection; no other actions authorised.
+
+Retry inspection with corrected newline parsing and SHA-2 RSA host-key negotiation; keep strict host-key checking enabled.
